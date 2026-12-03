@@ -343,6 +343,24 @@ describe('Favourites panel', () => {
 			fp.decorate(r, [], L, exits, distances, systems);
 			assert.deepEqual(r.lines[0][2], ['rally-route']);
 		});
+		it('planAll: plans from the character without marking the map (J-space on the chain keeps its exit leg)', () => {
+			const r = withCalc();
+			const routes = fp.planAll(ctx(r, HOME), [{ systemID: F, mode: 'shortest', highlight: true }]);
+			assert.deepEqual([routes[F].shortest.kind, routes[F].shortest.exitSystemID, routes[F].safe.exitSystemID], ['chain', B, U]);
+			assert.deepEqual(lineIds(r, 'favourite-route'), []);
+			assert.deepEqual(marked(r, 'favourite-route-node'), []);
+		});
+		describe('characterPlan (Set destination in game)', () => {
+			const rows = { [F]: { shortest: { from: 'selected' } } }, own = { [F]: { shortest: { from: 'character' } } };
+			it('Character at the selected system: the row\'s plan', () =>
+				assert.deepEqual(fp.characterPlan(rows, own, U, U, F, 'shortest'), { plan: { from: 'selected' }, own: false }));
+			it('Character in J-space on the chain, another system selected: the character\'s plan', () =>
+				assert.deepEqual(fp.characterPlan(rows, own, HOME, String(U), F, 'shortest'), { plan: { from: 'character' }, own: true }));
+			it('No character tracked: the row\'s plan', () =>
+				assert.deepEqual(fp.characterPlan(rows, own, null, U, F, 'shortest'), { plan: { from: 'selected' }, own: false }));
+			it('Not worked out (yet): no plan', () =>
+				assert.deepEqual(fp.characterPlan(rows, {}, HOME, U, F, 'shortest'), { plan: undefined, own: true }));
+		});
 		it('markNode is idempotent', () => assert.equal(fp.markNode(fp.markNode("<div class='node x'>", 'a'), 'a'), "<div class='node a x'>"));
 
 		it('Summary compares modes when they differ', () => {

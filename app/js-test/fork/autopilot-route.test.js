@@ -93,56 +93,6 @@ describe('Set destination in game', () => {
 			assert.equal(autopilotRoute.favouriteLeg(plan, PERIMETER, JITA, pathFn).error, 'Nothing to fly by gates after the chain');
 		});
 		it('Here', () => assert.ok(autopilotRoute.favouriteLeg({ status: 'here' }, JITA, JITA, pathFn).error));
-		describe('Character away from the system selected on the map (the plan starts there)', () => {
-			const none = () => null;
-			it('Selected system is the favourite: gates from the character', () => {
-				const leg = autopilotRoute.favouriteLeg({ status: 'here', mode: 'shortest' }, PERIMETER, JITA, pathFn, JITA);
-				assert.deepEqual([leg.path, leg.own], [[PERIMETER, JITA], true]);
-			});
-			it('Selected system off the chain: gates from the character', () =>
-				assert.deepEqual(autopilotRoute.favouriteLeg({ status: 'no-location', mode: 'shortest' }, PERIMETER, JITA, pathFn, J152820).path, [PERIMETER, JITA]));
-			it('Chain plan from the selected system: the character\'s own route, not the exit leg', () => {
-				const plan = { status: 'ok', mode: 'shortest', kind: 'chain', gatesIn: 0, holes: 2, gatesOut: 3, exitSystemID: HEK };
-				assert.deepEqual(autopilotRoute.favouriteLeg(plan, PERIMETER, JITA, pathFn, J152820).from, PERIMETER);
-			});
-			it('Character already in the favourite', () =>
-				assert.equal(autopilotRoute.favouriteLeg({ status: 'ok', kind: 'direct', gatesIn: 3 }, JITA, JITA, pathFn, AMARR).error, 'You are already there'));
-			it('No gate route from the character (J-space): says so', () => {
-				assert.equal(autopilotRoute.favouriteLeg({ status: 'here', mode: 'shortest' }, J152820, JITA, none, JITA).error, 'No gate route from where you are');
-				assert.equal(autopilotRoute.favouriteLeg({ status: 'ok', kind: 'direct', gatesIn: 2, mode: 'safe' }, J152820, JITA, none, AMARR).error,
-					'No high-sec only gate route from where you are');
-			});
-			describe('Button state', () => {
-				const scout = { status: 'ok', mode: 'shortest', kind: 'scout', legs: [] };
-				const chain = { status: 'ok', mode: 'shortest', kind: 'chain', gatesIn: 0, holes: 2, gatesOut: 3, exitSystemID: HEK };
-				let asked;
-				const reach = (from, to) => { asked++; return from === J152820 ? null : [from, to]; };
-				beforeEach(() => { asked = 0; });
-				const state = (plan, tracked, origin) => autopilotRoute.favouriteButtonState(plan, tracked, origin, JITA, reach);
-				it('At the origin, Thera/Turnur plan: its leg buttons, no search', () => {
-					assert.deepEqual(state(scout, PERIMETER, PERIMETER), { scout: scout });
-					assert.equal(asked, 0);
-				});
-				it('Away from the origin, Thera/Turnur plan: own gate route, searched', () => {
-					const s = state(scout, PERIMETER, AMARR);
-					assert.deepEqual([s.leg.from, s.leg.own, s.chainLeg, asked], [PERIMETER, true, false, 1]);
-				});
-				it('Away from the origin in J-space: disabled with the reason', () =>
-					assert.equal(state(chain, J152820, AMARR).leg.error, 'No gate route from where you are'));
-				it('At the origin, chain plan: the exit leg, tooltip names the exit, no search', () => {
-					const s = state(chain, PERIMETER, PERIMETER);
-					assert.deepEqual([s.leg.from, s.chainLeg, asked], [HEK, true, 0]);
-				});
-				it('No tracked character: the plan, no search', () => {
-					const s = state(chain, null, AMARR);
-					assert.deepEqual([s.leg.from, s.chainLeg, asked], [HEK, true, 0]);
-				});
-			});
-			it('Character at the selected system: the plan as before', () => {
-				const plan = { status: 'ok', mode: 'shortest', kind: 'chain', gatesIn: 3, holes: 1, gatesOut: 0, entrySystemID: HEK, exitSystemID: JITA };
-				assert.equal(autopilotRoute.favouriteLeg(plan, PERIMETER, JITA, pathFn, PERIMETER).error, 'Nothing to fly by gates after the chain');
-			});
-		});
 		it('Direct with no tracked character (route from the viewed system)', () => assert.equal(
 			autopilotRoute.favouriteLeg({ status: 'ok', kind: 'direct', gatesIn: 3 }, null, JITA, pathFn).error,
 			'No character is tracked (the route starts at the system selected on the map)'));

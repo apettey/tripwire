@@ -99,45 +99,20 @@ const autopilotRoute = {
 			: " (" + jumps + " jump" + (jumps === 1 ? "" : "s") + (from ? " from " + from : "") + ")");
 	},
 
-	/** The gate leg of a Favourites panel plan. Direct: from the character. Through the chain: from the system you
-	leave it at (the autopilot can't route through wormholes). The panel plans from its origin (the system selected on
-	the map, else the character): when the character is somewhere else, the plan isn't theirs, so they get their own
-	gate route from where they are.
-	@param startID the tracked character's system
+	/** The gate leg of a Favourites panel plan. Direct: from where you are. Through the chain: from the system you
+	leave it at (the autopilot can't route through wormholes).
 	@param pathFn function(fromID, toID, safe) -> gate path
-	@param originID where the panel's plan starts (favouritesPanel.lastOrigin.systemID); missing = the character
-	@return {path, from, own: true when it ignores the plan} or {error} */
-	favouriteLeg: function(plan, startID, favID, pathFn, originID) {
-		if (!plan) { return { error: "Your location isn't known" }; }
-		const start = autopilotRoute.toID(startID);
-		const origin = autopilotRoute.toID(originID);
-		if (start && origin && start !== origin) {
-			if (start === autopilotRoute.toID(favID)) { return { error: "You are already there" }; }
-			const own = pathFn(start, favID, plan.mode === "safe");
-			return own && own.length > 1 ? { path: own, from: start, own: true }
-				: { error: plan.mode === "safe" ? "No high-sec only gate route from where you are" : "No gate route from where you are" };
-		}
-		if (plan.status === "no-location") { return { error: "Your location isn't known" }; }
+	@return {path, from} or {error} */
+	favouriteLeg: function(plan, startID, favID, pathFn) {
+		if (!plan || plan.status === "no-location") { return { error: "Your location isn't known" }; }
 		if (plan.status === "here") { return { error: "You are already there" }; }
 		if (plan.status !== "ok") { return { error: plan.mode === "safe" ? "No high-sec only route" : "No route" }; }
-		if (plan.kind === "direct" && !start) { return { error: "No character is tracked (the route starts at the system selected on the map)" }; }
+		if (plan.kind === "direct" && !autopilotRoute.toID(startID)) { return { error: "No character is tracked (the route starts at the system selected on the map)" }; }
 		const from = plan.kind === "direct" ? autopilotRoute.toID(startID) : autopilotRoute.toID(plan.exitSystemID);
 		const gates = plan.kind === "direct" ? plan.gatesIn : plan.gatesOut;
 		if (!from || !gates) { return { error: "Nothing to fly by gates after the chain" }; }
 		const path = pathFn(from, favID, plan.mode === "safe");
 		return path && path.length > 1 ? { path: path, from: from } : { error: "No gate route" };
-	},
-
-	/** What a Favourites row's Set destination button offers (no path search beyond reachFn).
-	@param reachFn function(fromID, toID, safe) -> a path-like array when reachable by gates, else null; asked only
-	when the character is away from the panel's origin (the plan's own legs are known to exist)
-	@return {scout: plan} (Thera/Turnur leg buttons) or {leg: favouriteLeg result, chainLeg: the tooltip names the exit} */
-	favouriteButtonState: function(plan, trackedID, originID, favID, reachFn) {
-		const start = autopilotRoute.toID(trackedID), origin = autopilotRoute.toID(originID);
-		const away = !!(start && origin && start !== origin);
-		if (!away && plan && plan.kind === "scout") { return { scout: plan }; }
-		const leg = autopilotRoute.favouriteLeg(plan, trackedID, favID, away ? reachFn : function() { return [0, 0]; }, originID);
-		return { leg: leg, chainLeg: !leg.error && !leg.own && plan.status === "ok" && plan.kind === "chain" };
 	},
 
 	/** One gate leg of a route through Thera/Turnur (theraRoute plan). The autopilot can't route through wormholes,
@@ -263,30 +238,13 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 
 		function systemName(id) { return ((tripwire.systems && tripwire.systems[id]) || appData.systems[id] || {}).name || String(id); }
 		function trackedSystem() { return tripwire.client && tripwire.client.EVE ? tripwire.client.EVE.systemID : null; }
+		/** The Favourites plan for the character: the row's own, or (the character isn't where the panel's routes start)
+		the one from the character's system */
+		function characterPlan(id, mode) {
+			const fp = favouritesPanel;
+			return fp.characterPlan(fp.lastRoutes, fp.characterRoutes, trackedSystem(), fp.lastOrigin ? fp.lastOrigin.systemID : null, id, mode);
+		}
 		function gateMap() { return (tripwire.map && tripwire.map.shortest) || appData.map.shortest; }
-		function gatePathFn(from, to, safe) { return ap.gatePath(gateMap(), appData.systems, from, to, safe, avoidList()); }
-		// Gate reach from the character, one breadth-first search per start / mode / avoid list (the panel's
-		// buttons ask once per favourite on every render)
-		let reachCache = {};
-		function reachable(from, to, safe) {
-			const avoid = avoidList();
-			const key = from + "|" + (safe ? "safe" : "") + "|" + (avoid ? Object.keys(avoid).sort().join(",") : "");
-			if (!reachCache[key]) {
-				const map = gateMap();
-				if (!map) { return null; }	// not loaded yet: don't remember an empty search
-				if (Object.keys(reachCache).length >= 8) { reachCache = {}; }
-				reachCache[key] = favouritesPanel.gateDistances(map, appData.systems, from, safe, avoid);
-			}
-			const jumps = reachCache[key][ap.toID(to)];
-			return jumps ? [from, to] : null;
-		}
-		/** Where the Favourites panel's routes start (the system selected on the map, else the character) */
-		function originSystem() { return typeof favouritesPanel !== "undefined" && favouritesPanel.lastOrigin ? favouritesPanel.lastOrigin.systemID : null; }
-		/** The character is tracked and not at the panel's origin: its plans aren't the character's route */
-		function awayFromOrigin() {
-			const start = ap.toID(trackedSystem()), origin = ap.toID(originSystem());
-			return !!(start && origin && start !== origin);
-		}
 		function notify(html, color, stick) {
 			if (typeof Notify !== "undefined") { Notify.trigger(html, color, stick); } else { console.log(html); }
 		}
@@ -443,22 +401,22 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 			const fp = favouritesPanel;
 			const mode = fp.rowMode(options, id);	// compact rows: every favourite has a route
 			if (!mode) { return ""; }
-			const plan = (fp.lastRoutes[id] || {})[mode];
-			const state = ap.favouriteButtonState(plan, trackedSystem(), originSystem(), id, reachable);
-			if (state.scout && typeof theraRoute !== "undefined") { return scoutButtons(state.scout); }
-			const leg = state.leg || ap.favouriteLeg(plan, trackedSystem(), id, function() { return [0, 0]; }, originSystem());
-			const chainLeg = !!state.chainLeg;
+			const pick = characterPlan(id, mode);
+			const plan = pick.plan;
+			if (plan && plan.kind === "scout" && typeof theraRoute !== "undefined") { return scoutButtons(plan); }
+			const leg = ap.favouriteLeg(plan, trackedSystem(), id, function() { return [0, 0]; });	// availability only
 			const name = systemName(id);
 			let title;
 			if (leg.error) {
 				title = "Set destination in game: " + leg.error;
 			} else {
-				const from = chainLeg ? systemName(plan.exitSystemID) : "where you are";
+				const from = plan.kind === "direct" ? "where you are" : systemName(plan.exitSystemID);
 				title = "Set destination in game: " + name + " as your in-game destination"
-					+ (chainLeg ?" (take the wormholes to " + from + " yourself)" : "") + ". "
+					+ (plan.kind === "chain" ? " (take the wormholes to " + from + " yourself)" : "") + ". "
 					+ (mode === "safe"
 						? "The in-game autopilot picks its own route: set it to Prefer safer in game for a high-sec only route."
-						: "The in-game autopilot picks the route with your in-game route settings.");
+						: "The in-game autopilot picks the route with your in-game route settings.")
+				+ (pick.own ? " The route starts where your character is, not at the system selected on the map." : "");
 			}
 			return "<i class='autopilot-route-btn" + (leg.error ? " disabled" : "") + "' data-icon='auto' title='" + ap.escape(title) + "'></i>";
 		}
@@ -494,15 +452,17 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 			const fp = favouritesPanel;
 			const id = fp.toID($(this).closest(".fav-row").data("systemid"));
 			const mode = fp.rowMode(options, id);
-			const plan = (fp.lastRoutes[id] || {})[mode];
-			if (!awayFromOrigin() && plan && plan.kind === "scout") {
+			const plan = characterPlan(id, mode).plan;
+			if (plan && plan.kind === "scout") {
 				const index = Number($(this).data("leg")) || 0;
 				const scoutLeg = ap.scoutLeg(plan, index);
 				if (scoutLeg.error) { notify(ap.escape(scoutLeg.error), "yellow", 5000); return; }
 				push(scoutLeg.path, scoutLabel(plan, index, id, mode === "safe"), { safe: mode === "safe" });
 				return;
 			}
-			const leg = ap.favouriteLeg(plan, trackedSystem(), id, gatePathFn, originSystem());
+			const leg = ap.favouriteLeg(plan, trackedSystem(), id, function(from, to, safe) {
+				return ap.gatePath(gateMap(), appData.systems, from, to, safe, avoidList());
+			});
 			if (leg.error) { notify(ap.escape(leg.error), "yellow", 5000); return; }
 			push(leg.path, systemName(leg.from) + " → " + systemName(id) + (mode === "safe" ? " (safe)" : ""), { safe: mode === "safe" });
 		}
