@@ -103,6 +103,9 @@ const autopilotRoute = {
 	leave it at (the autopilot can't route through wormholes).
 	@param pathFn function(fromID, toID, safe) -> gate path
 	@return {path, from} or {error} */
+	/** Set destination clicked before the route from the character's system is worked out (it comes with the next draw) */
+	PLAN_PENDING: "Working out the route from where your character is: try again in a moment",
+
 	favouriteLeg: function(plan, startID, favID, pathFn) {
 		if (!plan || plan.status === "no-location") { return { error: "Your location isn't known" }; }
 		if (plan.status === "here") { return { error: "You are already there" }; }
@@ -404,7 +407,8 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 			const pick = characterPlan(id, mode);
 			const plan = pick.plan;
 			if (plan && plan.kind === "scout" && typeof theraRoute !== "undefined") { return scoutButtons(plan); }
-			const leg = ap.favouriteLeg(plan, trackedSystem(), id, function() { return [0, 0]; });	// availability only
+			const leg = pick.own && !plan ? { error: ap.PLAN_PENDING }
+				: ap.favouriteLeg(plan, trackedSystem(), id, function() { return [0, 0]; });	// availability only
 			const name = systemName(id);
 			let title;
 			if (leg.error) {
@@ -452,7 +456,14 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 			const fp = favouritesPanel;
 			const id = fp.toID($(this).closest(".fav-row").data("systemid"));
 			const mode = fp.rowMode(options, id);
-			const plan = characterPlan(id, mode).plan;
+			const pick = characterPlan(id, mode);
+			if (pick.own && !pick.plan) {
+				// The character just left the selected system: its plans come with the next chain draw
+				if (typeof chain !== "undefined" && chain && chain.data && chain.data.rawMap) { chain.redraw(); }
+				notify(ap.escape(ap.PLAN_PENDING), "yellow", 5000);
+				return;
+			}
+			const plan = pick.plan;
 			if (plan && plan.kind === "scout") {
 				const index = Number($(this).data("leg")) || 0;
 				const scoutLeg = ap.scoutLeg(plan, index);
