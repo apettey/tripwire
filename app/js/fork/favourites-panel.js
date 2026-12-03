@@ -184,13 +184,13 @@ const favouritesPanel = {
 		return route || (favouritesPanel.compact(opts) ? "shortest" : false);
 	},
 
-	/** Where routes start: the tracked character, else (compact rows) the system being viewed.
-	@return {systemID, source: "tracked" | "viewing"} or {systemID: null} */
-	origin: function(trackedID, viewingID, compact) {
+	/** Where routes start: the system selected on the chain map (the one being viewed), else the tracked character.
+	@return {systemID, source: "viewing" | "tracked"} or {systemID: null} */
+	origin: function(trackedID, viewingID) {
+		const viewing = favouritesPanel.toID(viewingID);
+		if (viewing) { return { systemID: viewing, source: "viewing" }; }
 		const tracked = favouritesPanel.toID(trackedID);
-		if (tracked) { return { systemID: tracked, source: "tracked" }; }
-		const viewing = compact ? favouritesPanel.toID(viewingID) : null;
-		return viewing ? { systemID: viewing, source: "viewing" } : { systemID: null };
+		return tracked ? { systemID: tracked, source: "tracked" } : { systemID: null };
 	},
 
 	/** The array to stand in for options.favorites while the chain map is built: iterating it gives only
@@ -565,7 +565,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 	(function() {
 		const fp = favouritesPanel;
 		let renderTimer = null;
-		let lastTracked = null;		// where the routes drawn last start (the tracked character, or the viewed system)
+		let lastTracked = null;		// where the routes drawn last start (the viewed system, or the tracked character)
 		let lastOrigin = { systemID: null };
 		let dragging = false;		// a row is being dragged: don't rebuild the list under it
 		let renderPending = false;
@@ -593,7 +593,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 					: originalNodes.apply(this, arguments);
 				try {
 					const compact = fp.compact(options);
-					lastOrigin = fp.origin(trackedSystem(), viewingSystem(), compact);
+					lastOrigin = fp.origin(trackedSystem(), viewingSystem());
 					lastTracked = lastOrigin.systemID;
 					const routeFavs = on ? fp.routeTargets(favorites, settings, compact) : [];
 					// Thera/Turnur routes on: EVE-Scout links drawn on the chain go through theraRoute (with its filters);
@@ -662,7 +662,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 			const summary = lastOrigin.source === "viewing" ? fp.viewingSummary(plain) : plain;
 			const style = typeof favouritesRouteStrip !== "undefined" ? favouritesRouteStrip.systemStyle(Object.assign({}, appData.systems[id] || {}, { name: system.name })) : null;
 			const label = style ? favouritesRouteStrip.shortLabel(style) : system.systemTypeName;
-			const from = lastOrigin.systemID ? " from " + systemName(lastOrigin.systemID) + (lastOrigin.source === "viewing" ? " (the system you are viewing)" : "") : "";
+			const from = lastOrigin.systemID ? " from " + systemName(lastOrigin.systemID) + (lastOrigin.source === "viewing" ? " (the system selected on the map)" : " (your location)") : "";
 			const routeTitle = !flags.route
 				? "Show this route on the chain map: off. Click for the shortest route, again for the safe (high-sec only) route"
 				: (flags.route === "safe" ? "Safe route (high-sec only) on the chain map: click to turn it off" : "Shortest route on the chain map: click for the safe (high-sec only) route");
@@ -687,11 +687,11 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 		/** Header text: where the routes start */
 		function originText() {
 			if (!fp.compact(options)) { return { text: "", title: "" }; }
-			if (!lastOrigin.systemID) { return { text: "no location", title: "Routes start at your tracked character, or the system you are viewing" }; }
+			if (!lastOrigin.systemID) { return { text: "no location", title: "Routes start at the system selected on the chain map, or your tracked character" }; }
 			const name = systemName(lastOrigin.systemID);
 			return lastOrigin.source === "viewing"
-				? { text: "from " + name + " (viewing)", title: "No character is tracked: routes start at the system you are viewing" }
-				: { text: "from " + name, title: "Routes start at your tracked character's location" };
+				? { text: "from " + name, title: "Routes start at the system selected on the chain map: click another system to route from there" }
+				: { text: "from " + name + " (you)", title: "No system is selected: routes start at your tracked character's location" };
 		}
 
 		function rowHtml(id, settings) {
@@ -701,7 +701,8 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 			const region = (tripwire.regions && tripwire.regions[system.regionID]) ? tripwire.regions[system.regionID].name : "";
 			const flags = fp.flags(settings, id);
 			const info = flags.route ? Object.assign({}, fp.lastRoutes[id] || {}, { mode: flags.route }) : null;
-			const summary = fp.routeSummary(info, system.name, systemName);
+			const plain = fp.routeSummary(info, system.name, systemName);
+			const summary = info && lastOrigin.source === "viewing" ? fp.viewingSummary(plain) : plain;
 			const routeState = !flags.route ? "" : (" fav-route-" + flags.route + (summary.ok ? " fav-route-ok" : " fav-route-none"));
 			const next = { shortest: "click for the safe (high-sec only) route", safe: "click to turn the route off" }[flags.route] || "";
 			const routeTitle = summary.title + (next ? " (" + next + ")" : "");
@@ -981,11 +982,11 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 				render();
 			});
 
-			// Routes start at the tracked character: redraw when they move
+			// Routes start at the selected system (else the tracked character): redraw when it changes
 			setInterval(function() {
 				const compact = fp.compact(options);
 				if (!isOn() || !fp.routeTargets(options.favorites, current(), compact).length) { return; }
-				if (String(fp.origin(trackedSystem(), viewingSystem(), compact).systemID) !== String(lastTracked)) { redrawChain(); }
+				if (String(fp.origin(trackedSystem(), viewingSystem()).systemID) !== String(lastTracked)) { redrawChain(); }
 			}, fp.LOCATION_CHECK_MS);
 		});
 	})();

@@ -104,6 +104,13 @@ const autopilotRoute = {
 	@param pathFn function(fromID, toID, safe) -> gate path
 	@return {path, from} or {error} */
 	favouriteLeg: function(plan, startID, favID, pathFn) {
+		// The panel routes from the system selected on the map: when that is the favourite itself or off the chain,
+		// the character (somewhere else) can still be sent there by gates
+		const start = autopilotRoute.toID(startID);
+		if (plan && (plan.status === "no-location" || plan.status === "here") && start && start !== autopilotRoute.toID(favID)) {
+			const direct = pathFn(start, favID, plan.mode === "safe");
+			if (direct && direct.length > 1) { return { path: direct, from: start }; }
+		}
 		if (!plan || plan.status === "no-location") { return { error: "Your location isn't known" }; }
 		if (plan.status === "here") { return { error: "You are already there" }; }
 		if (plan.status !== "ok") { return { error: plan.mode === "safe" ? "No high-sec only route" : "No route" }; }
@@ -403,9 +410,10 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 			if (leg.error) {
 				title = "Set destination in game: " + leg.error;
 			} else {
-				const from = plan.kind === "direct" ? "where you are" : systemName(plan.exitSystemID);
+				const chainLeg = !!plan && plan.status === "ok" && plan.kind === "chain";
+				const from = chainLeg ? systemName(plan.exitSystemID) : "where you are";
 				title = "Set destination in game: " + name + " as your in-game destination"
-					+ (plan.kind === "chain" ? " (take the wormholes to " + from + " yourself)" : "") + ". "
+					+ (chainLeg ?" (take the wormholes to " + from + " yourself)" : "") + ". "
 					+ (mode === "safe"
 						? "The in-game autopilot picks its own route: set it to Prefer safer in game for a high-sec only route."
 						: "The in-game autopilot picks the route with your in-game route settings.");

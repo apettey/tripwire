@@ -61,10 +61,9 @@ describe('Favourites panel', () => {
 		it('routeTargets not compact: only Route on, highlighted', () => assert.deepEqual(
 			fp.routeTargets([JITA, AMARR, DODIXIE], s, false), [{ systemID: AMARR, mode: 'safe', highlight: true }]));
 		it('routeTargets: junk favourites dropped', () => assert.deepEqual(fp.routeTargets(['x|1', null], s, true), []));
-		it('origin: tracked character first', () => assert.deepEqual(fp.origin(JITA, AMARR, true), { systemID: JITA, source: 'tracked' }));
-		it('origin: viewed system when untracked (compact)', () => assert.deepEqual(fp.origin(null, String(AMARR), true), { systemID: AMARR, source: 'viewing' }));
-		it('origin: no fallback without compact rows', () => assert.deepEqual(fp.origin(null, AMARR, false), { systemID: null }));
-		it('origin: nothing known', () => assert.deepEqual(fp.origin(undefined, 'x|1', true), { systemID: null }));
+		it('origin: the system selected on the map first, even with a tracked character', () => assert.deepEqual(fp.origin(JITA, String(AMARR)), { systemID: AMARR, source: 'viewing' }));
+		it('origin: tracked character when no system is selected', () => assert.deepEqual(fp.origin(JITA, undefined), { systemID: JITA, source: 'tracked' }));
+		it('origin: nothing known', () => assert.deepEqual(fp.origin(undefined, 'x|1'), { systemID: null }));
 		it('rowMode: Route setting wins', () => assert.equal(fp.rowMode({ favoritesPanel: { systems: { 30002187: { route: 'safe' } } } }, AMARR), 'safe'));
 		it('rowMode: compact falls back to shortest', () => assert.equal(fp.rowMode({}, JITA), 'shortest'));
 		it('rowMode: no route without compact rows', () => assert.equal(fp.rowMode({ favouritesCompact: { enabled: false } }, JITA), false));

@@ -93,6 +93,10 @@ describe('Set destination in game', () => {
 			assert.equal(autopilotRoute.favouriteLeg(plan, PERIMETER, JITA, pathFn).error, 'Nothing to fly by gates after the chain');
 		});
 		it('Here', () => assert.ok(autopilotRoute.favouriteLeg({ status: 'here' }, JITA, JITA, pathFn).error));
+		it('Selected system is the favourite, character elsewhere: gates from the character', () =>
+			assert.deepEqual(autopilotRoute.favouriteLeg({ status: 'here', mode: 'shortest' }, PERIMETER, JITA, pathFn).path, [PERIMETER, JITA]));
+		it('Selected system off the chain, character in k-space: gates from the character', () =>
+			assert.deepEqual(autopilotRoute.favouriteLeg({ status: 'no-location', mode: 'shortest' }, PERIMETER, JITA, pathFn).path, [PERIMETER, JITA]));
 		it('Direct with no tracked character (route from the viewed system)', () => assert.equal(
 			autopilotRoute.favouriteLeg({ status: 'ok', kind: 'direct', gatesIn: 3 }, null, JITA, pathFn).error,
 			'No character is tracked (the route starts at the system you are viewing)'));
