@@ -99,6 +99,9 @@ const autopilotRoute = {
 			: " (" + jumps + " jump" + (jumps === 1 ? "" : "s") + (from ? " from " + from : "") + ")");
 	},
 
+	/** Set destination clicked before the route from the character's system is worked out (it comes with the next draw) */
+	PLAN_PENDING: "Working out the route from where your character is: try again in a moment",
+
 	/** The gate leg of a Favourites panel plan. Direct: from where you are. Through the chain: from the system you
 	leave it at (the autopilot can't route through wormholes).
 	@param pathFn function(fromID, toID, safe) -> gate path
@@ -107,7 +110,7 @@ const autopilotRoute = {
 		if (!plan || plan.status === "no-location") { return { error: "Your location isn't known" }; }
 		if (plan.status === "here") { return { error: "You are already there" }; }
 		if (plan.status !== "ok") { return { error: plan.mode === "safe" ? "No high-sec only route" : "No route" }; }
-		if (plan.kind === "direct" && !autopilotRoute.toID(startID)) { return { error: "No character is tracked (the route starts at the system you are viewing)" }; }
+		if (plan.kind === "direct" && !autopilotRoute.toID(startID)) { return { error: "No character is tracked (the route starts at the system selected on the map)" }; }
 		const from = plan.kind === "direct" ? autopilotRoute.toID(startID) : autopilotRoute.toID(plan.exitSystemID);
 		const gates = plan.kind === "direct" ? plan.gatesIn : plan.gatesOut;
 		if (!from || !gates) { return { error: "Nothing to fly by gates after the chain" }; }
@@ -238,6 +241,12 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 
 		function systemName(id) { return ((tripwire.systems && tripwire.systems[id]) || appData.systems[id] || {}).name || String(id); }
 		function trackedSystem() { return tripwire.client && tripwire.client.EVE ? tripwire.client.EVE.systemID : null; }
+		/** The Favourites plan for the character: the row's own, or (the character isn't where the panel's routes start)
+		the one from the character's system */
+		function characterPlan(id, mode) {
+			const fp = favouritesPanel;
+			return fp.characterPlan(fp.lastRoutes, fp.characterRoutes, trackedSystem(), fp.lastOrigin ? fp.lastOrigin.systemID : null, id, mode);
+		}
 		function gateMap() { return (tripwire.map && tripwire.map.shortest) || appData.map.shortest; }
 		function notify(html, color, stick) {
 			if (typeof Notify !== "undefined") { Notify.trigger(html, color, stick); } else { console.log(html); }
@@ -395,9 +404,11 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 			const fp = favouritesPanel;
 			const mode = fp.rowMode(options, id);	// compact rows: every favourite has a route
 			if (!mode) { return ""; }
-			const plan = (fp.lastRoutes[id] || {})[mode];
+			const pick = characterPlan(id, mode);
+			const plan = pick.plan;
 			if (plan && plan.kind === "scout" && typeof theraRoute !== "undefined") { return scoutButtons(plan); }
-			const leg = ap.favouriteLeg(plan, trackedSystem(), id, function() { return [0, 0]; });	// availability only
+			const leg = pick.own && !plan ? { error: ap.PLAN_PENDING }
+				: ap.favouriteLeg(plan, trackedSystem(), id, function() { return [0, 0]; });	// availability only
 			const name = systemName(id);
 			let title;
 			if (leg.error) {
@@ -408,7 +419,8 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 					+ (plan.kind === "chain" ? " (take the wormholes to " + from + " yourself)" : "") + ". "
 					+ (mode === "safe"
 						? "The in-game autopilot picks its own route: set it to Prefer safer in game for a high-sec only route."
-						: "The in-game autopilot picks the route with your in-game route settings.");
+						: "The in-game autopilot picks the route with your in-game route settings.")
+				+ (pick.own ? " The route starts where your character is, not at the system selected on the map." : "");
 			}
 			return "<i class='autopilot-route-btn" + (leg.error ? " disabled" : "") + "' data-icon='auto' title='" + ap.escape(title) + "'></i>";
 		}
@@ -444,7 +456,14 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 			const fp = favouritesPanel;
 			const id = fp.toID($(this).closest(".fav-row").data("systemid"));
 			const mode = fp.rowMode(options, id);
-			const plan = (fp.lastRoutes[id] || {})[mode];
+			const pick = characterPlan(id, mode);
+			if (pick.own && !pick.plan) {
+				// The character just left the selected system: its plans come with the next chain draw
+				if (typeof chain !== "undefined" && chain && chain.data && chain.data.rawMap) { chain.redraw(); }
+				notify(ap.escape(ap.PLAN_PENDING), "yellow", 5000);
+				return;
+			}
+			const plan = pick.plan;
 			if (plan && plan.kind === "scout") {
 				const index = Number($(this).data("leg")) || 0;
 				const scoutLeg = ap.scoutLeg(plan, index);

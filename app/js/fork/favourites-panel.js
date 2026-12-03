@@ -18,6 +18,10 @@ const favouritesPanel = {
 
 	// Result of the last decorate() call: {<systemID>: route info}
 	lastRoutes: {},
+	// Where those routes start (origin()): {systemID, source}
+	lastOrigin: { systemID: null },
+	// Same shape as lastRoutes, from the tracked character's system when that isn't lastOrigin (else {})
+	characterRoutes: {},
 
 	escape: function(text) {
 		return String(text === undefined || text === null ? "" : text)
@@ -184,13 +188,13 @@ const favouritesPanel = {
 		return route || (favouritesPanel.compact(opts) ? "shortest" : false);
 	},
 
-	/** Where routes start: the tracked character, else (compact rows) the system being viewed.
-	@return {systemID, source: "tracked" | "viewing"} or {systemID: null} */
-	origin: function(trackedID, viewingID, compact) {
+	/** Where routes start: the system selected on the chain map (the one being viewed), else the tracked character.
+	@return {systemID, source: "viewing" | "tracked"} or {systemID: null} */
+	origin: function(trackedID, viewingID) {
+		const viewing = favouritesPanel.toID(viewingID);
+		if (viewing) { return { systemID: viewing, source: "viewing" }; }
 		const tracked = favouritesPanel.toID(trackedID);
-		if (tracked) { return { systemID: tracked, source: "tracked" }; }
-		const viewing = compact ? favouritesPanel.toID(viewingID) : null;
-		return viewing ? { systemID: viewing, source: "viewing" } : { systemID: null };
+		return tracked ? { systemID: tracked, source: "tracked" } : { systemID: null };
 	},
 
 	/** The array to stand in for options.favorites while the chain map is built: iterating it gives only
@@ -337,7 +341,7 @@ const favouritesPanel = {
 
 	/** Everything a route needs about the current chain map, worked out once per draw.
 	@param result chain.nodes() output
-	@param startSystemID where the tracked character is
+	@param startSystemID where routes start: the system selected on the map, else the tracked character (origin())
 	@param exits [{systemID, nodeID}] k-space systems on the chain (routeDestinations.chainExits)
 	@param distances function(systemID, safe) -> gateDistances (memoised by the caller)
 	@param systems appData.systems-like lookup
@@ -362,7 +366,7 @@ const favouritesPanel = {
 		return !!line && typeof line[3] === "string" && line[3].indexOf("ES-") === 0;
 	},
 
-	/** Quickest way from the tracked location to a favourite, for one route mode ("shortest" or "safe": your
+	/** Quickest way from the route origin (the selected system, else the tracked character) to a favourite, for one route mode ("shortest" or "safe": your
 	location and the favourite may be any security, every system you gate through in between is high-sec, including
 	the chain systems you gate into or out of; wormhole legs through the chain are allowed either way).
 	Candidates: gates straight there (k-space start); otherwise into the chain (you are on it, or gates to a
@@ -479,10 +483,21 @@ const favouritesPanel = {
 				for (let i = line[2].length - 1; i >= 0; i--) { if (own.indexOf(line[2][i]) >= 0) { line[2].splice(i, 1); } }
 			}
 		});
-		const routes = {};
-		if (!(routeFavorites || []).length) { return routes; }
+		if (!(routeFavorites || []).length) { return {}; }
 		const ctx = favouritesPanel.context(result, startSystemID, exits, distances, systems, ignore, !!scout);
+		const routes = favouritesPanel.planAll(ctx, routeFavorites, scout);
 		routeFavorites.forEach(function(f) {
+			if (f.highlight !== false) { favouritesPanel.highlight(ctx, f.systemID, routes[f.systemID][f.mode === "safe" ? "safe" : "shortest"]); }
+		});
+		return routes;
+	},
+
+	/** Plans for each favourite from one context (no drawing): {<favID>: {mode, shortest, safe}}.
+	Used by decorate, and for the tracked character when it isn't where the routes start (Set destination in game
+	sends the character's own route). @param scout see decorate */
+	planAll: function(ctx, routeFavorites, scout) {
+		const routes = {};
+		(routeFavorites || []).forEach(function(f) {
 			// A compact row that only shows the shortest route (Route off) skips the safe one: it is only the
 			// tooltip's comparison, and every favourite is routed on each draw
 			const modes = f.highlight === false && f.mode !== "safe" ? ["shortest"] : ["shortest", "safe"];
@@ -495,9 +510,18 @@ const favouritesPanel = {
 				});
 			}
 			routes[f.systemID] = info;
-			if (f.highlight !== false) { favouritesPanel.highlight(ctx, f.systemID, info[f.mode === "safe" ? "safe" : "shortest"]); }
 		});
 		return routes;
+	},
+
+	/** The plan Set destination in game uses for a favourite: the panel's own when the tracked character is where the
+	routes start (or none is tracked), else the plan from the character's system (characterRoutes).
+	@return {plan, own: true when it is the character's plan, not the one the row shows} */
+	characterPlan: function(routes, characterRoutes, trackedID, originID, favID, mode) {
+		const tracked = favouritesPanel.toID(trackedID), origin = favouritesPanel.toID(originID), id = favouritesPanel.toID(favID);
+		const own = !!(tracked && origin && tracked !== origin);
+		const from = own ? characterRoutes : routes;
+		return { plan: ((from || {})[id] || {})[mode], own: own };
 	},
 
 	/** Short breakdown of a plan, e.g. "4g → 2wh → 6g" or "direct 9g" */
@@ -534,15 +558,15 @@ const favouritesPanel = {
 		return favouritesPanel.planText(plan) + " (" + steps.join(", ") + ")";
 	},
 
-	/** routeSummary's words when the route starts at the viewed system, not the character's location */
+	/** routeSummary's words when the route starts at the system selected on the map, not the character's location */
 	viewingSummary: function(summary) {
 		const words = function(t) {
 			return String(t || "")
-				.replace(/you are in J-space off the chain map/g, "the system you are viewing is in J-space off the chain map")
-				.replace(/your location isn't known/g, "no character is tracked and no system is viewed")
-				.replace(/you are in /g, "you are viewing ");
+				.replace(/you are in J-space off the chain map/g, "the system selected on the map is in J-space off the chain map")
+				.replace(/your location isn't known/g, "no system is selected and no character is tracked")
+				.replace(/you are in /g, "the selected system is ");
 		};
-		return Object.assign({}, summary, { text: summary.text === "here" ? "viewing" : summary.text, title: words(summary.title) });
+		return Object.assign({}, summary, { text: summary.text === "here" ? "selected" : summary.text, title: words(summary.title) });
 	},
 
 	/** Text and tooltip for a favourite's route: the selected mode first, the other one too when it differs */
@@ -565,8 +589,9 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 	(function() {
 		const fp = favouritesPanel;
 		let renderTimer = null;
-		let lastTracked = null;		// where the routes drawn last start (the tracked character, or the viewed system)
+		let lastTracked = null;		// where the routes drawn last start (the viewed system, or the tracked character)
 		let lastOrigin = { systemID: null };
+		let lastCharacter = "null";	// the tracked character's system at the last draw (characterRoutes)
 		let dragging = false;		// a row is being dragged: don't rebuild the list under it
 		let renderPending = false;
 		let tooltipTimer = null;
@@ -593,14 +618,21 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 					: originalNodes.apply(this, arguments);
 				try {
 					const compact = fp.compact(options);
-					lastOrigin = fp.origin(trackedSystem(), viewingSystem(), compact);
+					lastOrigin = fp.origin(trackedSystem(), viewingSystem());
 					lastTracked = lastOrigin.systemID;
+					fp.lastOrigin = lastOrigin;
 					const routeFavs = on ? fp.routeTargets(favorites, settings, compact) : [];
 					// Thera/Turnur routes on: EVE-Scout links drawn on the chain go through theraRoute (with its filters);
 					// off: they count as chain wormholes and exits, as before
 					const scout = typeof theraRoute !== "undefined" && theraRoute.enabled && theraRoute.enabled() ? theraRoute.favouriteScout : null;
 					const exits = routeFavs.length ? routeDestinations.chainExits(result.map.rows, scout ? result.lines : null) : [];
 					fp.lastRoutes = fp.decorate(result, routeFavs, lastTracked, exits, gateDistances, appData.systems, avoidList(), scout);
+					// The character isn't where the routes start: plan from where they are too (Set destination in game)
+					const character = fp.toID(trackedSystem());
+					lastCharacter = String(character);
+					fp.characterRoutes = character && character !== lastOrigin.systemID && routeFavs.length
+						? fp.planAll(fp.context(result, character, exits, gateDistances, appData.systems, avoidList(), !!scout), routeFavs, scout)
+						: {};
 				} catch (e) { console.error("Favourites panel: route decorate failed", e); }
 				clearTimeout(renderTimer);
 				renderTimer = setTimeout(render, 0);
@@ -662,7 +694,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 			const summary = lastOrigin.source === "viewing" ? fp.viewingSummary(plain) : plain;
 			const style = typeof favouritesRouteStrip !== "undefined" ? favouritesRouteStrip.systemStyle(Object.assign({}, appData.systems[id] || {}, { name: system.name })) : null;
 			const label = style ? favouritesRouteStrip.shortLabel(style) : system.systemTypeName;
-			const from = lastOrigin.systemID ? " from " + systemName(lastOrigin.systemID) + (lastOrigin.source === "viewing" ? " (the system you are viewing)" : "") : "";
+			const from = lastOrigin.systemID ? " from " + systemName(lastOrigin.systemID) + (lastOrigin.source === "viewing" ? " (the system selected on the map)" : " (your location)") : "";
 			const routeTitle = !flags.route
 				? "Show this route on the chain map: off. Click for the shortest route, again for the safe (high-sec only) route"
 				: (flags.route === "safe" ? "Safe route (high-sec only) on the chain map: click to turn it off" : "Shortest route on the chain map: click for the safe (high-sec only) route");
@@ -687,11 +719,11 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 		/** Header text: where the routes start */
 		function originText() {
 			if (!fp.compact(options)) { return { text: "", title: "" }; }
-			if (!lastOrigin.systemID) { return { text: "no location", title: "Routes start at your tracked character, or the system you are viewing" }; }
+			if (!lastOrigin.systemID) { return { text: "no location", title: "Routes start at the system selected on the chain map, or your tracked character" }; }
 			const name = systemName(lastOrigin.systemID);
 			return lastOrigin.source === "viewing"
-				? { text: "from " + name + " (viewing)", title: "No character is tracked: routes start at the system you are viewing" }
-				: { text: "from " + name, title: "Routes start at your tracked character's location" };
+				? { text: "from " + name, title: "Routes start at the system selected on the chain map: click another system to route from there" }
+				: { text: "from " + name + " (you)", title: "No system is selected: routes start at your tracked character's location" };
 		}
 
 		function rowHtml(id, settings) {
@@ -701,7 +733,8 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 			const region = (tripwire.regions && tripwire.regions[system.regionID]) ? tripwire.regions[system.regionID].name : "";
 			const flags = fp.flags(settings, id);
 			const info = flags.route ? Object.assign({}, fp.lastRoutes[id] || {}, { mode: flags.route }) : null;
-			const summary = fp.routeSummary(info, system.name, systemName);
+			const plain = fp.routeSummary(info, system.name, systemName);
+			const summary = info && lastOrigin.source === "viewing" ? fp.viewingSummary(plain) : plain;
 			const routeState = !flags.route ? "" : (" fav-route-" + flags.route + (summary.ok ? " fav-route-ok" : " fav-route-none"));
 			const next = { shortest: "click for the safe (high-sec only) route", safe: "click to turn the route off" }[flags.route] || "";
 			const routeTitle = summary.title + (next ? " (" + next + ")" : "");
@@ -981,11 +1014,13 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 				render();
 			});
 
-			// Routes start at the tracked character: redraw when they move
+			// Routes start at the selected system (else the tracked character), and Set destination in game plans from
+			// the character: redraw when either changes
 			setInterval(function() {
 				const compact = fp.compact(options);
 				if (!isOn() || !fp.routeTargets(options.favorites, current(), compact).length) { return; }
-				if (String(fp.origin(trackedSystem(), viewingSystem(), compact).systemID) !== String(lastTracked)) { redrawChain(); }
+				if (String(fp.origin(trackedSystem(), viewingSystem()).systemID) !== String(lastTracked)
+					|| String(fp.toID(trackedSystem())) !== lastCharacter) { redrawChain(); }
 			}, fp.LOCATION_CHECK_MS);
 		});
 	})();

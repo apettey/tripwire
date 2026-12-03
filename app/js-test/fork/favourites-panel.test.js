@@ -61,18 +61,17 @@ describe('Favourites panel', () => {
 		it('routeTargets not compact: only Route on, highlighted', () => assert.deepEqual(
 			fp.routeTargets([JITA, AMARR, DODIXIE], s, false), [{ systemID: AMARR, mode: 'safe', highlight: true }]));
 		it('routeTargets: junk favourites dropped', () => assert.deepEqual(fp.routeTargets(['x|1', null], s, true), []));
-		it('origin: tracked character first', () => assert.deepEqual(fp.origin(JITA, AMARR, true), { systemID: JITA, source: 'tracked' }));
-		it('origin: viewed system when untracked (compact)', () => assert.deepEqual(fp.origin(null, String(AMARR), true), { systemID: AMARR, source: 'viewing' }));
-		it('origin: no fallback without compact rows', () => assert.deepEqual(fp.origin(null, AMARR, false), { systemID: null }));
-		it('origin: nothing known', () => assert.deepEqual(fp.origin(undefined, 'x|1', true), { systemID: null }));
+		it('origin: the system selected on the map first, even with a tracked character', () => assert.deepEqual(fp.origin(JITA, String(AMARR)), { systemID: AMARR, source: 'viewing' }));
+		it('origin: tracked character when no system is selected', () => assert.deepEqual(fp.origin(JITA, undefined), { systemID: JITA, source: 'tracked' }));
+		it('origin: nothing known', () => assert.deepEqual(fp.origin(undefined, 'x|1'), { systemID: null }));
 		it('rowMode: Route setting wins', () => assert.equal(fp.rowMode({ favoritesPanel: { systems: { 30002187: { route: 'safe' } } } }, AMARR), 'safe'));
 		it('rowMode: compact falls back to shortest', () => assert.equal(fp.rowMode({}, JITA), 'shortest'));
 		it('rowMode: no route without compact rows', () => assert.equal(fp.rowMode({ favouritesCompact: { enabled: false } }, JITA), false));
 		it('viewingSummary: here and off-chain words', () => {
 			const v = fp.viewingSummary({ text: 'here', title: 'Route (shortest): you are in Jita', ok: true });
-			assert.deepEqual(v, { text: 'viewing', title: 'Route (shortest): you are viewing Jita', ok: true });
+			assert.deepEqual(v, { text: 'selected', title: 'Route (shortest): the selected system is Jita', ok: true });
 			assert.equal(fp.viewingSummary({ text: '', title: 'no route: you are in J-space off the chain map' }).title,
-				'no route: the system you are viewing is in J-space off the chain map');
+				'no route: the system selected on the map is in J-space off the chain map');
 		});
 	});
 
@@ -343,6 +342,24 @@ describe('Favourites panel', () => {
 			r.lines[0][2].push('rally-route', 'favourite-route', 'favourite-safe-route');
 			fp.decorate(r, [], L, exits, distances, systems);
 			assert.deepEqual(r.lines[0][2], ['rally-route']);
+		});
+		it('planAll: plans from the character without marking the map (J-space on the chain keeps its exit leg)', () => {
+			const r = withCalc();
+			const routes = fp.planAll(ctx(r, HOME), [{ systemID: F, mode: 'shortest', highlight: true }]);
+			assert.deepEqual([routes[F].shortest.kind, routes[F].shortest.exitSystemID, routes[F].safe.exitSystemID], ['chain', B, U]);
+			assert.deepEqual(lineIds(r, 'favourite-route'), []);
+			assert.deepEqual(marked(r, 'favourite-route-node'), []);
+		});
+		describe('characterPlan (Set destination in game)', () => {
+			const rows = { [F]: { shortest: { from: 'selected' } } }, own = { [F]: { shortest: { from: 'character' } } };
+			it('Character at the selected system: the row\'s plan', () =>
+				assert.deepEqual(fp.characterPlan(rows, own, U, U, F, 'shortest'), { plan: { from: 'selected' }, own: false }));
+			it('Character in J-space on the chain, another system selected: the character\'s plan', () =>
+				assert.deepEqual(fp.characterPlan(rows, own, HOME, String(U), F, 'shortest'), { plan: { from: 'character' }, own: true }));
+			it('No character tracked: the row\'s plan', () =>
+				assert.deepEqual(fp.characterPlan(rows, own, null, U, F, 'shortest'), { plan: { from: 'selected' }, own: false }));
+			it('Not worked out (yet): no plan', () =>
+				assert.deepEqual(fp.characterPlan(rows, {}, HOME, U, F, 'shortest'), { plan: undefined, own: true }));
 		});
 		it('markNode is idempotent', () => assert.equal(fp.markNode(fp.markNode("<div class='node x'>", 'a'), 'a'), "<div class='node a x'>"));
 

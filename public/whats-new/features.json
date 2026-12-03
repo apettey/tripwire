@@ -1,6 +1,15 @@
 {
   "features": [
     {
+      "pr": 197,
+      "date": "2026-12-03",
+      "title": "Favourites: routes from the selected system",
+      "description": "The Favourites panel now works out its routes from the system you have selected on the chain map, not from where your character last jumped. Click another system on the map and the jumps to each favourite change with it; the panel header says which system they start from. With no system selected, routes start at your tracked character.\n\nSet destination in game still sends your character's own route from where they are.",
+      "images": [
+        { "src": "whats-new/img/pr-197-favourites-selected-system.png", "caption": "Dodixie selected on the map: the favourites are routed from Dodixie" }
+      ]
+    },
+    {
       "pr": 196,
       "date": "2026-12-03",
       "title": "Watchlist filters: Ping Discord and Play sound",

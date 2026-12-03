@@ -95,8 +95,10 @@ describe('Set destination in game', () => {
 		it('Here', () => assert.ok(autopilotRoute.favouriteLeg({ status: 'here' }, JITA, JITA, pathFn).error));
 		it('Direct with no tracked character (route from the viewed system)', () => assert.equal(
 			autopilotRoute.favouriteLeg({ status: 'ok', kind: 'direct', gatesIn: 3 }, null, JITA, pathFn).error,
-			'No character is tracked (the route starts at the system you are viewing)'));
+			'No character is tracked (the route starts at the system selected on the map)'));
 		it('No route', () => assert.equal(autopilotRoute.favouriteLeg({ status: 'no-route', mode: 'safe' }, JITA, AMARR, pathFn).error, 'No high-sec only route'));
+		it('Character just left the selected system (plan not worked out yet): says it is coming, not "location unknown"', () =>
+			assert.ok(/Working out the route from where your character is/.test(autopilotRoute.PLAN_PENDING)));
 		it('No plan', () => assert.ok(autopilotRoute.favouriteLeg(undefined, JITA, AMARR, pathFn).error));
 	});
 
