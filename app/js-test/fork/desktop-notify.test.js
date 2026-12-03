@@ -117,6 +117,15 @@ describe('forkDesktopNotify', () => {
 			assert.strictEqual(n.body, 'On the chain: J1 (C3), J2 (C3), J3 (C3), J4 (C3), J5 (C3), J6 (C3) and 2 more');
 			assert.strictEqual(n.tag, 'tripwire-watchlist-9');
 		});
+		it('watchlist: silent when the filter has Play sound off, unchanged otherwise', () => {
+			const g = { filterID: 9, filterName: 'Quiet', systemIDs: [1] };
+			const quiet = dn.watchlistNote(g, null, true);
+			assert.strictEqual(quiet.silent, true);
+			assert.strictEqual(dn.payload(quiet).options.silent, true);
+			['silent' in dn.watchlistNote(g), 'silent' in dn.watchlistNote(g, null, false)].forEach(v => assert.strictEqual(v, false));
+			assert.strictEqual('silent' in dn.payload(dn.watchlistNote(g)).options, false);
+			assert.strictEqual('silent' in dn.payload({ type: 'timer', title: 'T', silent: 'yes' }).options, false);
+		});
 		it('Fight here: where, comp and who', () => {
 			const n = dn.rallyNote('A1 · J123456', { comp: { name: 'Shield' }, setBy: 'Bob' });
 			assert.deepStrictEqual(n, { type: 'rally', title: 'Fight here: A1 · J123456', body: 'Shield · set by Bob', tag: 'tripwire-rally' });

@@ -21,8 +21,10 @@ const WATCHLIST_SIZES = ['S', 'M', 'L', 'VL', 'XL'];
 const WATCHLIST_SIZE_MAX = [5000000, 62000000, 410000000, 1000000000];   // kg per size class (sizeTags.classes); above: XL
 
 const WATCHLIST_DDL = [
-    // Filters per mask: a JSON list of {id, name, enabled, conditions, updatedAt (unix), updatedBy}, normalised by
-    // watchlist_normalise_filters(). One row per mask; admins change it in a transaction (SELECT ... FOR UPDATE).
+    // Filters per mask: a JSON list of {id, name, enabled, discord, sound, conditions, updatedAt (unix), updatedBy},
+    // normalised by watchlist_normalise_filters(). discord / sound (missing = true): the filter's matches are posted by
+    // the Discord type / play the Watchlist sound in the app. One row per mask; admins change it in a transaction
+    // (SELECT ... FOR UPDATE).
     "CREATE TABLE IF NOT EXISTS `fork_watchlist` (
       `maskID` decimal(12,1) NOT NULL,
       `filters` mediumtext NOT NULL,
@@ -206,7 +208,9 @@ function watchlist_normalise_conditions($c) {
     return $out;
 }
 
-/** A filter as {id, name, enabled, conditions} (+ updatedAt / updatedBy when stored), or null */
+/** A filter as {id, name, enabled, discord, sound, conditions} (+ updatedAt / updatedBy when stored), or null. discord /
+    sound: whether the Discord type posts its matches and whether a new match plays the Watchlist sound in the app (a
+    missing key means on, so filters saved before them behave as before). */
 function watchlist_normalise_filter($f) {
     if (!is_array($f)) return null;
     // Like JavaScript's String(): true -> 'true'
@@ -219,6 +223,8 @@ function watchlist_normalise_filter($f) {
         'id' => $id,
         'name' => $name !== '' ? $name : 'Unnamed filter',
         'enabled' => ($f['enabled'] ?? true) !== false,
+        'discord' => ($f['discord'] ?? true) !== false,
+        'sound' => ($f['sound'] ?? true) !== false,
         'conditions' => watchlist_normalise_conditions($f['conditions'] ?? null),
     ];
     if (isset($f['updatedAt']) && is_numeric($f['updatedAt'])) $out['updatedAt'] = max(0, (int) $f['updatedAt']);
@@ -414,7 +420,8 @@ function watchlist_match(array $filters, array $entries, array $data) {
  * A filter from an admin's request, checked against the static data: [filter, errors]. Conditions are normalised
  * like the browser does; IDs must exist (system, region, constellation, wormhole types; K162 is no type to look for),
  * a name and at least one condition are required. Keeps the ID of an existing filter, otherwise makes a new one;
- * updatedAt / updatedBy are set here, never taken from the request.
+ * updatedAt / updatedBy are set here, never taken from the request. discord / sound are on unless sent as false (every
+ * save moves updatedAt, so turning discord back on re-baselines the Discord type: nothing already on the chain is posted).
  */
 function watchlist_validate_filter($input, array $existing, array $data, $by, $now = null) {
     $now = $now ?? time();
@@ -441,7 +448,8 @@ function watchlist_validate_filter($input, array $existing, array $data, $by, $n
     $ids = array_map(function ($f) { return $f['id']; }, $existing);
     $id = is_string($input['id'] ?? null) && in_array($input['id'], $ids, true) ? $input['id'] : watchlist_new_id($ids);
     return [[
-        'id' => $id, 'name' => $name, 'enabled' => ($input['enabled'] ?? true) !== false, 'conditions' => $c,
+        'id' => $id, 'name' => $name, 'enabled' => ($input['enabled'] ?? true) !== false,
+        'discord' => ($input['discord'] ?? true) !== false, 'sound' => ($input['sound'] ?? true) !== false, 'conditions' => $c,
         'updatedAt' => (int) $now, 'updatedBy' => mb_substr((string) $by, 0, 100),
     ], []];
 }
@@ -469,7 +477,8 @@ function watchlist_save(PDO $db, $maskID, array $filters, $by) {
 /** Filters for the browser: without who changed them when */
 function watchlist_public_filters(array $filters) {
     return array_map(function ($f) {
-        return ['id' => $f['id'], 'name' => $f['name'], 'enabled' => $f['enabled'], 'conditions' => (object) $f['conditions']];
+        return ['id' => $f['id'], 'name' => $f['name'], 'enabled' => $f['enabled'], 'discord' => $f['discord'] ?? true, 'sound' => $f['sound'] ?? true,
+            'conditions' => (object) $f['conditions']];
     }, $filters);
 }
 

@@ -22,6 +22,10 @@
 // when it comes back). Afterwards a match is announced when none of its holes was seen before: a second way into a
 // system already announced isn't news, a system reached again after all its holes collapsed is. A hole is
 // forgotten when it is gone from the chain, a filter's records when it is paused or deleted.
+//
+// A filter whose "Ping Discord" tick is off (discord false) is left out here like a paused one: its records are
+// dropped, and when the tick is turned on again (a save, so updatedAt moves; and there is no baseline row any more)
+// the chain's current matches are recorded as the baseline, not posted. The in-app watchlist ignores this tick.
 
 const DISCORD_WATCHLIST_MAX_PER_POLL = 20;   // messages per mask per poll; the rest wait for the next poll
 
@@ -76,10 +80,10 @@ function discord_watchlist_chain_hole(array $link, array $chain) {
     return ($inA && (!$b || $inB)) || ($inB && !$a);
 }
 
-/** Filters the server can evaluate: enabled, with conditions, without "jumps from you / from home" */
+/** Filters the Discord type posts: enabled, "Ping Discord" on, with conditions, without "jumps from you / from home" */
 function discord_watchlist_usable(array $filters) {
     return array_values(array_filter($filters, function ($f) {
-        return $f['enabled'] && watchlist_has_conditions($f['conditions']) && !watchlist_uses_location($f['conditions']);
+        return $f['enabled'] && ($f['discord'] ?? true) !== false && watchlist_has_conditions($f['conditions']) && !watchlist_uses_location($f['conditions']);
     }));
 }
 
@@ -107,7 +111,7 @@ function discord_watchlist_see(PDO $db, $maskID, $filterID, $systemID, $wormhole
 /**
  * Bring a mask's records up to date with its chain and return the matches to announce:
  * [[filter, systemID, link (the oldest of its holes in the chain), wormholeIDs], ...]. Forgets holes that are gone and filters that
- * are paused or deleted, records a new baseline for filters whose stamp changed (announcing none of their matches),
+ * are paused, deleted or have Discord turned off, records a new baseline for filters whose stamp changed (announcing none of their matches),
  * and silently records new holes of matches that were already seen. Announced matches are recorded by
  * discord_watchlist_claim when they are queued. $links are all the mask's holes (a hole missing from them is gone);
  * only matches of systems in $chain (systemID => true: connected to $homeID now, discord_chain_systems) count, the
@@ -133,7 +137,8 @@ function discord_watchlist_sync(PDO $db, $maskID, array $filters, array $links, 
         if (!isset($live[$id])) { $gone[$id] = true; continue; }
         $seen[(string) $row['filterID']][(int) $row['systemID']][$id] = true;
     }
-    // Forget holes that are gone (a hole mapped again later is a new wormhole) and filters that are paused / deleted
+    // Forget holes that are gone (a hole mapped again later is a new wormhole) and filters that are paused / deleted /
+    // have Discord turned off
     foreach (array_keys($gone) as $id) {
         $db->prepare('DELETE FROM fork_watchlist_seen WHERE maskID = ? AND wormholeID = ?')->execute([$maskID, $id]);
     }

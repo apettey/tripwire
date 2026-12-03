@@ -6,7 +6,8 @@ const watchlist = {
 	// Watchlist, public/watchlist.php, watchlist/watchlist.inc.php, which has a port of the matcher below for the
 	// Discord type; both pass watchlist/tests/cases.json).
 	// Per-user settings in options.watchlist = {enabled (panel), popups, markers, soundEnabled, sound, position};
-	// a missing key means the default (all on, chime).
+	// a missing key means the default (all on, chime). Per filter (mask-wide, set by the admins in the filter editor):
+	// discord (the Discord type posts its matches) and sound (a new match plays the sound), both on when missing.
 	// Keep `const watchlist` on the first line: the test helper strips it to define a global.
 	WIDGET_ID: "watchlistWidget",
 	DEFAULT_SIZE: { x: 7, y: 6 },
@@ -100,7 +101,8 @@ const watchlist = {
 			}).slice(0, watchlist.MAX_FILTERS);
 	},
 
-	/** A stored filter as {id, name, enabled, conditions}, or null when it isn't usable */
+	/** A stored filter as {id, name, enabled, discord, sound, conditions}, or null when it isn't usable. discord / sound
+	(missing = on): the Discord type posts its matches / a new match plays the Watchlist sound. */
 	normaliseFilter: function(f) {
 		if (!f || typeof f !== "object") { return null; }
 		const id = String(f.id === undefined || f.id === null ? "" : f.id).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);
@@ -109,6 +111,8 @@ const watchlist = {
 			id: id,
 			name: String(f.name === undefined || f.name === null ? "" : f.name).trim().slice(0, watchlist.MAX_NAME) || "Unnamed filter",
 			enabled: f.enabled !== false,
+			discord: f.discord !== false,
+			sound: f.sound !== false,
 			conditions: watchlist.normaliseConditions(f.conditions)
 		};
 	},
@@ -359,6 +363,33 @@ const watchlist = {
 			if (isFinite(last) && time - last < watchlist.FORGET_MS) { next[key] = last; }
 		});
 		return { fresh: fresh, seen: next };
+	},
+
+	/** Whether a filter group's desktop notification is silent: the member's own Watchlist sound is off, or the filter's
+	"Play sound" tick is (same rule as the in-app sound) */
+	desktopSilent: function(settings, filterID, filters) {
+		return !(settings && settings.soundEnabled) || !watchlist.playsSound([{ filterID: filterID }], filters);
+	},
+
+	/** Whether the filter's "Ping Discord" tick means anything: filters with a jump limit (from you / from home) depend
+	on who is looking, so the Discord type never posts them, whatever the tick says */
+	discordApplies: function(c) {
+		return !!c && c.maxJumpsMe === undefined && c.maxJumpsHome === undefined;
+	},
+
+	/** Whether the editor's jump fields (as typed) set a jump limit; anything typed counts, so the tick is disabled as
+	soon as the field is not empty */
+	formUsesLocation: function(raw) {
+		const filled = function(v) { return String(v === undefined || v === null ? "" : v).trim() !== ""; };
+		return !!raw && (filled(raw.maxJumpsMe) || filled(raw.maxJumpsHome));
+	},
+
+	/** Whether new matches play the sound: at least one of them is of a filter with "Play sound" on (a filter that is
+	missing or has no sound key counts as on). The user's own Settings > Watchlist sound applies on top. */
+	playsSound: function(fresh, filters) {
+		const off = {};
+		(filters || []).forEach(function(f) { if (f && f.sound === false) { off[f.id] = true; } });
+		return (fresh || []).some(function(m) { return m && !off[m.filterID]; });
 	},
 
 	/** Matches grouped per filter, filter order kept: [{filterID, filterName, systemIDs}] */
@@ -639,7 +670,7 @@ const watchlist = {
 
 	/**
 	 * Build a filter from the editor's form values.
-	 * @param raw {id, name, enabled, system, region, constellation (a system name), classes, effects, staticLeadsTo,
+	 * @param raw {id, name, enabled, discord, sound, system, region, constellation (a system name), classes, effects, staticLeadsTo,
 	 *        staticType, whType, whLeadsTo, minSize, maxJumpsMe, maxJumpsHome} (strings / arrays as typed)
 	 * @return {filter} or {errors: [{field, message}]}
 	 */
@@ -704,7 +735,7 @@ const watchlist = {
 		}
 		if (errors.length) { return { errors: errors }; }
 		const id = raw.id && (existing || []).some(function(f) { return f && f.id === raw.id; }) ? raw.id : watchlist.newID(existing, now);
-		return { filter: { id: id, name: name, enabled: raw.enabled !== false, conditions: conditions } };
+		return { filter: { id: id, name: name, enabled: raw.enabled !== false, discord: raw.discord !== false, sound: raw.sound !== false, conditions: conditions } };
 	},
 
 	/** Form values for a filter (the reverse of fromForm) */
@@ -716,6 +747,8 @@ const watchlist = {
 			id: filter ? filter.id : "",
 			name: filter ? filter.name : "",
 			enabled: filter ? filter.enabled !== false : true,
+			discord: filter ? filter.discord !== false : true,
+			sound: filter ? filter.sound !== false : true,
 			system: (c.systemIDs || []).map(name).filter(function(n) { return n; }).join(", "),
 			region: c.regionID && ix.regions[c.regionID] ? ix.regions[c.regionID].name : "",
 			constellation: name(c.constellationRef),
@@ -963,7 +996,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 			storeSeen();
 			since[key] = wl.hitSince(since[key], matches, d.seen, Date.now());
 			storeSince();
-			if (d.fresh.length) { notify(d.fresh, settings); }
+			if (d.fresh.length) { notify(d.fresh, settings, filters); }
 			scheduleRender();
 		}
 
@@ -1042,7 +1075,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 				+ "</div>";
 		}
 
-		function notify(fresh, settings) {
+		function notify(fresh, settings, filters) {
 			if (settings.popups) {
 				let $box = $("#watchlist-toasts");
 				if (!$box.length) {
@@ -1053,12 +1086,15 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 					const $toast = $(toastHtml(group));
 					$box.append($toast);
 					setTimeout(function() { $toast.fadeOut(400, function() { $toast.remove(); }); }, wl.TOAST_MS);
-					if (typeof forkDesktopNotify !== "undefined") { forkDesktopNotify.notify(forkDesktopNotify.watchlistNote(group, systemAnalysis.analyse), function() { tripwire.systemChange(group.systemIDs[0]); }); }
+					// Silent when the member's Watchlist sound or the filter's "Play sound" tick is off (as the in-app sound)
+					const silent = wl.desktopSilent(settings, group.filterID, filters);
+					if (typeof forkDesktopNotify !== "undefined") { forkDesktopNotify.notify(forkDesktopNotify.watchlistNote(group, systemAnalysis.analyse, silent), function() { tripwire.systemChange(group.systemIDs[0]); }); }
 				});
 				while ($box.children(".watchlist-toast").length > 4) { $box.children(".watchlist-toast").first().remove(); }
 			}
-			// The sound comes from Kill Reporting's sound pack (its tones)
-			if (settings.soundEnabled && typeof killReporting !== "undefined" && typeof killReporting.play === "function") {
+			// The sound comes from Kill Reporting's sound pack (its tones); a filter's "Play sound" tick and the user's setting
+			// must both allow it
+			if (settings.soundEnabled && wl.playsSound(fresh, filters) && typeof killReporting !== "undefined" && typeof killReporting.play === "function") {
 				killReporting.play(settings.sound, settings.volume, "neutral");
 			}
 		}
@@ -1090,6 +1126,8 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 					? "<input type='checkbox' class='wl-enabled'" + (filter.enabled ? " checked" : "") + " title='" + esc(filter.enabled ? "Watching: click to pause this filter for everyone on the mask" : "Paused: click to watch again") + "' />"
 					: "<i class='wl-state' data-icon='eye' title='" + esc(filter.enabled ? "Watching" : "Paused by an admin") + "'></i>")
 				+ "<span class='wl-name' title='" + esc(filter.name) + "'>" + esc(filter.name) + "</span>"
+				+ (filter.discord === false && wl.discordApplies(filter.conditions) ? "<span class='wl-flag wl-flag-discord' title='Not posted to Discord (this filter&#39;s Ping Discord tick is off)'>no Discord</span>" : "")
+				+ (filter.sound === false ? "<span class='wl-flag wl-flag-sound' title='No sound for a new match (this filter&#39;s Play sound tick is off)'>no sound</span>" : "")
 				+ "<span class='wl-hits'>" + esc(hits) + "</span>"
 				+ (editable
 					? "<i class='wl-edit' data-icon='edit' title='Edit " + esc(filter.name) + "'></i>"
@@ -1188,7 +1226,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 		function adminPageHtml() {
 			return "<div class='wl-admin'>"
 				+ "<h2 class='wl-admin-title'>Watchlist</h2>"
-				+ "<p class='wl-small'>Filters for everyone on this mask: when a system on the chain map matches one, they get a pop-up and a sound (each member can turn those off in Settings &gt; Kills &amp; Intel &gt; Watchlist), and the system, the hole into it and its signature are marked. To post matches to Discord, turn on <b>Watchlist match</b> in Mask Admin &gt; Discord: only systems connected to the home system set there are posted, not old chain fragments.</p>"
+				+ "<p class='wl-small'>Filters for everyone on this mask: when a system on the chain map matches one, they get a pop-up and a sound (each member can turn those off in Settings &gt; Kills &amp; Intel &gt; Watchlist), and the system, the hole into it and its signature are marked. To post matches to Discord, turn on <b>Watchlist match</b> in Mask Admin &gt; Discord: only systems connected to the home system set there are posted, not old chain fragments. Each filter has its own <b>Ping Discord</b> and <b>Play sound</b> ticks (in its editor) to keep it out of Discord or silent for everyone.</p>"
 				+ "<p class='wl-admin-error dn-bad hidden'></p>"
 				+ "<div class='wl-toolbar'><input type='button' class='wl-new' value='New filter' /> <span class='wl-count wl-small'></span></div>"
 				+ "<ul class='wl-list'></ul>"
@@ -1265,6 +1303,9 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 				+ "<tr><th>Jumps:</th><td>at most <input type='text' inputmode='numeric' name='maxJumpsMe' class='wl-num' maxlength='3' /> from you"
 				+ " &nbsp; at most <input type='text' inputmode='numeric' name='maxJumpsHome' class='wl-num' maxlength='3' /> from home"
 				+ "<div class='wl-hint'>Wormhole jumps on each member's chain map; home is where their chain starts. Filters with a jump limit depend on who is looking, so they are not posted to Discord.</div></td></tr>"
+				+ "<tr><th>Alerts:</th><td class='wl-checks'><label class='wl-check wl-discord-check'><input type='checkbox' name='discord' /> Ping Discord</label>"
+				+ "<label class='wl-check'><input type='checkbox' name='sound' /> Play sound</label>"
+				+ "<div class='wl-hint'>For everyone on the mask. <em>Ping Discord</em>: post this filter's matches with the <b>Watchlist match</b> type of Mask Admin &gt; Discord (turning it back on doesn't post what is already on the chain; filters with a jump limit are never posted). <em>Play sound</em>: a new match plays the Watchlist sound in Tripwire and the desktop notification makes a sound (each member can still turn the sound off in Settings &gt; Kills &amp; Intel &gt; Watchlist). The pop-up and the marks on the map stay either way.</div></td></tr>"
 				+ "</table>"
 				+ "</form>"
 				+ "</div>";
@@ -1281,7 +1322,9 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 				classes: checked("classes"), effects: checked("effects"), staticLeadsTo: val("staticLeadsTo"), staticType: val("staticType"),
 				whType: val("whType"), whLeadsTo: val("whLeadsTo"), minSize: val("minSize"),
 				maxJumpsMe: val("maxJumpsMe"), maxJumpsHome: val("maxJumpsHome"),
-				enabled: existing ? existing.enabled : true
+				enabled: existing ? existing.enabled : true,
+				discord: $form.find("input[name='discord']").prop("checked"),
+				sound: $form.find("input[name='sound']").prop("checked")
 			};
 		}
 
@@ -1291,8 +1334,19 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 			});
 			$form.find("input[name='classes']").each(function() { this.checked = values.classes.indexOf(this.value) >= 0; });
 			$form.find("input[name='effects']").each(function() { this.checked = values.effects.indexOf(this.value) >= 0; });
+			$form.find("input[name='discord']").prop("checked", values.discord !== false);
+			$form.find("input[name='sound']").prop("checked", values.sound !== false);
+			updateDiscordTick($form);
 			$form.find(".wl-errors").addClass("hidden").empty();
 			$form.find(".wl-invalid").removeClass("wl-invalid");
+		}
+
+		/** Ping Discord is disabled (its stored value kept) while a jump limit is typed: such filters are never posted */
+		function updateDiscordTick($form) {
+			const off = wl.formUsesLocation({ maxJumpsMe: $form.find("[name='maxJumpsMe']").val(), maxJumpsHome: $form.find("[name='maxJumpsHome']").val() });
+			$form.find("input[name='discord']").prop("disabled", off);
+			$form.find(".wl-discord-check").toggleClass("wl-disabled", off)
+				.attr("title", off ? "Filters with a jump limit (from you / from home) depend on who is looking, so they are never posted to Discord" : null);
 		}
 
 		function showErrors($form, messages) {
@@ -1375,6 +1429,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 					}
 				});
 				$dialog.find(".wl-form").on("submit", function(e) { e.preventDefault(); saveEditor(); });
+				$dialog.find("[name='maxJumpsMe'], [name='maxJumpsHome']").on("input change", function() { updateDiscordTick($dialog.find(".wl-form")); });
 				if ($.fn.inlinecomplete) {
 					const s = sources();
 					$dialog.find("[name='constellation']").inlinecomplete({ source: s.systems, renderer: "system", maxSize: 10, delay: 0 });

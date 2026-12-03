@@ -560,6 +560,8 @@
 				"id": "a",
 				"name": "Hunt",
 				"enabled": true,
+				"discord": true,
+				"sound": true,
 				"conditions": {
 					"classes": [
 						"C5"
@@ -581,6 +583,8 @@
 				"id": "bscript",
 				"name": "Unnamed filter",
 				"enabled": false,
+				"discord": true,
+				"sound": true,
 				"conditions": {
 					"whType": "H296",
 					"maxJumpsMe": 3
@@ -638,6 +642,8 @@
 				"id": "f1",
 				"name": "All",
 				"enabled": true,
+				"discord": true,
+				"sound": true,
 				"conditions": {
 					"systemIDs": [
 						31001882
@@ -684,6 +690,8 @@
 				"id": "f2",
 				"name": "Bad",
 				"enabled": true,
+				"discord": true,
+				"sound": true,
 				"conditions": {}
 			}
 		},
@@ -703,6 +711,8 @@
 				"id": "f3",
 				"name": "Numbers",
 				"enabled": true,
+				"discord": true,
+				"sound": true,
 				"conditions": {
 					"maxJumpsMe": 3,
 					"maxJumpsHome": 4
@@ -723,6 +733,8 @@
 				"id": "f4",
 				"name": "Booleans",
 				"enabled": true,
+				"discord": true,
+				"sound": true,
 				"conditions": {}
 			}
 		},
@@ -740,6 +752,8 @@
 				"id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
 				"name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
 				"enabled": true,
+				"discord": true,
+				"sound": true,
 				"conditions": {
 					"classes": [
 						"Thera"
@@ -768,6 +782,8 @@
 				"id": "f5",
 				"name": "Systems",
 				"enabled": true,
+				"discord": true,
+				"sound": true,
 				"conditions": {
 					"systemIDs": [
 						31001882,
@@ -789,6 +805,8 @@
 				"id": "f6",
 				"name": "Not a list",
 				"enabled": true,
+				"discord": true,
+				"sound": true,
 				"conditions": {}
 			}
 		},
@@ -865,6 +883,8 @@
 				"id": "f7",
 				"name": "Too many",
 				"enabled": true,
+				"discord": true,
+				"sound": true,
 				"conditions": {
 					"systemIDs": [
 						31000001,
@@ -917,6 +937,82 @@
 						31000048,
 						31000049,
 						31000050
+					]
+				}
+			}
+		},
+		{
+			"in": {
+				"id": "f8",
+				"name": "Quiet, not on Discord",
+				"enabled": true,
+				"discord": false,
+				"sound": false,
+				"conditions": {
+					"classes": [
+						"C5"
+					]
+				}
+			},
+			"out": {
+				"id": "f8",
+				"name": "Quiet, not on Discord",
+				"enabled": true,
+				"discord": false,
+				"sound": false,
+				"conditions": {
+					"classes": [
+						"C5"
+					]
+				}
+			}
+		},
+		{
+			"in": {
+				"id": "f9",
+				"name": "Only false turns them off",
+				"discord": "no",
+				"sound": 0,
+				"conditions": {
+					"classes": [
+						"C2"
+					]
+				}
+			},
+			"out": {
+				"id": "f9",
+				"name": "Only false turns them off",
+				"enabled": true,
+				"discord": true,
+				"sound": true,
+				"conditions": {
+					"classes": [
+						"C2"
+					]
+				}
+			}
+		},
+		{
+			"in": {
+				"id": "f10",
+				"name": "Discord off only",
+				"discord": false,
+				"sound": null,
+				"conditions": {
+					"classes": [
+						"C3"
+					]
+				}
+			},
+			"out": {
+				"id": "f10",
+				"name": "Discord off only",
+				"enabled": true,
+				"discord": false,
+				"sound": true,
+				"conditions": {
+					"classes": [
+						"C3"
 					]
 				}
 			}

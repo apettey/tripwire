@@ -2,7 +2,8 @@
 -- Reference copy of WATCHLIST_DDL in watchlist/watchlist.inc.php (keep in sync); public/watchlist.php and
 -- discord_notify.worker.php create them on first use.
 
--- Filters per mask: a JSON list of {id, name, enabled, conditions, updatedAt (unix), updatedBy}
+-- Filters per mask: a JSON list of {id, name, enabled, discord, sound, conditions, updatedAt (unix), updatedBy}
+-- (discord / sound missing = true)
 CREATE TABLE IF NOT EXISTS `fork_watchlist` (
   `maskID` decimal(12,1) NOT NULL,
   `filters` mediumtext NOT NULL,

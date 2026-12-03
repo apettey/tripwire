@@ -318,7 +318,7 @@ describe('Watchlist', () => {
 	describe('editor', () => {
 		it('Builds a filter from the form', () => {
 			const r = wl.fromForm({ name: ' C5 WR ', classes: ['C5'], effects: ['Wolf-Rayet Star'], whType: 'h296', minSize: 'L', maxJumpsMe: '3', maxJumpsHome: '' }, appData, [], 1000);
-			assert.deepEqual(r.filter, { id: 'f' + (1000).toString(36), name: 'C5 WR', enabled: true,
+			assert.deepEqual(r.filter, { id: 'f' + (1000).toString(36), name: 'C5 WR', enabled: true, discord: true, sound: true,
 				conditions: { classes: ['C5'], effects: ['Wolf-Rayet Star'], whType: 'H296', minSize: 'L', maxJumpsMe: 3 } });
 		});
 		it('Region and constellation by name', () => {
@@ -359,6 +359,60 @@ describe('Watchlist', () => {
 			assert.deepEqual(wl.fromForm(form, appData, [f], 2).filter, f);
 		});
 		it('Empty form for a new filter', () => assert.deepEqual(wl.toForm(null, appData).classes, []));
+		it('Ping Discord and Play sound are ticked for a new filter and for one saved without them', () => {
+			const blank = wl.toForm(null, appData);
+			assert.deepStrictEqual([blank.discord, blank.sound], [true, true]);
+			const old = wl.toForm(wl.normaliseFilter({ id: 'a', name: 'Old', conditions: { classes: ['C5'] } }), appData);
+			assert.deepStrictEqual([old.discord, old.sound], [true, true]);
+		});
+		it('Ping Discord and Play sound unticked are saved as false, and read back', () => {
+			const f = wl.fromForm({ name: 'x', classes: ['C5'], discord: false, sound: false }, appData, [], 1).filter;
+			assert.deepStrictEqual([f.discord, f.sound], [false, false]);
+			const form = wl.toForm(f, appData);
+			assert.deepStrictEqual([form.discord, form.sound], [false, false]);
+			assert.deepStrictEqual(wl.fromForm(form, appData, [f], 2).filter, f);
+			assert.deepStrictEqual(wl.normaliseFilter(f), f);
+		});
+		it('Only one tick off', () => {
+			const f = wl.fromForm({ name: 'x', classes: ['C5'], discord: true, sound: false }, appData, [], 1).filter;
+			assert.deepStrictEqual([f.discord, f.sound], [true, false]);
+		});
+	});
+
+	describe('Ping Discord and jump limits', () => {
+		it('Applies to filters without a jump limit', () => assert.strictEqual(wl.discordApplies({ classes: ['C5'] }), true));
+		it('Not to filters with jumps from you or from home (never posted)', () => {
+			assert.strictEqual(wl.discordApplies({ classes: ['C5'], maxJumpsMe: 0 }), false);
+			assert.strictEqual(wl.discordApplies({ maxJumpsHome: 3 }), false);
+		});
+		it('The editor disables the tick as soon as a jump field is filled', () => {
+			assert.strictEqual(wl.formUsesLocation({ maxJumpsMe: '', maxJumpsHome: '  ' }), false);
+			assert.strictEqual(wl.formUsesLocation({ maxJumpsMe: '0' }), true);
+			assert.strictEqual(wl.formUsesLocation({ maxJumpsHome: '4' }), true);
+			assert.strictEqual(wl.formUsesLocation(null), false);
+		});
+		it('The stored tick is kept for a filter with a jump limit', () => {
+			const f = wl.fromForm({ name: 'x', classes: ['C2'], maxJumpsMe: '3', discord: false }, appData, [], 1).filter;
+			assert.strictEqual(f.discord, false);
+		});
+	});
+
+	describe('Play sound (per filter)', () => {
+		const filters = [{ id: 'loud', sound: true }, { id: 'quiet', sound: false }, { id: 'old' }];
+		it('A new match of a filter with sound on plays', () => assert.strictEqual(wl.playsSound([{ filterID: 'loud' }], filters), true));
+		it('Filters saved before the tick play', () => assert.strictEqual(wl.playsSound([{ filterID: 'old' }], filters), true));
+		it('Only matches of quiet filters: no sound', () => assert.strictEqual(wl.playsSound([{ filterID: 'quiet' }, { filterID: 'quiet' }], filters), false));
+		it('A batch mixing quiet and loud filters plays', () => assert.strictEqual(wl.playsSound([{ filterID: 'quiet' }, { filterID: 'loud' }], filters), true));
+		it('Nothing new: no sound', () => assert.strictEqual(wl.playsSound([], filters), false));
+		it('Desktop notification: silent when the member’s sound or the filter’s Play sound is off', () => {
+			assert.strictEqual(wl.desktopSilent({ soundEnabled: true }, 'loud', filters), false);
+			assert.strictEqual(wl.desktopSilent({ soundEnabled: true }, 'old', filters), false);
+			assert.strictEqual(wl.desktopSilent({ soundEnabled: true }, 'quiet', filters), true);
+			assert.strictEqual(wl.desktopSilent({ soundEnabled: false }, 'loud', filters), true);
+			assert.strictEqual(wl.desktopSilent(wl.settings({ watchlist: { sound: 'none' } }), 'loud', filters), true);
+			assert.strictEqual(wl.desktopSilent(wl.settings({}), 'loud', filters), false);
+		});
+		it('Unknown filter (removed meanwhile) counts as on', () => assert.strictEqual(wl.playsSound([{ filterID: 'gone' }], filters), true));
 	});
 
 	describe('describe', () => {
