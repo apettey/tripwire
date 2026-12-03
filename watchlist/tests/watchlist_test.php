@@ -71,7 +71,17 @@ check('validate: long name', $errors, ['Name is too long (max 60 characters)']);
 [$f, $errors] = watchlist_validate_filter(['name' => 'x', 'conditions' => ['constellationID' => 21000280, 'constellationRef' => 30000142]], [], $data, 'A');
 check('validate: a constellation reference outside the constellation is dropped', [$errors, $f['conditions']], [[], ['constellationID' => 21000280]]);
 check('public filters: no who/when', json(watchlist_public_filters([['id' => 'a', 'name' => 'n', 'enabled' => true, 'conditions' => [], 'updatedAt' => 1, 'updatedBy' => 'x']])),
-    '[{"id":"a","name":"n","enabled":true,"conditions":{}}]');
+    '[{"id":"a","name":"n","enabled":true,"discord":true,"sound":true,"conditions":{}}]');
+check('public filters: the Ping Discord / Play sound ticks', json(watchlist_public_filters([['id' => 'a', 'name' => 'n', 'enabled' => true, 'discord' => false, 'sound' => false, 'conditions' => []]])),
+    '[{"id":"a","name":"n","enabled":true,"discord":false,"sound":false,"conditions":{}}]');
+// Ping Discord / Play sound: on unless the editor sends false
+[$f] = watchlist_validate_filter(['name' => 'x', 'conditions' => ['classes' => ['C1']]], [], $data, 'A', 3000);
+check('validate: Ping Discord and Play sound default to on', [$f['discord'], $f['sound']], [true, true]);
+[$f] = watchlist_validate_filter(['name' => 'x', 'discord' => false, 'sound' => false, 'conditions' => ['classes' => ['C1']]], [], $data, 'A', 3000);
+check('validate: both ticks off', [$f['discord'], $f['sound']], [false, false]);
+[$f] = watchlist_validate_filter(['name' => 'x', 'discord' => 'false', 'sound' => null, 'conditions' => ['classes' => ['C1']]], [], $data, 'A', 3000);
+check('validate: only a real false turns a tick off', [$f['discord'], $f['sound']], [true, true]);
+check('validate: the stored shape round-trips through the normaliser', json(watchlist_normalise_filter($f)), json($f));
 check('uses location', [watchlist_uses_location(['maxJumpsMe' => 0]), watchlist_uses_location(['maxJumpsHome' => 3]), watchlist_uses_location(['classes' => ['C1']])], [true, true, false]);
 
 // --- links from the database rows ---
@@ -175,6 +185,31 @@ check('discord new: turning the type off and on again re-baselines', [$poll($ree
     $poll($reenabled, array_merge($links, [$moreC2, $newC2]), 5000)], [[], []]);
 check('discord new: no filters forgets everything', [$poll([], []), (int) $wl->query('SELECT COUNT(*) FROM fork_watchlist_seen')->fetchColumn(),
     (int) $wl->query('SELECT COUNT(*) FROM fork_watchlist_baseline')->fetchColumn()], [[], 0, 0]);
+// Ping Discord off: left out like a paused filter (records dropped); turned on again: re-baselined, nothing posted
+$pdMask = '98000005.2';
+$pd = function ($discord, $updatedAt) use ($filters) { $f = $filters[4]; $f['discord'] = $discord; $f['updatedAt'] = $updatedAt; return $f; };
+$pdPoll = function (array $filters, array $links) use ($poll, $pdMask) { return $poll($filters, $links, 1000, 31002238, $pdMask); };
+$pdCount = function ($table) use ($wl, $pdMask) { return (int) $wl->query("SELECT COUNT(*) FROM $table WHERE maskID = '$pdMask'")->fetchColumn(); };
+$pdBase = array_merge($links, [$moreC2]);
+check('ping discord: on (the default) baselines like any filter', [$pdPoll([$pd(true, 100)], $pdBase), $pdCount('fork_watchlist_baseline')], [[], 1]);
+check('ping discord: a filter without the key is on', discord_watchlist_usable([['id' => 'x', 'enabled' => true, 'conditions' => ['classes' => ['C2']]]]) !== [], true);
+check('ping discord: off, a new hole is not posted and the records are dropped',
+    [$pdPoll([$pd(false, 200)], array_merge($pdBase, [$newC2])), $pdCount('fork_watchlist_seen'), $pdCount('fork_watchlist_baseline')], [[], 0, 0]);
+check('ping discord: ... nor on later polls', $pdPoll([$pd(false, 200)], array_merge($pdBase, [$newC2, ['wormholeID' => 12, 'b' => 31000704] + $moreC2])), []);
+check('ping discord: turned on again (saved), what is on the chain now is not posted',
+    [$pdPoll([$pd(true, 300)], array_merge($pdBase, [$newC2, ['wormholeID' => 12, 'b' => 31000704] + $moreC2])), $pdCount('fork_watchlist_baseline')], [[], 1]);
+check('ping discord: ... a new hole after that is posted', $pdPoll([$pd(true, 300)], array_merge($pdBase, [$newC2, ['wormholeID' => 12, 'b' => 31000704] + $moreC2,
+    ['wormholeID' => 13, 'b' => 31000705] + $moreC2])), ['fe:31000705:13']);
+// Off and on again between two polls: the save moved updatedAt, so the stamp differs and the chain is re-baselined
+check('ping discord: off and on between two polls re-baselines (updatedAt moved)', $pdPoll([$pd(true, 400)], array_merge($pdBase, [$newC2,
+    ['wormholeID' => 12, 'b' => 31000704] + $moreC2, ['wormholeID' => 13, 'b' => 31000705] + $moreC2, ['wormholeID' => 14, 'b' => 31000706] + $moreC2])), []);
+// Even without a new updatedAt (it never happens through public/watchlist.php), turning it off dropped the baseline row
+$pdPoll([$pd(false, 400)], $pdBase);
+check('ping discord: on again with the same updatedAt still re-baselines (no baseline row)', $pdPoll([$pd(true, 400)], array_merge($pdBase,
+    [['wormholeID' => 15, 'b' => 31000707] + $moreC2])), []);
+check('ping discord: Play sound has no effect on Discord', $pdPoll([['sound' => false] + $pd(true, 400)], array_merge($pdBase,
+    [['wormholeID' => 15, 'b' => 31000707] + $moreC2, ['wormholeID' => 16, 'b' => 31000708] + $moreC2])), ['fe:31000708:16']);
+
 check('discord new: claim records the holes once', [discord_watchlist_claim($wl, $wlMask, 'fx', $WR, [1, 4]), discord_watchlist_claim($wl, $wlMask, 'fx', $WR, [1, 4])], [true, false]);
 
 // --- the Discord type only counts the chain connected to the mask's home system (as chain kills do) ---

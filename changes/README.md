@@ -5,6 +5,7 @@ Every change to this fork gets an entry here. See [AGENTS.md](../AGENTS.md) for 
 
 | Date | Feature | Summary |
 | --- | --- | --- |
+| 2026-12-03 | [Watchlist filters: Ping Discord and Play sound ticks](2026-12-03-watchlist-filter-discord-sound/README.md) | Per-filter "Ping Discord" and "Play sound" ticks in the watchlist filter editor (both on by default, mask-wide): off keeps the filter out of the Discord "Watchlist match" type (turning it back on re-baselines silently) or stops its new matches playing the sound; rows show "no Discord" / "no sound" |
 | 2026-11-26 | [Region map: sovereignty, faction warfare and incursions](2026-11-26-region-map-sovereignty/README.md) | A "Sovereignty" overlay on the region map (on by default): alliance tickers in a stable colour per alliance, NPC faction space, FW occupier and contest %, Sansha incursions (infested ringed, staging starred); bar with the region's main holders; card line; one server-side cache of ESI's sov map (1 h) and incursions (10 min) for everyone via `region_sov.php`, alliance names resolved there |
 | 2026-11-26 | [PHP 8.6.0](2026-11-26-php-8-6-0/README.md) | Image on PHP 8.6.0 (ZTS build) with docker-php-extension-installer 2.13.4; the dev Discord mock matches |
 | 2026-11-25 | [New k-space Discord message names the hole](2026-11-25-kspace-discord-hole-name/README.md) | The new k-space Discord message and its embed name the hole by its chain label (e.g. AAA) instead of the signature ID; `{name}` placeholder, old default text upgraded |
