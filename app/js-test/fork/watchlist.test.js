@@ -379,6 +379,24 @@ describe('Watchlist', () => {
 		});
 	});
 
+	describe('Ping Discord and jump limits', () => {
+		it('Applies to filters without a jump limit', () => assert.strictEqual(wl.discordApplies({ classes: ['C5'] }), true));
+		it('Not to filters with jumps from you or from home (never posted)', () => {
+			assert.strictEqual(wl.discordApplies({ classes: ['C5'], maxJumpsMe: 0 }), false);
+			assert.strictEqual(wl.discordApplies({ maxJumpsHome: 3 }), false);
+		});
+		it('The editor disables the tick as soon as a jump field is filled', () => {
+			assert.strictEqual(wl.formUsesLocation({ maxJumpsMe: '', maxJumpsHome: '  ' }), false);
+			assert.strictEqual(wl.formUsesLocation({ maxJumpsMe: '0' }), true);
+			assert.strictEqual(wl.formUsesLocation({ maxJumpsHome: '4' }), true);
+			assert.strictEqual(wl.formUsesLocation(null), false);
+		});
+		it('The stored tick is kept for a filter with a jump limit', () => {
+			const f = wl.fromForm({ name: 'x', classes: ['C2'], maxJumpsMe: '3', discord: false }, appData, [], 1).filter;
+			assert.strictEqual(f.discord, false);
+		});
+	});
+
 	describe('Play sound (per filter)', () => {
 		const filters = [{ id: 'loud', sound: true }, { id: 'quiet', sound: false }, { id: 'old' }];
 		it('A new match of a filter with sound on plays', () => assert.strictEqual(wl.playsSound([{ filterID: 'loud' }], filters), true));

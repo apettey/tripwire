@@ -82,6 +82,11 @@
 	color: #777;
 }
 
+/* Ping Discord while a jump limit is set (never posted) */
+#dialog-watchlist .wl-check.wl-disabled {
+	opacity: 0.45;
+}
+
 /* A filter with its Ping Discord or Play sound tick off */
 #watchlistWidget .wl-flag,
 #dialog-admin .wl-admin .wl-flag {

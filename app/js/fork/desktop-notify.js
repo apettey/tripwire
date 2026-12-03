@@ -88,16 +88,16 @@ const forkDesktopNotify = {
 		return s;
 	},
 
-	/** The options of `new Notification(title, options)` for an alert */
+	/** The options of `new Notification(title, options)` for an alert. note.silent === true asks the system not to
+	 *  play its notification sound (other notes leave it to the system, as before). */
 	payload: function(note) {
-		return {
-			title: forkDesktopNotify.plain(note.title, forkDesktopNotify.TITLE_MAX),
-			options: {
-				body: forkDesktopNotify.plain(note.body, forkDesktopNotify.BODY_MAX),
-				tag: note.tag || forkDesktopNotify.tag(note.type),
-				icon: note.icon || forkDesktopNotify.ICON
-			}
+		const options = {
+			body: forkDesktopNotify.plain(note.body, forkDesktopNotify.BODY_MAX),
+			tag: note.tag || forkDesktopNotify.tag(note.type),
+			icon: note.icon || forkDesktopNotify.ICON
 		};
+		if (note.silent === true) { options.silent = true; }
+		return { title: forkDesktopNotify.plain(note.title, forkDesktopNotify.TITLE_MAX), options: options };
 	},
 
 	// ---- What each alert source sends (pure: the same words as its in-app pop-up) ----
@@ -114,18 +114,21 @@ const forkDesktopNotify = {
 		return { type: "timer", title: "Structure timer", body: text, tag: forkDesktopNotify.tag("timer", r.id + ":" + r.timerAt) };
 	},
 
-	/** Watchlist (watchlist.js): group = {filterID, filterName, systemIDs}; analyse(id) -> {name, systemTypeName} */
-	watchlistNote: function(group, analyse) {
+	/** Watchlist (watchlist.js): group = {filterID, filterName, systemIDs}; analyse(id) -> {name, systemTypeName};
+	 *  silent: the filter's "Play sound" tick is off (the notification makes no sound) */
+	watchlistNote: function(group, analyse, silent) {
 		const ids = group && Array.isArray(group.systemIDs) ? group.systemIDs : [];
 		const names = ids.slice(0, 6).map(function(id) {
 			const s = (typeof analyse === "function" ? analyse(id) : null) || {};
 			return (s.name || id) + (s.systemTypeName ? " (" + s.systemTypeName + ")" : "");
 		});
-		return {
+		const note = {
 			type: "watchlist", title: "Watchlist: " + (group && group.filterName || ""),
 			body: "On the chain: " + names.join(", ") + (ids.length > 6 ? " and " + (ids.length - 6) + " more" : ""),
 			tag: forkDesktopNotify.tag("watchlist", group && group.filterID)
 		};
+		if (silent === true) { note.silent = true; }
+		return note;
 	},
 
 	/** Fight here (rally.js) set or moved by someone else: where, the comp, who set it */

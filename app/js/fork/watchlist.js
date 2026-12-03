@@ -365,6 +365,19 @@ const watchlist = {
 		return { fresh: fresh, seen: next };
 	},
 
+	/** Whether the filter's "Ping Discord" tick means anything: filters with a jump limit (from you / from home) depend
+	on who is looking, so the Discord type never posts them, whatever the tick says */
+	discordApplies: function(c) {
+		return !!c && c.maxJumpsMe === undefined && c.maxJumpsHome === undefined;
+	},
+
+	/** Whether the editor's jump fields (as typed) set a jump limit; anything typed counts, so the tick is disabled as
+	soon as the field is not empty */
+	formUsesLocation: function(raw) {
+		const filled = function(v) { return String(v === undefined || v === null ? "" : v).trim() !== ""; };
+		return !!raw && (filled(raw.maxJumpsMe) || filled(raw.maxJumpsHome));
+	},
+
 	/** Whether new matches play the sound: at least one of them is of a filter with "Play sound" on (a filter that is
 	missing or has no sound key counts as on). The user's own Settings > Watchlist sound applies on top. */
 	playsSound: function(fresh, filters) {
@@ -1067,7 +1080,9 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 					const $toast = $(toastHtml(group));
 					$box.append($toast);
 					setTimeout(function() { $toast.fadeOut(400, function() { $toast.remove(); }); }, wl.TOAST_MS);
-					if (typeof forkDesktopNotify !== "undefined") { forkDesktopNotify.notify(forkDesktopNotify.watchlistNote(group, systemAnalysis.analyse), function() { tripwire.systemChange(group.systemIDs[0]); }); }
+					// Silent when the filter's "Play sound" tick is off (same rule as the in-app sound)
+					const silent = !wl.playsSound([{ filterID: group.filterID }], filters);
+					if (typeof forkDesktopNotify !== "undefined") { forkDesktopNotify.notify(forkDesktopNotify.watchlistNote(group, systemAnalysis.analyse, silent), function() { tripwire.systemChange(group.systemIDs[0]); }); }
 				});
 				while ($box.children(".watchlist-toast").length > 4) { $box.children(".watchlist-toast").first().remove(); }
 			}
@@ -1105,7 +1120,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 					? "<input type='checkbox' class='wl-enabled'" + (filter.enabled ? " checked" : "") + " title='" + esc(filter.enabled ? "Watching: click to pause this filter for everyone on the mask" : "Paused: click to watch again") + "' />"
 					: "<i class='wl-state' data-icon='eye' title='" + esc(filter.enabled ? "Watching" : "Paused by an admin") + "'></i>")
 				+ "<span class='wl-name' title='" + esc(filter.name) + "'>" + esc(filter.name) + "</span>"
-				+ (filter.discord === false ? "<span class='wl-flag wl-flag-discord' title='Not posted to Discord (this filter&#39;s Ping Discord tick is off)'>no Discord</span>" : "")
+				+ (filter.discord === false && wl.discordApplies(filter.conditions) ? "<span class='wl-flag wl-flag-discord' title='Not posted to Discord (this filter&#39;s Ping Discord tick is off)'>no Discord</span>" : "")
 				+ (filter.sound === false ? "<span class='wl-flag wl-flag-sound' title='No sound for a new match (this filter&#39;s Play sound tick is off)'>no sound</span>" : "")
 				+ "<span class='wl-hits'>" + esc(hits) + "</span>"
 				+ (editable
@@ -1282,9 +1297,9 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 				+ "<tr><th>Jumps:</th><td>at most <input type='text' inputmode='numeric' name='maxJumpsMe' class='wl-num' maxlength='3' /> from you"
 				+ " &nbsp; at most <input type='text' inputmode='numeric' name='maxJumpsHome' class='wl-num' maxlength='3' /> from home"
 				+ "<div class='wl-hint'>Wormhole jumps on each member's chain map; home is where their chain starts. Filters with a jump limit depend on who is looking, so they are not posted to Discord.</div></td></tr>"
-				+ "<tr><th>Alerts:</th><td class='wl-checks'><label class='wl-check'><input type='checkbox' name='discord' /> Ping Discord</label>"
+				+ "<tr><th>Alerts:</th><td class='wl-checks'><label class='wl-check wl-discord-check'><input type='checkbox' name='discord' /> Ping Discord</label>"
 				+ "<label class='wl-check'><input type='checkbox' name='sound' /> Play sound</label>"
-				+ "<div class='wl-hint'>For everyone on the mask. <em>Ping Discord</em>: post this filter's matches with the <b>Watchlist match</b> type of Mask Admin &gt; Discord (turning it back on doesn't post what is already on the chain). <em>Play sound</em>: a new match plays the Watchlist sound in Tripwire (each member can still turn the sound off in Settings &gt; Kills &amp; Intel &gt; Watchlist). The pop-up and the marks on the map stay either way.</div></td></tr>"
+				+ "<div class='wl-hint'>For everyone on the mask. <em>Ping Discord</em>: post this filter's matches with the <b>Watchlist match</b> type of Mask Admin &gt; Discord (turning it back on doesn't post what is already on the chain; filters with a jump limit are never posted). <em>Play sound</em>: a new match plays the Watchlist sound in Tripwire and the desktop notification makes a sound (each member can still turn the sound off in Settings &gt; Kills &amp; Intel &gt; Watchlist). The pop-up and the marks on the map stay either way.</div></td></tr>"
 				+ "</table>"
 				+ "</form>"
 				+ "</div>";
@@ -1315,8 +1330,17 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 			$form.find("input[name='effects']").each(function() { this.checked = values.effects.indexOf(this.value) >= 0; });
 			$form.find("input[name='discord']").prop("checked", values.discord !== false);
 			$form.find("input[name='sound']").prop("checked", values.sound !== false);
+			updateDiscordTick($form);
 			$form.find(".wl-errors").addClass("hidden").empty();
 			$form.find(".wl-invalid").removeClass("wl-invalid");
+		}
+
+		/** Ping Discord is disabled (its stored value kept) while a jump limit is typed: such filters are never posted */
+		function updateDiscordTick($form) {
+			const off = wl.formUsesLocation({ maxJumpsMe: $form.find("[name='maxJumpsMe']").val(), maxJumpsHome: $form.find("[name='maxJumpsHome']").val() });
+			$form.find("input[name='discord']").prop("disabled", off);
+			$form.find(".wl-discord-check").toggleClass("wl-disabled", off)
+				.attr("title", off ? "Filters with a jump limit (from you / from home) depend on who is looking, so they are never posted to Discord" : null);
 		}
 
 		function showErrors($form, messages) {
@@ -1399,6 +1423,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 					}
 				});
 				$dialog.find(".wl-form").on("submit", function(e) { e.preventDefault(); saveEditor(); });
+				$dialog.find("[name='maxJumpsMe'], [name='maxJumpsHome']").on("input change", function() { updateDiscordTick($dialog.find(".wl-form")); });
 				if ($.fn.inlinecomplete) {
 					const s = sources();
 					$dialog.find("[name='constellation']").inlinecomplete({ source: s.systems, renderer: "system", maxSize: 10, delay: 0 });
