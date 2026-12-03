@@ -1,6 +1,15 @@
 {
   "features": [
     {
+      "pr": 196,
+      "date": "2026-12-03",
+      "title": "Watchlist filters: Ping Discord and Play sound",
+      "description": "Each watchlist filter now has two ticks under Alerts in its editor: Ping Discord and Play sound, both on by default. Untick Ping Discord to keep a filter's matches out of the Discord Watchlist match posts; ticking it again doesn't post what is already on the chain. Untick Play sound to keep a filter's new matches quiet: the pop-up and the marks on the map stay.\n\nMask admins set them for everyone on the mask: Watchlist panel or Mask Admin > Watchlist, edit a filter, Alerts. Filters with a tick off show \"no Discord\" or \"no sound\" in the list.",
+      "images": [
+        { "src": "whats-new/img/pr-196-watchlist-filter-ticks.jpg", "caption": "The filter editor's Alerts ticks, and a filter showing no Discord and no sound in the Watchlist panel" }
+      ]
+    },
+    {
       "pr": 195,
       "date": "2026-11-26",
       "title": "Region map: sovereignty, faction warfare and incursions",
