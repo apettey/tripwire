@@ -985,11 +985,15 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 				render();
 			});
 
-			// Routes start at the selected system (else the tracked character): redraw when it changes
+			// Routes start at the selected system (else the tracked character): redraw when it changes. When only the
+			// character moves, the rows re-render so their Set destination buttons (autopilot-route.js) follow it.
+			let lastCharacter = String(trackedSystem());
 			setInterval(function() {
 				const compact = fp.compact(options);
 				if (!isOn() || !fp.routeTargets(options.favorites, current(), compact).length) { return; }
-				if (String(fp.origin(trackedSystem(), viewingSystem()).systemID) !== String(lastTracked)) { redrawChain(); }
+				const character = String(trackedSystem());
+				if (String(fp.origin(trackedSystem(), viewingSystem()).systemID) !== String(lastTracked)) { lastCharacter = character; redrawChain(); }
+				else if (character !== lastCharacter) { lastCharacter = character; render(); }
 			}, fp.LOCATION_CHECK_MS);
 		});
 	})();

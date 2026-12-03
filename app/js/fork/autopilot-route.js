@@ -128,6 +128,18 @@ const autopilotRoute = {
 		return path && path.length > 1 ? { path: path, from: from } : { error: "No gate route" };
 	},
 
+	/** What a Favourites row's Set destination button offers (no path search beyond reachFn).
+	@param reachFn function(fromID, toID, safe) -> a path-like array when reachable by gates, else null; asked only
+	when the character is away from the panel's origin (the plan's own legs are known to exist)
+	@return {scout: plan} (Thera/Turnur leg buttons) or {leg: favouriteLeg result, chainLeg: the tooltip names the exit} */
+	favouriteButtonState: function(plan, trackedID, originID, favID, reachFn) {
+		const start = autopilotRoute.toID(trackedID), origin = autopilotRoute.toID(originID);
+		const away = !!(start && origin && start !== origin);
+		if (!away && plan && plan.kind === "scout") { return { scout: plan }; }
+		const leg = autopilotRoute.favouriteLeg(plan, trackedID, favID, away ? reachFn : function() { return [0, 0]; }, originID);
+		return { leg: leg, chainLeg: !leg.error && !leg.own && plan.status === "ok" && plan.kind === "chain" };
+	},
+
 	/** One gate leg of a route through Thera/Turnur (theraRoute plan). The autopilot can't route through wormholes,
 	so each gate stretch is sent on its own: leg 1 now, leg 2 once you are out of Thera, and so on.
 	@return {path, from, to} or {error} */
@@ -253,6 +265,21 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 		function trackedSystem() { return tripwire.client && tripwire.client.EVE ? tripwire.client.EVE.systemID : null; }
 		function gateMap() { return (tripwire.map && tripwire.map.shortest) || appData.map.shortest; }
 		function gatePathFn(from, to, safe) { return ap.gatePath(gateMap(), appData.systems, from, to, safe, avoidList()); }
+		// Gate reach from the character, one breadth-first search per start / mode / avoid list (the panel's
+		// buttons ask once per favourite on every render)
+		let reachCache = {};
+		function reachable(from, to, safe) {
+			const avoid = avoidList();
+			const key = from + "|" + (safe ? "safe" : "") + "|" + (avoid ? Object.keys(avoid).sort().join(",") : "");
+			if (!reachCache[key]) {
+				const map = gateMap();
+				if (!map) { return null; }	// not loaded yet: don't remember an empty search
+				if (Object.keys(reachCache).length >= 8) { reachCache = {}; }
+				reachCache[key] = favouritesPanel.gateDistances(map, appData.systems, from, safe, avoid);
+			}
+			const jumps = reachCache[key][ap.toID(to)];
+			return jumps ? [from, to] : null;
+		}
 		/** Where the Favourites panel's routes start (the system selected on the map, else the character) */
 		function originSystem() { return typeof favouritesPanel !== "undefined" && favouritesPanel.lastOrigin ? favouritesPanel.lastOrigin.systemID : null; }
 		/** The character is tracked and not at the panel's origin: its plans aren't the character's route */
@@ -417,17 +444,15 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 			const mode = fp.rowMode(options, id);	// compact rows: every favourite has a route
 			if (!mode) { return ""; }
 			const plan = (fp.lastRoutes[id] || {})[mode];
-			const elsewhere = awayFromOrigin();
-			if (!elsewhere && plan && plan.kind === "scout" && typeof theraRoute !== "undefined") { return scoutButtons(plan); }
-			// Availability only: the plan's own legs are known to exist; the character's own route (away from the
-			// panel's origin) is searched for real, so a character with no gate route gets a disabled button
-			const leg = ap.favouriteLeg(plan, trackedSystem(), id, elsewhere ? gatePathFn : function() { return [0, 0]; }, originSystem());
+			const state = ap.favouriteButtonState(plan, trackedSystem(), originSystem(), id, reachable);
+			if (state.scout && typeof theraRoute !== "undefined") { return scoutButtons(state.scout); }
+			const leg = state.leg || ap.favouriteLeg(plan, trackedSystem(), id, function() { return [0, 0]; }, originSystem());
+			const chainLeg = !!state.chainLeg;
 			const name = systemName(id);
 			let title;
 			if (leg.error) {
 				title = "Set destination in game: " + leg.error;
 			} else {
-				const chainLeg = !leg.own && plan.status === "ok" && plan.kind === "chain";
 				const from = chainLeg ? systemName(plan.exitSystemID) : "where you are";
 				title = "Set destination in game: " + name + " as your in-game destination"
 					+ (chainLeg ?" (take the wormholes to " + from + " yourself)" : "") + ". "
