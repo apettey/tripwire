@@ -99,13 +99,13 @@ const autopilotRoute = {
 			: " (" + jumps + " jump" + (jumps === 1 ? "" : "s") + (from ? " from " + from : "") + ")");
 	},
 
+	/** Set destination clicked before the route from the character's system is worked out (it comes with the next draw) */
+	PLAN_PENDING: "Working out the route from where your character is: try again in a moment",
+
 	/** The gate leg of a Favourites panel plan. Direct: from where you are. Through the chain: from the system you
 	leave it at (the autopilot can't route through wormholes).
 	@param pathFn function(fromID, toID, safe) -> gate path
 	@return {path, from} or {error} */
-	/** Set destination clicked before the route from the character's system is worked out (it comes with the next draw) */
-	PLAN_PENDING: "Working out the route from where your character is: try again in a moment",
-
 	favouriteLeg: function(plan, startID, favID, pathFn) {
 		if (!plan || plan.status === "no-location") { return { error: "Your location isn't known" }; }
 		if (plan.status === "here") { return { error: "You are already there" }; }
