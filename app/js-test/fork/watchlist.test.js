@@ -404,6 +404,14 @@ describe('Watchlist', () => {
 		it('Only matches of quiet filters: no sound', () => assert.strictEqual(wl.playsSound([{ filterID: 'quiet' }, { filterID: 'quiet' }], filters), false));
 		it('A batch mixing quiet and loud filters plays', () => assert.strictEqual(wl.playsSound([{ filterID: 'quiet' }, { filterID: 'loud' }], filters), true));
 		it('Nothing new: no sound', () => assert.strictEqual(wl.playsSound([], filters), false));
+		it('Desktop notification: silent when the member’s sound or the filter’s Play sound is off', () => {
+			assert.strictEqual(wl.desktopSilent({ soundEnabled: true }, 'loud', filters), false);
+			assert.strictEqual(wl.desktopSilent({ soundEnabled: true }, 'old', filters), false);
+			assert.strictEqual(wl.desktopSilent({ soundEnabled: true }, 'quiet', filters), true);
+			assert.strictEqual(wl.desktopSilent({ soundEnabled: false }, 'loud', filters), true);
+			assert.strictEqual(wl.desktopSilent(wl.settings({ watchlist: { sound: 'none' } }), 'loud', filters), true);
+			assert.strictEqual(wl.desktopSilent(wl.settings({}), 'loud', filters), false);
+		});
 		it('Unknown filter (removed meanwhile) counts as on', () => assert.strictEqual(wl.playsSound([{ filterID: 'gone' }], filters), true));
 	});
 

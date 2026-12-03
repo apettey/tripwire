@@ -365,6 +365,12 @@ const watchlist = {
 		return { fresh: fresh, seen: next };
 	},
 
+	/** Whether a filter group's desktop notification is silent: the member's own Watchlist sound is off, or the filter's
+	"Play sound" tick is (same rule as the in-app sound) */
+	desktopSilent: function(settings, filterID, filters) {
+		return !(settings && settings.soundEnabled) || !watchlist.playsSound([{ filterID: filterID }], filters);
+	},
+
 	/** Whether the filter's "Ping Discord" tick means anything: filters with a jump limit (from you / from home) depend
 	on who is looking, so the Discord type never posts them, whatever the tick says */
 	discordApplies: function(c) {
@@ -1080,8 +1086,8 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 					const $toast = $(toastHtml(group));
 					$box.append($toast);
 					setTimeout(function() { $toast.fadeOut(400, function() { $toast.remove(); }); }, wl.TOAST_MS);
-					// Silent when the filter's "Play sound" tick is off (same rule as the in-app sound)
-					const silent = !wl.playsSound([{ filterID: group.filterID }], filters);
+					// Silent when the member's Watchlist sound or the filter's "Play sound" tick is off (as the in-app sound)
+					const silent = wl.desktopSilent(settings, group.filterID, filters);
 					if (typeof forkDesktopNotify !== "undefined") { forkDesktopNotify.notify(forkDesktopNotify.watchlistNote(group, systemAnalysis.analyse, silent), function() { tripwire.systemChange(group.systemIDs[0]); }); }
 				});
 				while ($box.children(".watchlist-toast").length > 4) { $box.children(".watchlist-toast").first().remove(); }

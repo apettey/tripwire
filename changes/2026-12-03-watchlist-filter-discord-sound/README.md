@@ -32,7 +32,7 @@ No feature tip: the ticks are visible in the filter editor and the row badges sh
   left), so the next poll re-baselines silently: nothing already on the chain is posted.
 - Sound: a batch of new matches plays the Watchlist sound only if at least one of their filters has `sound` on
   (`watchlist.playsSound`) and the member's own sound setting is on. A filter's desktop notification is sent with
-  `silent: true` when its `sound` is off (`forkDesktopNotify.watchlistNote(..., silent)`; other notifications are
+  `silent: true` when its `sound` is off or the member's own Watchlist sound is off (`watchlist.desktopSilent`) (`forkDesktopNotify.watchlistNote(..., silent)`; other notifications are
   unchanged). Pop-ups and map marks are unchanged.
 - Filters with a jump limit (from you / from home) are never posted to Discord, so the editor disables the Ping
   Discord tick (with a tooltip) while a jump field is filled, keeping its stored value, and their rows never show

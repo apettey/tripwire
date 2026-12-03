@@ -1024,7 +1024,7 @@ DDL in `watchlist/watchlist.inc.php`, reference copy `docker/sql/watchlist.sql`)
   filter out of the Discord type (like a paused filter: its `fork_watchlist_baseline` / `fork_watchlist_seen` rows are
   dropped); turning it back on is a save, which moves `updatedAt`, so the next poll records the chain's current
   matches as the baseline instead of posting them. `sound` false: a new match of the filter shows the pop-up but plays
-  no sound and its desktop notification is silent (a batch of new matches plays the sound when any of their filters
+  no sound and its desktop notification is silent, as it is when the member's own Watchlist sound is off (a batch of new matches plays the sound when any of their filters
   has it on; the member's own Settings > Kills & Intel > Watchlist sound setting applies on top). The panel row shows
   "no Discord" / "no sound" when a tick is off. Filters with a jump limit are never posted, so the editor disables
   Ping Discord while a jump field is filled (the stored value is kept) and their rows show no "no Discord".
