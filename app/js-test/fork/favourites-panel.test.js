@@ -69,9 +69,9 @@ describe('Favourites panel', () => {
 		it('rowMode: no route without compact rows', () => assert.equal(fp.rowMode({ favouritesCompact: { enabled: false } }, JITA), false));
 		it('viewingSummary: here and off-chain words', () => {
 			const v = fp.viewingSummary({ text: 'here', title: 'Route (shortest): you are in Jita', ok: true });
-			assert.deepEqual(v, { text: 'viewing', title: 'Route (shortest): you are viewing Jita', ok: true });
+			assert.deepEqual(v, { text: 'selected', title: 'Route (shortest): the selected system is Jita', ok: true });
 			assert.equal(fp.viewingSummary({ text: '', title: 'no route: you are in J-space off the chain map' }).title,
-				'no route: the system you are viewing is in J-space off the chain map');
+				'no route: the system selected on the map is in J-space off the chain map');
 		});
 	});
 

@@ -18,6 +18,8 @@ const favouritesPanel = {
 
 	// Result of the last decorate() call: {<systemID>: route info}
 	lastRoutes: {},
+	// Where those routes start (origin()): {systemID, source}
+	lastOrigin: { systemID: null },
 
 	escape: function(text) {
 		return String(text === undefined || text === null ? "" : text)
@@ -337,7 +339,7 @@ const favouritesPanel = {
 
 	/** Everything a route needs about the current chain map, worked out once per draw.
 	@param result chain.nodes() output
-	@param startSystemID where the tracked character is
+	@param startSystemID where routes start: the system selected on the map, else the tracked character (origin())
 	@param exits [{systemID, nodeID}] k-space systems on the chain (routeDestinations.chainExits)
 	@param distances function(systemID, safe) -> gateDistances (memoised by the caller)
 	@param systems appData.systems-like lookup
@@ -362,7 +364,7 @@ const favouritesPanel = {
 		return !!line && typeof line[3] === "string" && line[3].indexOf("ES-") === 0;
 	},
 
-	/** Quickest way from the tracked location to a favourite, for one route mode ("shortest" or "safe": your
+	/** Quickest way from the route origin (the selected system, else the tracked character) to a favourite, for one route mode ("shortest" or "safe": your
 	location and the favourite may be any security, every system you gate through in between is high-sec, including
 	the chain systems you gate into or out of; wormhole legs through the chain are allowed either way).
 	Candidates: gates straight there (k-space start); otherwise into the chain (you are on it, or gates to a
@@ -534,15 +536,15 @@ const favouritesPanel = {
 		return favouritesPanel.planText(plan) + " (" + steps.join(", ") + ")";
 	},
 
-	/** routeSummary's words when the route starts at the viewed system, not the character's location */
+	/** routeSummary's words when the route starts at the system selected on the map, not the character's location */
 	viewingSummary: function(summary) {
 		const words = function(t) {
 			return String(t || "")
-				.replace(/you are in J-space off the chain map/g, "the system you are viewing is in J-space off the chain map")
-				.replace(/your location isn't known/g, "no character is tracked and no system is viewed")
-				.replace(/you are in /g, "you are viewing ");
+				.replace(/you are in J-space off the chain map/g, "the system selected on the map is in J-space off the chain map")
+				.replace(/your location isn't known/g, "no system is selected and no character is tracked")
+				.replace(/you are in /g, "the selected system is ");
 		};
-		return Object.assign({}, summary, { text: summary.text === "here" ? "viewing" : summary.text, title: words(summary.title) });
+		return Object.assign({}, summary, { text: summary.text === "here" ? "selected" : summary.text, title: words(summary.title) });
 	},
 
 	/** Text and tooltip for a favourite's route: the selected mode first, the other one too when it differs */
@@ -595,6 +597,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 					const compact = fp.compact(options);
 					lastOrigin = fp.origin(trackedSystem(), viewingSystem());
 					lastTracked = lastOrigin.systemID;
+					fp.lastOrigin = lastOrigin;
 					const routeFavs = on ? fp.routeTargets(favorites, settings, compact) : [];
 					// Thera/Turnur routes on: EVE-Scout links drawn on the chain go through theraRoute (with its filters);
 					// off: they count as chain wormholes and exits, as before

@@ -27,5 +27,8 @@ No tip: the panel is visible and its header names the system the routes start fr
 - `favouritesPanel.origin` prefers the viewed system over the tracked character, in compact and classic rows.
 - The header says "from <system>" (selected system) or "from <system> (you)" (tracked fallback); row tooltips say
   where the route starts.
-- Set destination in game still sends the character's own gate route: when the selected system is the favourite
-  itself or off the chain, it routes from the character's location instead of being disabled.
+- The words say "selected" throughout (a favourite that is the selected system shows "selected").
+- Set destination in game sends the character's own route: when the character isn't at the selected system, the
+  panel's plan (chain, Thera/Turnur legs) isn't theirs, so it sends a gate route from where the character is, or says
+  "No gate route from where you are" (character in J-space). With the character at the selected system, nothing
+  changes.

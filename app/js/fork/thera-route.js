@@ -499,7 +499,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 			return result;
 		}
 
-		// Favourites panel: a route through Thera/Turnur from the tracked character, for one favourite and mode
+		// Favourites panel: a route through Thera/Turnur from the panel's origin (the selected system, else the tracked character), for one favourite and mode
 		tr.favouriteScout = function(ctx, favID, mode) {
 			if (!ctx || !ctx.start) { return null; }
 			const result = cachedSearch([ctx.start], mode === "safe", ctx.connections);
