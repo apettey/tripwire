@@ -158,6 +158,33 @@ try {
     check('new hole not quiet', ((array) wanderer_marks($db, $mask)['s'])[(int) sig($db, $mask, 'rel555')['id']] ?? null, 1);
     check('native sig still there', sig($db, $mask, 'qqq111')['name'], 'Sansha Hideaway');
 
+    // ---- Wanderer is the source of truth for the life of synced holes and sites ----
+    $leftOf = function ($signatureID) use ($db, $mask) { return strtotime(sig($db, $mask, $signatureID)['lifeLeft']) - time(); };
+    check('hole 3 (4h in Wanderer) about 4 h left', $leftOf('def456') <= 4 * 3600 + 60 && $leftOf('def456') >= WANDERER_KEEP_ALIVE - 60, true);
+    // Tripwire's clean-up as it would run 20 minutes from now (wormholeClean / signatureClean, NOW() shifted)
+    $clean = function () use ($db, $mask) {
+        $db->prepare("DELETE FROM signatures WHERE maskID = ? AND lifeLeft < NOW() + INTERVAL 20 MINUTE - INTERVAL 0.1 * lifeLength SECOND AND lifeLength <> 0 AND type = 'wormhole'")->execute([$mask]);
+        $db->prepare("DELETE FROM signatures WHERE maskID = ? AND lifeLeft < NOW() + INTERVAL 20 MINUTE AND lifeLength <> '0' AND type <> 'wormhole'")->execute([$mask]);
+        $db->prepare('DELETE FROM wormholes WHERE maskID = ? AND (NOT EXISTS (SELECT 1 FROM signatures s WHERE s.id = wormholes.secondaryID) OR NOT EXISTS (SELECT 1 FROM signatures s WHERE s.id = wormholes.initialID))')->execute([$mask]);
+    };
+    // the synced hole 1 and a synced site ran out in Tripwire's eyes; a Tripwire-native hole too
+    $h1now = holeOf($db, (int) sig($db, $mask, 'abc123')['id']);
+    $past = function ($id) use ($db) { $db->prepare('UPDATE signatures SET lifeLeft = NOW() - INTERVAL 0.1 * lifeLength SECOND + INTERVAL 5 MINUTE WHERE id = ?')->execute([$id]); };
+    $past((int) $h1now['initialID']); $past((int) $h1now['secondaryID']);
+    $db->prepare('UPDATE signatures SET lifeLeft = NOW() + INTERVAL 5 MINUTE WHERE id = ?')->execute([(int) sig($db, $mask, 'rel555')['id']]);
+    $ins->execute(['nat111', 31002238, 'wormhole', null, $mask]);
+    $natA = (int) $db->lastInsertId();
+    $ins->execute([null, 31000007, 'wormhole', null, $mask]);
+    $natB = (int) $db->lastInsertId();
+    $db->prepare('INSERT INTO wormholes (initialID, secondaryID, type, parent, life, mass, maskID) VALUES (?, ?, "????", "initial", "stable", "stable", ?)')->execute([$natA, $natB, $mask]);
+    $past($natA); $past($natB);
+    $r = wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
+    check('kept alive: both sides of hole 1 and the site', [$r['counts']['keptAlive'], $r['counts']['created'], $r['counts']['updated']], [3, 0, 0]);
+    $clean();
+    check('Tripwire clean-up ran, the hole is still in Wanderer: still on the map', [sig($db, $mask, 'abc123') !== null, holeOf($db, (int) sig($db, $mask, 'abc123')['id']) !== null, sig($db, $mask, 'rel555') !== null], [true, true, true]);
+    check('a Tripwire-native hole expires as always', [sig($db, $mask, 'nat111'), q($db, 'SELECT id FROM signatures WHERE id = ?', [$natB])], [null, []]);
+    check('kept alive: 30 min ahead, both sides alike', [abs($leftOf('abc123') - WANDERER_KEEP_ALIVE) < 120, sig($db, $mask, 'abc123')['lifeLeft'] === sig($db, $mask, 'xyz789')['lifeLeft']], [true, true]);
+
     // ---- a synced site deleted in Tripwire stays deleted ----
     $db->prepare('DELETE FROM signatures WHERE id = ?')->execute([(int) sig($db, $mask, 'jkl012')['id']]);
     $r = wanderer_sync_mask($db, linkRow($db, $mask), 'interval');

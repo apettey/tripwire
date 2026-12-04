@@ -99,6 +99,10 @@ function wanderer_sync_mask(PDO $db, array $row, $reason = 'interval') {
         $actions = wanderer_plan($model, $mapping, $tw, ['approve' => $approve]);
         $quiet = $row['firstImportAt'] === null;
         $counts = wanderer_apply($db, $mask, $actions, $quiet, $name);
+        // what Wanderer still lists doesn't expire in Tripwire meanwhile (not on a snapshot without systems: nothing listed)
+        $present = [];
+        foreach (['holes' => 'hole', 'whsigs' => 'whsig', 'sigs' => 'sig'] as $list => $kind) foreach ($model[$list] as $key => $o) $present[$kind . ':' . $key] = true;
+        $counts['keptAlive'] = wanderer_keep_alive($db, $mask, wanderer_mapping($db, $mask), $present);
         $counts['systems'] = $model['stats']['systems'];
         $counts['connections'] = $model['stats']['connections'];
         $counts['gates'] = $model['stats']['gates'];

@@ -81,7 +81,7 @@ function wm_conn_id($id) { return ctype_digit((string) $id) ? sprintf('c0000000-
 if (strpos($path, '/mock/') === 0) {
     $what = substr($path, 6);
     if ($what === 'state') wm_json(wm_state($dir, $fixture));
-    if ($what === 'reset') { wm_state($dir, $fixture, function (&$s) use ($fixture) { $s = wm_load_fixture($fixture); }); wm_json(['ok' => true]); }
+    if ($what === 'reset') { wm_state($dir, $fixture, function (&$s) use ($fixture) { $seq = $s['seq'] ?? 0; $s = wm_load_fixture($fixture); $s['seq'] = $seq; }); wm_json(['ok' => true]); }   // event ids keep growing, as Wanderer's ULIDs
     $answer = wm_state($dir, $fixture, function (&$s) use ($what, $q) {
         $now = wm_iso(time());
         if ($what === 'eol' || $what === 'mass') {

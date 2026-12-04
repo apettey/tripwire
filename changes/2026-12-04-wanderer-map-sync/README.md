@@ -18,7 +18,8 @@ everything that came from Wanderer is marked W, as EVE-Scout's Thera holes are m
 
 Close-ups: the signature list (the Tripwire-native QQQ-111 has no W; DEF-456 is the automapper hole the sync adopted
 and filled in) ![signature list](after-signatures.png), the chain map ![chain map](after-map.png) and the Edit
-Signature dialog ![edit dialog](after-dialog.png).
+Signature dialog ![edit dialog](after-dialog.png). Expiry from Wanderer: ABC-123's hole was set EOL in Wanderer and shows
+under 1 h ![signature list with Wanderer life](after-expiry.png).
 
 ## Settings
 
@@ -80,7 +81,7 @@ feature lives only in Mask Admin, so it is easy to miss.
 | Wanderer | Tripwire |
 | --- | --- |
 | connection, `type` 0 (wormhole) | hole with a signature on each side; type / parent from the two signatures as the signature dialog sets them (real type where scanned, a lone K162 = `????` with the other side as parent), else `wormhole_type`, else the size-only type SML / MED / XLG from `ship_size_type` 0 / 1 / 4 |
-| `time_status` 0 / 1 / 2 / 3 / 4 / 5 / 6 | stable 24 h / EOL, 1 h left / EOL, 4 h left / 4.5 h hole / 16 h / 24 h / 48 h |
+| `time_status` 0 / 1 / 2 / 3 / 4 / 5 / 6 | life left (see Behaviour notes): 24 h / EOL, 1 h / EOL, 4 h / 4.5 h / 16 h / 24 h / 48 h |
 | `mass_status` 0 / 1 / 2 | stable / destab / critical |
 | connection `type` 1 / 2 (gate, jump bridge) | not imported (counted in the status) |
 | wormhole signature not on a connection | hole to its class (`custom_info` destType / k162Type: hs, ls, ns, c1-c6, c13, pochven), to Thera itself (thera), or Unknown; one linked to a system on the map without a connection to it is skipped (an inconsistent answer) |
@@ -110,9 +111,22 @@ feature lives only in Mask Admin, so it is easy to miss.
 
 ### Behaviour notes
 
-- Tripwire's own clean-up still applies to synced data: a site goes after 7 days, a hole after its life (24 h from
-  when Wanderer first saw it, at least 1 h from the last change Wanderer made to it). Something Tripwire cleaned up is
-  treated like a user's delete: not created again while Wanderer keeps that object.
+- Expiry follows Wanderer (synced and adopted holes and signatures; Tripwire-native ones keep Tripwire's own expiry).
+  Wanderer's `time_status` is the life *left*, counted from when it was set: its clean-up computes "status minutes -
+  minutes since start_time" and steps the status down (24 h -> 16 h -> 4.5 h -> 4 h -> EOL), and every change of
+  `time_status` resets start_time (`map_server_connections_impl.ex`, `get_new_time_status`); 0 is its default and
+  becomes 24 h at once. start_time isn't in the API and `updated_at` moves with any edit of the connection, so the
+  life left is: on first sight, the status's hours from `updated_at` (or `inserted_at`); after a change of
+  `time_status` the sync sees, the status's hours from then (EOL: 1 h, so the countdown shows under 1 h). The age is
+  the connection's `inserted_at`.
+- Tripwire's clean-up (`wormholeClean` / `signatureClean`) never removes what Wanderer still lists: every successful
+  run pushes `lifeLeft` of synced and adopted holes and signatures that are still on the Wanderer map to at least 30
+  min ahead (a hole Wanderer keeps EOL longer than an hour shows under 30 min, not expired). Chosen over re-creating
+  holes Tripwire removed: the clean-up is a MySQL event that leaves no trace telling it from a user's delete, and
+  re-creating would give new rows, new-hole alerts again and lose users' edits. While Wanderer can't be read, Tripwire's
+  own expiry applies. When Wanderer removes or expires a connection, it goes through the two-step removal; many at
+  once (downtime) are held and go after 3 snapshots over 15 min (tested; with live updates the 15-minute full check
+  provides them).
 - "Last changes" is the last run that changed something (runs that find nothing new leave it), with its time.
 - Removal safety (Wanderer answers an empty list with 200 on its own database errors): every answer must have
   Wanderer's shape, or the run fails; something gone from Wanderer is removed only when two successful snapshots in a

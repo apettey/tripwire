@@ -26,7 +26,15 @@ const WANDERER_SIGNATURE_KINDS = ['', 'cosmic signature', 'скрытый сиг
 const WANDERER_CONN_WORMHOLE = 0;   // 1 gate, 2 jump bridge: not imported (Tripwire draws gate routes itself)
 // time_status: 0 normal, 1 <1h, 2 <4h, 3 4.5h (fresh frigate hole), 4 16h, 5 24h, 6 48h. lifeLength (s) we give each
 const WANDERER_LIFE_LENGTH = [0 => 86400, 1 => 86400, 2 => 86400, 3 => 16200, 4 => 57600, 5 => 86400, 6 => 172800];
+// time_status is the life LEFT, counted from when it was set (lib/wanderer_app/map/server/map_server_connections_impl.ex:
+// get_new_time_status: minutes left = status minutes - minutes since start_time; every change of time_status, by hand or
+// by Wanderer's own step-down (24h -> 16h -> 4.5h -> 4h -> EOL as the time passes), resets start_time to now). 0 is
+// Wanderer's default, which its clean-up turns into 24h (from then) right away. start_time is internal (not in the API).
+const WANDERER_STATUS_HOURS = [1 => 1, 2 => 4, 3 => 4.5, 4 => 16, 5 => 24, 6 => 48];
 const WANDERER_SITE_LIFE = 604800;  // sites: 7 days, the fork's site default (sig-expiry.js)
+// What the sync keeps listed in Wanderer is never left to expire in Tripwire: each run pushes lifeLeft to at least this far
+// ahead (Tripwire's clean-up removes holes 10% of their life after lifeLeft, sites at lifeLeft; runs are <= 15 min apart)
+const WANDERER_KEEP_ALIVE = 1800;
 const WANDERER_HOLE_LIFE = 86400;   // a wormhole signature without a connection
 // ship_size_type: 0 frigate, 1 medium, 2 large (Wanderer's default, so it says nothing), 3 freighter, 4 capital
 const WANDERER_SIZE_DUMMY = [0 => 'SML', 1 => 'MED', 4 => 'XLG'];
@@ -159,6 +167,22 @@ function wanderer_note_html(array $f, $mapName) {
     return implode('', $lines);
 }
 
+/** time_status as Wanderer acts on it: 0 (its default) is 24h */
+function wanderer_time_status($timeStatus) {
+    $ts = (int) $timeStatus;
+    return isset(WANDERER_STATUS_HOURS[$ts]) ? $ts : 5;
+}
+
+/**
+ * Tripwire's lifeLeft ('Y-m-d H:i:s', PHP time like signatures.php) for a Wanderer time_status set at $from (unix): the
+ * status's hours from then, but never under WANDERER_KEEP_ALIVE from now (Wanderer still has the hole).
+ */
+function wanderer_hole_left($timeStatus, $from, $now = null) {
+    $now = $now ?? time();
+    $from = min((int) ($from ?: $now), $now);
+    return date('Y-m-d H:i:s', max($from + (int) round(WANDERER_STATUS_HOURS[wanderer_time_status($timeStatus)] * 3600), $now + WANDERER_KEEP_ALIVE));
+}
+
 /** Life of a hole from Wanderer's time_status: [life, eol ('1h' / '4h' / null), lifeLength] */
 function wanderer_life($timeStatus) {
     $ts = (int) $timeStatus;
@@ -265,8 +289,12 @@ function wanderer_model(array $systems, array $signatures, ?array $structures, $
         $out['holes'][(string) $c['id']] = [
             'key' => (string) $c['id'], 'a' => $a, 'b' => $b, 'sigKeys' => [$ka, $kb],
             'lifeTime' => wanderer_time($c['inserted_at'] ?? null),
+            // when the time_status was set at the latest: updated_at moves with any change to the connection, so it is an
+            // upper bound (life is never cut short); only used the first time the sync sees the hole
+            'statusFrom' => wanderer_unix($c['updated_at'] ?? null) ?? wanderer_unix($c['inserted_at'] ?? null),
             'state' => ['sigA' => $sa ? $sa['_sid'] : null, 'sigB' => $sb ? $sb['_sid'] : null, 'type' => $type, 'parent' => $parent,
-                'life' => $life, 'eol' => $eol, 'lifeLength' => $length, 'mass' => wanderer_mass($c['mass_status'] ?? 0)],
+                'life' => $life, 'eol' => $eol, 'lifeLength' => $length, 'mass' => wanderer_mass($c['mass_status'] ?? 0),
+                'timeStatus' => wanderer_time_status($c['time_status'] ?? 0)],
         ];
     }
     foreach (array_keys($onMap) as $id) if (!isset($connected[$id])) $out['stats']['unconnected']++;
@@ -284,10 +312,12 @@ function wanderer_model(array $systems, array $signatures, ?array $structures, $
             $dest = strtolower((string) ($info['destType'] ?? ($info['k162Type'] ?? '')));
             [$life, $eol] = wanderer_life($info['time_status'] ?? 0);
             $out['whsigs'][$key] = ['key' => $key, 'systemID' => $s['_sys'], 'lifeTime' => wanderer_time($s['inserted_at'] ?? null),
+                'statusFrom' => wanderer_unix($s['updated_at'] ?? null) ?? wanderer_unix($s['inserted_at'] ?? null),
                 'state' => ['sig' => $s['_sid'], 'type' => $code && $code !== 'K162' ? $code : ($code === 'K162' ? '????' : null),
                     'parent' => $code && $code !== 'K162' ? 'initial' : ($code === 'K162' ? 'secondary' : null),
                     'dest' => WANDERER_DEST_GENERIC[$dest] ?? WANDERER_UNKNOWN_GENERIC, 'life' => $life, 'eol' => $eol,
-                    'lifeLength' => WANDERER_HOLE_LIFE, 'mass' => wanderer_mass($info['mass_status'] ?? 0)]];
+                    'lifeLength' => WANDERER_HOLE_LIFE, 'mass' => wanderer_mass($info['mass_status'] ?? 0),
+                    'timeStatus' => wanderer_time_status($info['time_status'] ?? 0)]];
         } else {
             $name = wanderer_clip($s['name'] ?? '', 100);
             $out['sigs'][$key] = ['key' => $key, 'systemID' => $s['_sys'], 'lifeTime' => wanderer_time($s['inserted_at'] ?? null),

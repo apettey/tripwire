@@ -54,6 +54,19 @@ check('life eol', wanderer_life(1), ['critical', '1h', 86400]);
 check('life 4h', wanderer_life(2), ['critical', '4h', 86400]);
 check('life 16h hole', wanderer_life(4), ['stable', null, 57600]);
 check('life 48h', wanderer_life(6), ['stable', null, 172800]);
+// Life timer: time_status is the life LEFT from when it was set (Wanderer's get_new_time_status)
+$T = 1764800000;
+$left = function ($ts, $from) use ($T) { return strtotime(wanderer_hole_left($ts, $from, $T)) - $T; };
+check('life left: EOL 1h from now', $left(1, $T), 3600);
+check('life left: 4h', $left(2, $T), 4 * 3600);
+check('life left: 4.5h (fresh frigate hole)', $left(3, $T), 16200);
+check('life left: 16h', $left(4, $T), 16 * 3600);
+check('life left: 24h', $left(5, $T), 24 * 3600);
+check('life left: 48h', $left(6, $T), 48 * 3600);
+check('life left: 0 (Wanderer default) is 24h', $left(0, $T), 24 * 3600);
+check('life left: counts from when it was set', $left(5, $T - 6 * 3600), 18 * 3600);
+check('life left: never under the keep-alive while Wanderer has it', $left(1, $T - 7200), WANDERER_KEEP_ALIVE);
+check('life left: a set time in the future counts from now', $left(2, $T + 9999), 4 * 3600);
 check('mass', [wanderer_mass(0), wanderer_mass(1), wanderer_mass(2)], ['stable', 'destab', 'critical']);
 check('type on A', wanderer_hole_type('H296', 'K162', null, 2), ['H296', 'initial']);
 check('type on B', wanderer_hole_type('K162', 'N062', null, 2), ['N062', 'secondary']);
@@ -87,6 +100,8 @@ check('hole 2 one side scanned', [$h2['state']['sigA'], $h2['state']['sigB'], $h
 $h3 = $m['holes']['c0000000-0000-4000-8000-000000000003'];
 check('hole 3 eol 4h', [$h3['state']['life'], $h3['state']['eol']], ['critical', '4h']);
 check('hole 3 type', $h3['state']['type'], 'N062');
+check('time status in the state', [$m['holes']['c0000000-0000-4000-8000-000000000001']['state']['timeStatus'] ?? null, $m['holes']['c0000000-0000-4000-8000-000000000003']['state']['timeStatus'] ?? null], [5, 2]);
+check('status set at most at the last change', $m['holes']['c0000000-0000-4000-8000-000000000001']['statusFrom'] !== null, true);
 check('whsig (K162 not on a connection)', array_keys($m['whsigs']), ['51000000-0000-4000-8000-000000000007']);
 $w = $m['whsigs']['51000000-0000-4000-8000-000000000007']['state'];
 check('whsig fields', [$w['sig'], $w['type'], $w['parent'], $w['dest'], $w['life'], $w['eol']], ['mno345', '????', 'secondary', 0, 'critical', '1h']);
@@ -159,7 +174,7 @@ $f2['signatures'][] = ['id' => 'new-relic', 'solar_system_id' => 31002238, 'eve_
 $m2 = wanderer_model($s2, $g2, $t2, 'Otherworld Chain');
 $plan = wanderer_plan($m2, $mapping, $tw2);
 $got = array_map(function ($a) { return $a['op'] . ':' . $a['kind'] . ':' . $a['key'] . (isset($a['fields']) ? ':' . implode(',', $a['fields']) : ''); }, $plan);
-check('changes (gone once: only missed)', $got, ['miss:hole:c0000000-0000-4000-8000-000000000002', 'update:hole:c0000000-0000-4000-8000-000000000001:life,eol', 'create:sig:new-relic']);
+check('changes (gone once: only missed)', $got, ['miss:hole:c0000000-0000-4000-8000-000000000002', 'update:hole:c0000000-0000-4000-8000-000000000001:life,eol,timeStatus', 'create:sig:new-relic']);
 $mappingMissed = $mapping;
 $mappingMissed['hole:c0000000-0000-4000-8000-000000000002']['missing'] = 1;
 $got = array_map(function ($a) { return $a['op'] . ':' . $a['key']; }, wanderer_plan($m2, $mappingMissed, $tw2));
@@ -217,6 +232,19 @@ for ($i = 0; $i < 6; $i++) {
 check('big share: held 3 snapshots, then removed', simulate($m, $big, $twBig, [$t0, $t0 + 120, $t0 + 900, $t0 + 1020]),
     [['hold:share:6' => 1, 'miss' => 6], ['hold:share:6' => 1, 'miss' => 6], ['delete' => 6], []]);
 check('big share approved: removed now', simulate($m, $big, $twBig, [$t0], ['approve' => 6])[0], ['delete' => 6]);
+// Downtime: many holes expire in Wanderer at once (6 extra synced holes gone, live map: snapshots 15 min apart)
+$dt = $mapping;
+$twDt = $tw2;
+for ($i = 0; $i < 6; $i++) {
+    $hid = 800 + 3 * $i;
+    $twDt['holes'][$hid] = ['id' => $hid, 'initialID' => $hid + 1, 'secondaryID' => $hid + 2, 'type' => 'H296', 'parent' => 'initial', 'life' => 'stable', 'mass' => 'stable'];
+    $twDt['sigs'][$hid + 1] = ['id' => $hid + 1, 'signatureID' => null, 'systemID' => 31002238, 'type' => 'wormhole'];
+    $twDt['sigs'][$hid + 2] = ['id' => $hid + 2, 'signatureID' => null, 'systemID' => 31000376, 'type' => 'wormhole'];
+    $dt['hole:expired-' . $i] = ['kind' => 'hole', 'key' => 'expired-' . $i, 'ids' => [$hid, $hid + 1, $hid + 2], 'origin' => 'created', 'quiet' => false, 'dismissed' => false,
+        'missing' => 0, 'missingSince' => null, 'state' => []];
+}
+check('downtime: expired holes held, then gone after 3 snapshots over 15 min (never held forever)', simulate($m, $dt, $twDt, [$t0, $t0 + 900, $t0 + 1800, $t0 + 2700]),
+    [['hold:share:6' => 1, 'miss' => 6], ['hold:share:6' => 1, 'miss' => 6], ['delete' => 6], []]);
 check('a small removal is not held (two-step only)', simulate($m, array_slice($big, 0, count($big) - 4, true), $twBig, [$t0, $t0 + 120]), [['miss' => 2], ['delete' => 2]]);
 
 // A synced hole side gets a signature ID a scout already scanned there as a plain signature: that one is taken over

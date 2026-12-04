@@ -1036,8 +1036,9 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   (picked up within 2 s). A failing map backs off (interval, doubling, at most 30 min) without holding up the others;
   streams are non-blocking (`curl_multi`). Several containers on one database: a MySQL named lock picks one worker.
 - **Mapping.** Connections (type wormhole) -> a hole with a signature on each side (type and parent from the scanned
-  signatures, K162 sides as the signature dialog sets them; `time_status` 1 / 2 -> EOL with life left 1 h / 4 h,
-  4.5 h / 16 h / 48 h holes -> that life; `mass_status` -> stable / destab / critical; `ship_size_type` frigate / medium /
+  signatures, K162 sides as the signature dialog sets them; `time_status` (the life left, from when it was set) ->
+  the hole's life left: 1 h (EOL) / 4 h / 4.5 h / 16 h / 24 h / 48 h, and while Wanderer still lists a synced hole or
+  signature Tripwire's clean-up never removes it (each run keeps `lifeLeft` at least 30 min ahead); `mass_status` -> stable / destab / critical; `ship_size_type` frigate / medium /
   capital -> the size-only type SML / MED / XLG when the real type is unknown). Wormhole signatures not on a connection ->
   a hole to the signature's class (`custom_info` destType / k162Type) or Unknown. Other signatures -> typed signatures
   (group, also in Russian / French / German) with their name. Structures -> the Structures panel (note "From Wanderer: ...").
