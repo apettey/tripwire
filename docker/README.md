@@ -162,6 +162,11 @@ Every setting the image reads. "Read by" says where: `config.php` / `db.inc.php`
 | `INTEL_ZKILL_THREAT_ENABLED` | `true` | `config.php` (`INTEL_ZKILL_THREAT_ENABLED`), `intel/pilots.inc.php` | Whether the worker fetches zKillboard character stats for pilots in shared local scans ([who is in local](#who-is-in-local)). `false` = corporations / alliances only (ESI), nothing is asked from zKillboard for local scans. Without `ZKILL_FEED_ENABLED` neither lookup runs |
 | `DISCORD_SECRET_KEY` | unset | `discord/` (environment) | Key (any long random string) the webhook URLs of the [Discord notifications](#discord-notifications) are encrypted with at rest. Unset = stored unencrypted. Changing or removing it makes stored webhooks unreadable (marked broken, to be added again) |
 | `DISCORD_API_BASE` | `https://discord.com/api` | `discord/` (environment) | Dev only: base URL of a local fake Discord; only `localhost`, `127.0.0.0/8`, `::1` and the dev stack's `discord-mock` are accepted, anything else is ignored |
+| `WANDERER_SYNC_ENABLED` | `true` | `config.php` (`WANDERER_SYNC_ENABLED`), `wanderer/` | [Wanderer map sync](#wanderer-map-sync): `false` = the worker reads no Wanderer map (saved links stay; Mask Admin says it is off) |
+| `WANDERER_MIN_INTERVAL` | `1` | `config.php` (`WANDERER_MIN_INTERVAL`), `wanderer/` | Shortest sync interval (minutes: 1, 2, 5, 10 or 15) mask admins can pick for polling |
+| `WANDERER_SECRET_KEY` | unset (`DISCORD_SECRET_KEY`) | `wanderer/` (environment) | Key the Wanderer Map API tokens are encrypted with at rest; unset = `DISCORD_SECRET_KEY`; neither = stored unencrypted (never sent to browsers). Changing it makes saved tokens unreadable (admins paste them again) |
+| `WANDERER_ALLOW_PRIVATE` | `false` | `config.php` (`WANDERER_ALLOW_PRIVATE`), `wanderer/http.php` | `true` = a Wanderer on a private / loopback / link-local address may be linked (a self-hosted Wanderer next to Tripwire). Off, such addresses are refused (SSRF guard) |
+| `WANDERER_ALLOW_HTTP` | `false` | `config.php` (`WANDERER_ALLOW_HTTP`), `wanderer/http.php` | `true` = plain `http://` Wanderer addresses are accepted too (the dev stack's fake Wanderer); keep `false` in production |
 | `TZ` | `UTC` | `config.php` (PHP default time zone), Alpine `tzdata` | Time zone. Keep `UTC` (recommended): signature times are stored in it, and the [Discord notifications](#discord-notifications) compare them across daylight-saving changes |
 | `GA_MEASUREMENT_ID` | unset | `analytics.inc.php` | Your own Google Analytics 4 ID (`G-...`): loads gtag.js and sends a `page_view` on load and every 4 minutes in the app. Unset = no analytics, no request to Google |
 | `DONATION_PANEL_HTML_FILE` | unset | `donation_panel.inc` | Path (inside the container) to an HTML file shown in the footer of the app and landing page, e.g. your own donation panel. Output as-is, so only point it at a file you control. Unset = nothing shown |
@@ -999,6 +1004,64 @@ deployables not seen for 7 days and old gone rows are pruned on `list`; Upwell a
 automatically. No configuration. Tests: `docker compose -f docker-compose.dev.yml exec -T app php
 structures/tests/structures_test.php` and `php structures/tests/structures_endpoint_test.php` (dev database; the
 browser parse and merge share `structures/tests/fixtures.json`), mocha `app/js-test/fork/structures.test.js`.
+
+### Wanderer map sync
+
+A mask admin links the mask to a [Wanderer](https://wanderer.ltd) map (wanderer.ltd or a self-hosted Wanderer) in
+Mask Admin > Wanderer: address, map slug or id, the map's API token (Wanderer: map settings > Public API), how often to
+poll, "Use live updates when available" and an on/off switch. Tripwire then keeps the mask's chain in step with it, one
+way (Wanderer -> Tripwire; nothing is ever written to Wanderer), whether or not anyone has Tripwire open. Fork-owned:
+`wanderer/` (`model.php` the pure snapshot -> objects -> plan, `apply.php` the writes, `http.php` requests and the SSRF
+guard, `sse.php` the event stream, `sync.php` one run, `refresh.inc.php` the browser marks), `wanderer_sync.worker.php`
+(supervisord `wanderer-sync`), `public/wanderer.php` (Mask Admin endpoint), `app/js/fork/wanderer-sync.js` (the Mask
+Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wanderer_maps` / `fork_wanderer_objects`
+(created on first use; DDL in `wanderer/wanderer.inc.php`, reference copy `docker/sql/wanderer.sql`).
+
+- **Third-party host.** The worker (never a browser) calls the linked Wanderer server: `GET /api/maps/<map>/systems`,
+  `/signatures`, `/structures`, `/export` (the map's name) and `/events/stream` (SSE), with the Map API token as Bearer.
+  On wanderer.ltd the API answers only for maps with an active subscription (401 "map subscription not active"
+  otherwise); live updates (SSE) also need a subscription (402) and can be turned off per map or per server.
+- **Runs.** A run reads the snapshot and reconciles it with what the last run stored: it creates, updates or removes
+  only what Wanderer changed (a field-level diff per object), so Tripwire users' own edits of synced signatures stay
+  until Wanderer changes the same field. It adopts instead of duplicating: a hole between the same two systems (an
+  automapper hole is filled in), a signature with the same ID in the same system, a structure with the same type and name.
+  It removes only what it created or adopted; Tripwire's own signatures are never touched. A synced object deleted in
+  Tripwire stays deleted while Wanderer keeps it. Writes go through `signatures.php` as "Wanderer sync" (character 0),
+  so the map refreshes for everyone, the audit log and hole statistics see them, and Discord / chain alerts treat them
+  like any edit. The first import is quiet: its holes are recorded as already seen for Discord's new-hole and k-space
+  notices, and chain alerts skip them.
+- **Schedule.** With live updates (SSE) up, any map event schedules a snapshot 5 s later (more events in that time:
+  still one) and a full snapshot runs every 15 minutes; the stream resumes after the last event id and reconnects with
+  backoff (5 s doubling to 5 min). Without it the mask polls every 1 / 2 / 5 / 10 / 15 minutes. "Sync now" queues a run
+  (picked up within 2 s). A failing map backs off (interval, doubling, at most 30 min) without holding up the others;
+  streams are non-blocking (`curl_multi`). Several containers on one database: a MySQL named lock picks one worker.
+- **Mapping.** Connections (type wormhole) -> a hole with a signature on each side (type and parent from the scanned
+  signatures, K162 sides as the signature dialog sets them; `time_status` 1 / 2 -> EOL with life left 1 h / 4 h,
+  4.5 h / 16 h / 48 h holes -> that life; `mass_status` -> stable / destab / critical; `ship_size_type` frigate / medium /
+  capital -> the size-only type SML / MED / XLG when the real type is unknown). Wormhole signatures not on a connection ->
+  a hole to the signature's class (`custom_info` destType / k162Type) or Unknown. Other signatures -> typed signatures
+  (group, also in Russian / French / German) with their name. Structures -> the Structures panel (note "From Wanderer: ...").
+  A system's custom / temporary name, tag, status, labels, lock and description -> one "From Wanderer" system note per
+  system (escaped; edited by a user, the sync leaves it alone). Not imported: gates and jump bridges, anomalies, system
+  positions, characters, kills, ACLs, rally points; Wanderer's home status is shown in Mask Admin as a suggestion only.
+- **Marks.** Everything synced is marked W (chain map: on the far node's hole line, node edged in teal; signature
+  list and Edit Signature dialog: a W chip), tooltip "From Wanderer: <map>, synced <time>". refresh.php sends
+  `wanderer: {map, synced, s: {signatureRowID: 1 created | 2 adopted | 3 quiet first import}}` with the signatures.
+  Each user turns them off in Settings > Map Markers > Wanderer source marks (`options.wanderer.marks.enabled`).
+- **Security.** Mask admins only; CSRF token header, `X-Requested-With`, JSON and same-origin checks like the other Mask
+  Admin endpoints. The token is write-only (shown as "saved, ends ...abcd"), encrypted with `WANDERER_SECRET_KEY` (else
+  `DISCORD_SECRET_KEY`), never logged or sent to a browser, and only ever sent to the server it was saved for. The
+  address must be `https://` with a host whose every address is public (private, loopback, link-local, CGNAT,
+  multicast and reserved ranges are refused unless `WANDERER_ALLOW_PRIVATE=true`); the request is pinned to the checked
+  address (no DNS rebinding), no redirects, 10 s connect timeout, answers capped at 8 MiB. All Wanderer text is escaped.
+- **Disconnect.** "Keep the imported data" (default) leaves everything as ordinary Tripwire data; "Remove what the sync
+  created" deletes what it created (adopted and Tripwire's own data stay).
+- **Dev.** `docker-compose.dev.yml` runs a fake Wanderer (`docker/dev/wanderer-mock.php`, map in
+  `docker/dev/wanderer-fixtures/map.json`): link `http://wanderer-mock:8080`, map `otherworld-chain`, token
+  `dev-wanderer-map-token-1234`; change the map with `http://127.0.0.1:9096/mock/eol?conn=1`, `/mock/add-signature?...`,
+  `/mock/delete-connection?conn=2`, `/mock/sse?mode=402` (see the file). Tests: `php wanderer/tests/wanderer_model_test.php`
+  (pure) and `php wanderer/tests/wanderer_sync_test.php` (dev database), mocha `app/js-test/fork/wanderer-sync.test.js` and
+  `wanderer-marks.test.js`. `wanderer/tests/` and `docker/dev/` are not in the image.
 
 ### Watchlist
 

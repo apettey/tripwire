@@ -1,0 +1,217 @@
+<?php
+// Fork-owned: Wanderer map sync (docs: docker/README.md#wanderer-map-sync, changes/2026-12-04-wanderer-map-sync).
+//
+// A mask admin links a Wanderer map (wanderer.ltd or a self-hosted Wanderer) to the mask in Mask Admin > Wanderer.
+// wanderer_sync.worker.php then keeps the mask's map in step with it, one way (Wanderer -> Tripwire), whether or not
+// anyone has Tripwire open: a full snapshot (systems with connections, signatures, structures) every few minutes, and
+// at once when Wanderer's event stream (SSE, where the map offers it) says something changed. Nothing is ever written to
+// Wanderer. Pieces: model.php (pure: snapshot -> objects -> plan), apply.php (writes, through signatures.php),
+// http.php (requests with the SSRF guard), sse.php (event stream), refresh.inc.php (the "from Wanderer" marks for the
+// browser), public/wanderer.php (Mask Admin endpoint).
+
+require_once(__DIR__ . '/model.php');
+require_once(__DIR__ . '/http.php');
+
+const WANDERER_DDL = [
+    "CREATE TABLE IF NOT EXISTS `fork_wanderer_maps` (
+      `maskID` decimal(12,1) NOT NULL,
+      `baseUrl` varchar(255) NOT NULL,
+      `mapSlug` varchar(100) NOT NULL,
+      `token` text NOT NULL,
+      `tokenHint` varchar(8) NOT NULL DEFAULT '',
+      `intervalMin` tinyint unsigned NOT NULL DEFAULT 2,
+      `enabled` tinyint(1) NOT NULL DEFAULT 1,
+      `live` tinyint(1) NOT NULL DEFAULT 1,
+      `mapName` varchar(100) NOT NULL DEFAULT '',
+      `mode` varchar(16) NOT NULL DEFAULT 'polling',
+      `sseStatus` varchar(120) NOT NULL DEFAULT '',
+      `lastEventID` varchar(40) NOT NULL DEFAULT '',
+      `lastEventAt` datetime DEFAULT NULL,
+      `lastRunAt` datetime DEFAULT NULL,
+      `lastSuccessAt` datetime DEFAULT NULL,
+      `lastError` varchar(255) NOT NULL DEFAULT '',
+      `lastErrorAt` datetime DEFAULT NULL,
+      `failures` smallint unsigned NOT NULL DEFAULT 0,
+      `lastCounts` text,
+      `nextRunAt` datetime DEFAULT NULL,
+      `requestedAt` datetime DEFAULT NULL,
+      `firstImportAt` datetime DEFAULT NULL,
+      `homeSystemID` int NOT NULL DEFAULT 0,
+      `unconnected` int NOT NULL DEFAULT 0,
+      `createdBy` varchar(100) NOT NULL DEFAULT '',
+      `updatedBy` varchar(100) NOT NULL DEFAULT '',
+      `updatedAt` datetime NOT NULL,
+      PRIMARY KEY (`maskID`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
+    "CREATE TABLE IF NOT EXISTS `fork_wanderer_objects` (
+      `maskID` decimal(12,1) NOT NULL,
+      `kind` varchar(10) NOT NULL,
+      `wandererKey` varchar(64) NOT NULL,
+      `ids` varchar(64) NOT NULL DEFAULT '',
+      `origin` varchar(8) NOT NULL DEFAULT 'created',
+      `quiet` tinyint(1) NOT NULL DEFAULT 0,
+      `dismissed` tinyint(1) NOT NULL DEFAULT 0,
+      `state` text NOT NULL,
+      `updatedAt` datetime NOT NULL,
+      PRIMARY KEY (`maskID`, `kind`, `wandererKey`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
+];
+
+const WANDERER_INTERVALS = [1, 2, 5, 10, 15];
+const WANDERER_DEFAULT_URL = 'https://wanderer.ltd';
+const WANDERER_ACTOR = 'Wanderer sync';   // author name of every synced change (character id 0, as Tripwire's own clean-ups)
+const WANDERER_LIVE_RECONCILE = 900;      // with the event stream up, a full snapshot at least this often (s)
+const WANDERER_DEBOUNCE = 5;              // an event triggers a snapshot this many seconds later (more events: still one)
+const WANDERER_MAX_BACKOFF = 1800;        // failing maps are retried at most this far apart (s)
+
+/** Setting from config.php / the environment ('' when unset) */
+function wanderer_config($name) {
+    $value = defined($name) ? constant($name) : getenv($name);
+    return ($value === false || $value === null) ? '' : trim((string) $value);
+}
+
+function wanderer_config_bool($name, $default) {
+    if (defined($name) && is_bool(constant($name))) return constant($name);   // docker/config.php defines real booleans
+    $v = wanderer_config($name);
+    if ($v === '') return $default;
+    $b = filter_var($v, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+    return $b === null ? $default : $b;
+}
+
+/** WANDERER_SYNC_ENABLED (default on): off = the worker idles and Mask Admin says so */
+function wanderer_enabled() { return wanderer_config_bool('WANDERER_SYNC_ENABLED', true); }
+
+/** Shortest interval admins may pick, minutes (WANDERER_MIN_INTERVAL, default 1) */
+function wanderer_min_interval() {
+    $v = (int) wanderer_config('WANDERER_MIN_INTERVAL');
+    return $v >= 1 && $v <= 15 ? $v : 1;
+}
+
+/** The intervals offered */
+function wanderer_intervals() {
+    $min = wanderer_min_interval();
+    $out = array_values(array_filter(WANDERER_INTERVALS, function ($m) use ($min) { return $m >= $min; }));
+    return $out ?: [15];
+}
+
+function wanderer_log($message) {
+    $sink = wanderer_log_sink();
+    if ($sink) $sink($message); else error_log('[wanderer] ' . $message);
+}
+
+function wanderer_log_sink(?callable $set = null) {
+    static $sink = null;
+    if ($set !== null) $sink = $set;
+    return $sink;
+}
+
+function wanderer_ensure_schema(PDO $db) {
+    static $done = false;
+    if ($done) return;
+    foreach (WANDERER_DDL as $ddl) $db->exec($ddl);
+    $done = true;
+}
+
+// ---- Token at rest ----
+// The Map API token reads the whole map: stored encrypted (libsodium secretbox, as Discord webhook URLs) with
+// WANDERER_SECRET_KEY, or DISCORD_SECRET_KEY when that isn't set; without either 'plain:<token>' (never sent to a browser).
+
+function wanderer_secret_key() {
+    $secret = wanderer_config('WANDERER_SECRET_KEY');
+    if ($secret === '') $secret = wanderer_config('DISCORD_SECRET_KEY');
+    if ($secret === '') return null;
+    return sodium_crypto_generichash('wanderer:' . $secret, '', SODIUM_CRYPTO_SECRETBOX_KEYBYTES);
+}
+
+function wanderer_seal($token, $key = false) {
+    if ($key === false) $key = wanderer_secret_key();
+    if ($key === null) return 'plain:' . $token;
+    $nonce = random_bytes(SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
+    return 'v1:' . base64_encode($nonce . sodium_crypto_secretbox($token, $nonce, $key));
+}
+
+/** The token, or null when it can't be read (key changed or removed) */
+function wanderer_unseal($stored, $key = false) {
+    $stored = (string) $stored;
+    if (strpos($stored, 'plain:') === 0) return substr($stored, 6);
+    if (strpos($stored, 'v1:') !== 0) return null;
+    if ($key === false) $key = wanderer_secret_key();
+    if ($key === null) return null;
+    $raw = base64_decode(substr($stored, 3), true);
+    if ($raw === false || strlen($raw) <= SODIUM_CRYPTO_SECRETBOX_NONCEBYTES) return null;
+    $plain = sodium_crypto_secretbox_open(substr($raw, SODIUM_CRYPTO_SECRETBOX_NONCEBYTES), substr($raw, 0, SODIUM_CRYPTO_SECRETBOX_NONCEBYTES), $key);
+    return $plain === false ? null : $plain;
+}
+
+/** The last 4 characters of a token, for "saved, ends ...abcd" */
+function wanderer_token_hint($token) {
+    return substr(preg_replace('/[^A-Za-z0-9_-]/', '', (string) $token), -4);
+}
+
+// ---- Config rows ----
+
+function wanderer_map_row(PDO $db, $maskID) {
+    $stmt = $db->prepare('SELECT * FROM fork_wanderer_maps WHERE maskID = ?');
+    $stmt->execute([(string) $maskID]);
+    return $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+}
+
+/** A map slug or id as Wanderer's URLs take it ("my-map" or a UUID), or null */
+function wanderer_clean_slug($slug) {
+    $slug = trim((string) $slug);
+    if (preg_match('~/(?:[a-z]{2}/)?([A-Za-z0-9_-]{1,100})/?$~', $slug, $m) && strpos($slug, '://') !== false) $slug = $m[1];   // a pasted map URL
+    return preg_match('/^[A-Za-z0-9_-]{1,100}$/', $slug) ? $slug : null;
+}
+
+/** Status of a mask's link as Mask Admin shows it (never the token) */
+function wanderer_public_state(?array $row, $now = null) {
+    if (!$row) return null;
+    $now = $now ?? time();
+    $iso = function ($v) { return $v === null || $v === '' ? null : str_replace(' ', 'T', (string) $v) . 'Z'; };
+    $counts = json_decode((string) ($row['lastCounts'] ?? ''), true);
+    return [
+        'baseUrl' => $row['baseUrl'], 'mapSlug' => $row['mapSlug'], 'tokenHint' => $row['tokenHint'], 'hasToken' => $row['token'] !== '',
+        'intervalMin' => (int) $row['intervalMin'], 'enabled' => (bool) $row['enabled'], 'live' => (bool) $row['live'],
+        'mapName' => $row['mapName'], 'mode' => $row['mode'], 'sseStatus' => $row['sseStatus'],
+        'lastEventAt' => $iso($row['lastEventAt']), 'lastRunAt' => $iso($row['lastRunAt']), 'lastSuccessAt' => $iso($row['lastSuccessAt']),
+        'lastError' => $row['lastError'], 'lastErrorAt' => $iso($row['lastErrorAt']), 'failures' => (int) $row['failures'],
+        'counts' => is_array($counts) ? $counts : null, 'nextRunAt' => $iso($row['nextRunAt']), 'requestedAt' => $iso($row['requestedAt']),
+        'firstImportAt' => $iso($row['firstImportAt']), 'homeSystemID' => (int) $row['homeSystemID'], 'unconnected' => (int) $row['unconnected'],
+        'updatedBy' => $row['updatedBy'], 'updatedAt' => $iso($row['updatedAt']),
+    ];
+}
+
+/** UTC 'Y-m-d H:i:s' (the tables' datetimes are UTC) */
+function wanderer_utc($unix = null) {
+    return gmdate('Y-m-d H:i:s', $unix === null ? time() : (int) $unix);
+}
+
+/** Requests "Sync now": the worker picks it up within seconds */
+function wanderer_request_run(PDO $db, $maskID) {
+    $db->prepare('UPDATE fork_wanderer_maps SET requestedAt = UTC_TIMESTAMP() WHERE maskID = ?')->execute([(string) $maskID]);
+}
+
+/**
+ * The marks the browser shows on synced signatures and holes (refresh.php): {map, synced, s: {sigRowID: 1 created |
+ * 2 adopted | 3 created by the quiet first import}}; null when the mask has no link. Cheap: one indexed read.
+ */
+function wanderer_marks(PDO $db, $maskID) {
+    try {
+        $stmt = $db->prepare('SELECT mapName, lastSuccessAt FROM fork_wanderer_maps WHERE maskID = ?');
+        $stmt->execute([(string) $maskID]);
+        $map = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$map) return null;
+        $stmt = $db->prepare("SELECT kind, ids, origin, quiet FROM fork_wanderer_objects WHERE maskID = ? AND dismissed = 0 AND kind IN ('hole', 'whsig', 'sig')");
+        $stmt->execute([(string) $maskID]);
+        $s = [];
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $ids = array_map('intval', array_filter(explode(',', (string) $r['ids']), 'strlen'));
+            $v = $r['origin'] === 'adopted' ? 2 : ((int) $r['quiet'] ? 3 : 1);
+            if ($r['kind'] === 'sig') { if (isset($ids[0])) $s[$ids[0]] = $v; }
+            else foreach (array_slice($ids, 1) as $id) $s[$id] = $v;
+        }
+        return ['map' => (string) $map['mapName'], 'synced' => $map['lastSuccessAt'] ? str_replace(' ', 'T', $map['lastSuccessAt']) . 'Z' : null, 's' => (object) $s];
+    } catch (Throwable $e) {
+        return null;   // no table yet
+    }
+}

@@ -1,0 +1,468 @@
+<?php
+// Fork-owned: Wanderer map sync, the writes (wanderer/wanderer.inc.php). Signatures and holes go through the same
+// functions as a user's edits (signatures.php: addSignature, updateSignature, removeSignature, addWormhole, ...), so the
+// map refreshes for everyone on the mask (a changed signature moves the mask's modifiedTime), the audit log
+// (Mask Admin > Audit) and hole statistics record them, and Discord / chain alerts see them, with "Wanderer sync"
+// (character id 0) as the author. System notes go to comments, structures to fork_structures.
+
+require_once(__DIR__ . '/wanderer.inc.php');
+require_once(__DIR__ . '/../signatures.php');   // the classes and write functions only: its request part needs $_POST['signatures']
+
+/** Run signatures.php's writes as "Wanderer sync" (character 0, no account: signatures.php skips its user statistics
+ *  then) on $maskID; the audit log and hole statistics they queue are written at the end (a worker never "ends"). */
+function wanderer_as_sync(PDO $db, $maskID, callable $fn) {
+    $saved = $_SESSION ?? null;
+    $_SESSION = ['mask' => (string) $maskID, 'characterID' => 0, 'characterName' => WANDERER_ACTOR, 'userID' => 0];
+    try {
+        return $fn();
+    } finally {
+        if (function_exists('audit_flush_pending')) audit_flush_pending();
+        if (function_exists('holestats_flush')) holestats_flush();
+        $_SESSION = $saved;
+    }
+}
+
+/** Mapping rows of a mask: "kind:key" => [kind, key, ids, origin, quiet, state, dismissed] */
+function wanderer_mapping(PDO $db, $maskID) {
+    $stmt = $db->prepare('SELECT kind, wandererKey, ids, origin, quiet, dismissed, state FROM fork_wanderer_objects WHERE maskID = ?');
+    $stmt->execute([(string) $maskID]);
+    $out = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        $state = json_decode((string) $r['state'], true);
+        $out[$r['kind'] . ':' . $r['wandererKey']] = ['kind' => $r['kind'], 'key' => $r['wandererKey'],
+            'ids' => array_map('intval', array_filter(explode(',', (string) $r['ids']), 'strlen')), 'origin' => $r['origin'],
+            'quiet' => (bool) $r['quiet'], 'dismissed' => (bool) $r['dismissed'], 'state' => is_array($state) ? $state : null];
+    }
+    return $out;
+}
+
+/** What Tripwire has for the mask (wanderer_plan's $tw) */
+function wanderer_tw_state(PDO $db, $maskID, array $mapping) {
+    $tw = ['sigs' => [], 'holes' => [], 'notes' => [], 'structures' => []];
+    $stmt = $db->prepare('SELECT id, signatureID, systemID, type FROM signatures WHERE maskID = ?');
+    $stmt->execute([(string) $maskID]);
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) $tw['sigs'][(int) $r['id']] = $r;
+    $stmt = $db->prepare('SELECT id, initialID, secondaryID, type, parent, life, mass FROM wormholes WHERE maskID = ?');
+    $stmt->execute([(string) $maskID]);
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) $tw['holes'][(int) $r['id']] = $r;
+    $noteIDs = [];
+    foreach ($mapping as $m) if ($m['kind'] === 'note' && isset($m['ids'][0])) $noteIDs[] = (int) $m['ids'][0];
+    if ($noteIDs) {
+        $stmt = $db->prepare('SELECT id, systemID, modifiedByID, modifiedByName FROM comments WHERE maskID = ? AND id IN (' . implode(',', $noteIDs) . ')');
+        $stmt->execute([(string) $maskID]);
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $tw['notes'][(int) $r['id']] = ['id' => (int) $r['id'], 'systemID' => (int) $r['systemID'],
+                'own' => (int) $r['modifiedByID'] === 0 && $r['modifiedByName'] === WANDERER_ACTOR];
+        }
+    }
+    try {
+        $stmt = $db->prepare('SELECT id, systemID, typeID, name, goneAt FROM fork_structures WHERE maskID = ?');
+        $stmt->execute([(string) $maskID]);
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $tw['structures'][(int) $r['id']] = ['id' => (int) $r['id'], 'systemID' => (int) $r['systemID'], 'typeID' => $r['typeID'] === null ? null : (int) $r['typeID'],
+                'name' => (string) $r['name'], 'gone' => $r['goneAt'] !== null];
+        }
+    } catch (PDOException $e) { /* no Structures table yet: created on first use below */ }
+    return $tw;
+}
+
+function wanderer_save_mapping(PDO $db, $maskID, $kind, $key, array $ids, $origin, $quiet, array $state, $dismissed = false) {
+    $db->prepare('INSERT INTO fork_wanderer_objects (maskID, kind, wandererKey, ids, origin, quiet, dismissed, state, updatedAt)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP())
+            ON DUPLICATE KEY UPDATE ids = VALUES(ids), origin = VALUES(origin), quiet = VALUES(quiet), dismissed = VALUES(dismissed), state = VALUES(state), updatedAt = VALUES(updatedAt)')
+        ->execute([(string) $maskID, $kind, (string) $key, implode(',', array_map('intval', $ids)), $origin, $quiet ? 1 : 0, $dismissed ? 1 : 0, json_encode($state)]);
+}
+
+function wanderer_forget_mapping(PDO $db, $maskID, $kind, $key) {
+    $db->prepare('DELETE FROM fork_wanderer_objects WHERE maskID = ? AND kind = ? AND wandererKey = ?')->execute([(string) $maskID, $kind, (string) $key]);
+}
+
+/** lifeLeft for a hole: EOL marks count from now (<1h / <4h); otherwise lifeTime + lifeLength, but never under an hour
+ *  from now while Wanderer still has the hole (Tripwire's clean-up would delete it while it is still on the Wanderer map) */
+function wanderer_life_left($lifeTime, $lifeLength, $eol, $now = null) {
+    $now = $now ?? time();
+    if ($eol === '1h') return date('Y-m-d H:i:s', $now + 3600);
+    if ($eol === '4h') return date('Y-m-d H:i:s', $now + 14400);
+    $t = $lifeTime ? strtotime($lifeTime) : $now;
+    return date('Y-m-d H:i:s', max($t + (int) $lifeLength, $now + 3600));
+}
+
+// ---- Signature / hole writes (through signatures.php) ----
+
+function wanderer_sig_fetch(PDO $db, $id) {
+    [$ok, $sig] = fetchSignature((int) $id, $db);
+    return $ok ? $sig : null;
+}
+
+function wanderer_hole_fetch(PDO $db, $id) {
+    [$ok, $w] = fetchWormhole((int) $id, $db);
+    return $ok ? $w : null;
+}
+
+/** Adds a hole: signature in A, signature in B (or a generic index), wormhole. Returns [wormholeID, sigA id, sigB id] or null. */
+function wanderer_add_hole(PDO $db, $a, $b, $sigA, $sigB, array $st, $lifeTime) {
+    $lifeTime = $lifeTime ?: date('Y-m-d H:i:s');
+    $common = ['type' => 'wormhole', 'lifeTime' => $lifeTime, 'lifeLength' => $st['lifeLength'],
+        'lifeLeft' => wanderer_life_left($lifeTime, $st['lifeLength'], $st['eol'] ?? null)];
+    [$ok1, $s1, $e1] = addSignature($common + ['signatureID' => $sigA, 'systemID' => $a], $db);
+    if (!$ok1) throw new RuntimeException('could not add a signature: ' . json_encode($e1));
+    [$ok2, $s2, $e2] = addSignature($common + ['signatureID' => $sigB, 'systemID' => $b], $db);
+    if (!$ok2) { removeSignature($s1, $db); throw new RuntimeException('could not add a signature: ' . json_encode($e2)); }
+    [$ok3, $w, $e3] = addWormhole(['initialID' => $s1->id, 'secondaryID' => $s2->id, 'type' => $st['type'], 'parent' => $st['parent'],
+        'life' => $st['life'], 'mass' => $st['mass']], $db);
+    if (!$ok3) { removeSignature($s1, $db); removeSignature($s2, $db); throw new RuntimeException('could not add a wormhole: ' . json_encode($e3)); }
+    return [(int) $w->id, (int) $s1->id, (int) $s2->id];
+}
+
+/** Writes a hole's state onto Tripwire's rows. $sideA / $sideB: the signature rows in Wanderer's A / B system; $fields: the
+ *  state fields to write (all of them for a new link, the changed ones later); $fillOnly: adoption (only blanks, and only
+ *  a worse life / mass). $b: B's system (a far side not known yet is set to it). Always saves both signatures, so every
+ *  browser on the mask picks the change (and the mark) up. */
+function wanderer_write_hole(PDO $db, $w, $sideA, $sideB, array $st, array $fields, $fillOnly, $b = null) {
+    $aIsInitial = (int) $w->initialID === (int) $sideA->id;
+    $f = array_flip($fields);
+    $sev = ['stable' => 0, 'destab' => 1, 'critical' => 2];
+    if (isset($f['sigA']) && $st['sigA'] !== null && (!$fillOnly || wanderer_blank_sig($sideA->signatureID))) $sideA->signatureID = $st['sigA'];
+    if (isset($f['sigB']) && $st['sigB'] !== null && (!$fillOnly || wanderer_blank_sig($sideB->signatureID))) $sideB->signatureID = $st['sigB'];
+    if ($b !== null && (int) $sideB->systemID < 30000000) $sideB->systemID = (int) $b;
+    // A type Wanderer doesn't know (any more) leaves Tripwire's as it is
+    if ((isset($f['type']) || isset($f['parent'])) && $st['type'] !== null && (!$fillOnly || (wanderer_blank_type($w->type) && !wanderer_blank_type($st['type'])))) {
+        $w->type = $st['type'];
+        if ($st['parent'] !== null) $w->parent = ($st['parent'] === 'initial') === $aIsInitial ? 'initial' : 'secondary';
+    }
+    if (isset($f['lifeLength']) && !$fillOnly) { $sideA->lifeLength = $st['lifeLength']; $sideB->lifeLength = $st['lifeLength']; }
+    if ((isset($f['life']) || isset($f['eol'])) && (!$fillOnly || ($st['life'] === 'critical' && $w->life !== 'critical'))) {
+        $w->life = $st['life'];
+        $left = wanderer_life_left($sideA->lifeTime, $sideA->lifeLength, $st['eol']);
+        $sideA->lifeLeft = $left;
+        $sideB->lifeLeft = $left;
+    }
+    if (isset($f['mass']) && (!$fillOnly || $sev[$st['mass']] > ($sev[$w->mass] ?? 0))) $w->mass = $st['mass'];
+    $sideA->type = 'wormhole';
+    $sideB->type = 'wormhole';
+    // lifeLeft/lifeTime of both signatures of a hole must match (as signatures.php keeps them)
+    $sideB->lifeTime = $sideA->lifeTime;
+    updateSignature($sideA, $db);
+    updateSignature($sideB, $db);
+    updateWormhole($w, $db);
+}
+
+/** Removes a hole (wormhole and both signatures), as a user's delete does */
+function wanderer_remove_hole(PDO $db, $wormholeID) {
+    $w = wanderer_hole_fetch($db, $wormholeID);
+    if (!$w) return false;
+    $s1 = wanderer_sig_fetch($db, $w->initialID);
+    $s2 = wanderer_sig_fetch($db, $w->secondaryID);
+    removeWormhole(['id' => $w->id], $db);
+    if ($s1) removeSignature($s1, $db);
+    if ($s2) removeSignature($s2, $db);
+    return true;
+}
+
+/** Turns a plain signature into one side of a hole (the other side in $otherSystem): as the signature dialog's
+ *  "used to be just a regular signature" update. Returns [wormholeID, this sig id, other sig id]. */
+function wanderer_sig_to_hole(PDO $db, $sig, $otherSystem, $otherSig, array $st, $thisIsA) {
+    $sig->type = 'wormhole';
+    $sig->lifeLength = $st['lifeLength'];
+    $sig->lifeLeft = wanderer_life_left($sig->lifeTime, $st['lifeLength'], $st['eol'] ?? null);
+    updateSignature($sig, $db);
+    [$ok, $s2, $e] = addSignature(['signatureID' => $otherSig, 'systemID' => $otherSystem, 'type' => 'wormhole', 'lifeTime' => $sig->lifeTime,
+        'lifeLength' => $sig->lifeLength, 'lifeLeft' => $sig->lifeLeft], $db);
+    if (!$ok) throw new RuntimeException('could not add a signature: ' . json_encode($e));
+    $parent = $st['parent'] === null ? null : (($st['parent'] === 'initial') === $thisIsA ? 'initial' : 'secondary');
+    [$ok, $w, $e] = addWormhole(['initialID' => $sig->id, 'secondaryID' => $s2->id, 'type' => $st['type'], 'parent' => $parent,
+        'life' => $st['life'], 'mass' => $st['mass']], $db);
+    if (!$ok) throw new RuntimeException('could not add a wormhole: ' . json_encode($e));
+    return [(int) $w->id, (int) $sig->id, (int) $s2->id];
+}
+
+// ---- Apply ----
+
+/**
+ * Carries out wanderer_plan()'s actions for a mask. $quiet: the first import (holes it creates are recorded as already
+ * seen by the Discord new-hole / k-space notices, and marked so the in-app chain alerts skip them). Returns the counts
+ * ['created' => n, 'adopted' => n, 'updated' => n, 'removed' => n, 'kept' => n, 'errors' => n, 'byKind' => [...]].
+ */
+function wanderer_apply(PDO $db, $maskID, array $actions, $quiet = false, $mapName = '') {
+    $counts = ['created' => 0, 'adopted' => 0, 'updated' => 0, 'removed' => 0, 'dismissed' => 0, 'errors' => 0, 'byKind' => []];
+    $bump = function ($op, $kind) use (&$counts) {
+        $counts[$op]++;
+        $counts['byKind'][$kind][$op] = ($counts['byKind'][$kind][$op] ?? 0) + 1;
+    };
+    wanderer_as_sync($db, $maskID, function () use ($db, $maskID, $actions, $quiet, &$counts, $bump) {
+        foreach ($actions as $a) {
+            try {
+                $r = wanderer_apply_one($db, $maskID, $a, $quiet);
+                if ($r === 'removed' || $r === 'created' || $r === 'adopted' || $r === 'updated' || $r === 'dismissed') $bump($r, $a['kind']);
+            } catch (Throwable $e) {
+                $counts['errors']++;
+                wanderer_log('mask ' . $maskID . ': ' . $a['op'] . ' ' . $a['kind'] . ' ' . $a['key'] . ' failed: ' . $e->getMessage());
+            }
+        }
+    });
+    return $counts;
+}
+
+/** One action; returns what happened (created / adopted / updated / removed / dismissed / forgotten / skipped) */
+function wanderer_apply_one(PDO $db, $maskID, array $a, $quiet) {
+    $kind = $a['kind'];
+    $key = $a['key'];
+    $obj = $a['obj'] ?? null;
+    $st = $obj['state'] ?? null;
+    switch ($a['op']) {
+        case 'forget':
+            wanderer_forget_mapping($db, $maskID, $kind, $key);
+            return 'forgotten';
+        case 'dismiss':
+            // removed in Tripwire by someone: the sync leaves it gone while Wanderer keeps it (no fight over it)
+            $row = $a['row'];
+            wanderer_save_mapping($db, $maskID, $kind, $key, $row['ids'], $row['origin'], $row['quiet'], $obj['state'], true);
+            return 'dismissed';
+        case 'delete':
+            $row = $a['row'];
+            wanderer_delete_object($db, $maskID, $row);
+            wanderer_forget_mapping($db, $maskID, $kind, $key);
+            return 'removed';
+        case 'create':
+            $ids = wanderer_create_object($db, $maskID, $kind, $obj);
+            if ($ids === null) return 'skipped';
+            wanderer_save_mapping($db, $maskID, $kind, $key, $ids, 'created', $quiet, $st);
+            if ($quiet) wanderer_quiet_new($db, $maskID, $kind, $ids, $obj);
+            return 'created';
+        case 'adopt':
+            $ids = wanderer_adopt_object($db, $maskID, $kind, $obj, $a['target']);
+            if ($ids === null) {   // not adoptable after all (see wanderer_adopt_object): a new one
+                $ids = wanderer_create_object($db, $maskID, $kind, $obj);
+                if ($ids === null) return 'skipped';
+                wanderer_save_mapping($db, $maskID, $kind, $key, $ids, 'created', $quiet, $st);
+                if ($quiet) wanderer_quiet_new($db, $maskID, $kind, $ids, $obj);
+                return 'created';
+            }
+            $origin = ($a['target']['origin'] ?? '') === 'created' ? 'created' : 'adopted';
+            wanderer_save_mapping($db, $maskID, $kind, $key, $ids, $origin, $quiet && $origin === 'created', $st);
+            return 'adopted';
+        case 'update':
+            $row = $a['row'];
+            $ids = wanderer_update_object($db, $maskID, $row, $obj, $a['fields']);
+            wanderer_save_mapping($db, $maskID, $kind, $key, $ids ?: $row['ids'], $row['origin'], $row['quiet'], $st);
+            return 'updated';
+    }
+    return 'skipped';
+}
+
+/** New Tripwire object for a Wanderer one; returns the ids to remember */
+function wanderer_create_object(PDO $db, $maskID, $kind, array $obj) {
+    $st = $obj['state'];
+    if ($kind === 'hole') return wanderer_add_hole($db, $obj['a'], $obj['b'], $st['sigA'], $st['sigB'], $st, $obj['lifeTime']);
+    if ($kind === 'whsig') return wanderer_add_hole($db, $obj['systemID'], $st['dest'], $st['sig'], null, $st + ['sigA' => $st['sig'], 'sigB' => null], $obj['lifeTime']);
+    if ($kind === 'sig') {
+        $lifeTime = $obj['lifeTime'] ?: date('Y-m-d H:i:s');
+        $left = date('Y-m-d H:i:s', max(strtotime($lifeTime) + $st['lifeLength'], time() + 3600));
+        [$ok, $s, $e] = addSignature(['signatureID' => $st['sig'], 'systemID' => $obj['systemID'], 'type' => $st['type'], 'name' => $st['name'],
+            'lifeTime' => $lifeTime, 'lifeLength' => $st['lifeLength'], 'lifeLeft' => $left], $db);
+        if (!$ok) throw new RuntimeException('could not add a signature: ' . json_encode($e));
+        return [(int) $s->id];
+    }
+    if ($kind === 'note') {
+        $db->prepare('INSERT INTO comments (systemID, comment, created, createdByID, createdByName, modifiedByID, modifiedByName, maskID)
+            VALUES (?, ?, NOW(), 0, ?, 0, ?, ?)')->execute([$obj['systemID'], $st['html'], WANDERER_ACTOR, WANDERER_ACTOR, (string) $maskID]);
+        return [(int) $db->lastInsertId()];
+    }
+    if ($kind === 'structure') return wanderer_structure_write($db, $maskID, null, $obj, false);
+    return null;
+}
+
+/** Links an existing Tripwire object, filling in what it lacks. Returns ids, or null when it can't be taken over. */
+function wanderer_adopt_object(PDO $db, $maskID, $kind, array $obj, array $target) {
+    $st = $obj['state'];
+    $all = array_keys($st);
+    if ($kind === 'hole') {
+        if (!empty($target['hole'])) {
+            $w = wanderer_hole_fetch($db, $target['hole']);
+            if (!$w) return null;
+            $s1 = wanderer_sig_fetch($db, $w->initialID);
+            $s2 = wanderer_sig_fetch($db, $w->secondaryID);
+            if (!$s1 || !$s2) return null;
+            if (isset($target['sig'])) {
+                // found by a signature ID: that side is target['side']; the other side must be a far side not known yet
+                $known = (int) $target['sig'] === (int) $s1->id ? $s1 : $s2;
+                $other = $known === $s1 ? $s2 : $s1;
+                $otherSystem = $target['side'] === 'a' ? $obj['b'] : $obj['a'];
+                if ((int) $other->systemID >= 30000000 && (int) $other->systemID !== (int) $otherSystem) return null;   // leads elsewhere in Tripwire
+                $sideA = $target['side'] === 'a' ? $known : $other;
+                $sideB = $sideA === $known ? $other : $known;
+                if ((int) $other->systemID < 30000000) $other->systemID = (int) $otherSystem;
+            } else {
+                $sideA = (int) $s1->systemID === (int) $obj['a'] ? $s1 : $s2;
+                $sideB = $sideA === $s1 ? $s2 : $s1;
+            }
+            wanderer_write_hole($db, $w, $sideA, $sideB, $st, $all, true);
+            return [(int) $w->id, (int) $sideA->id, (int) $sideB->id];
+        }
+        $sig = wanderer_sig_fetch($db, $target['sig']);
+        if (!$sig) return null;
+        $isA = $target['side'] === 'a';
+        [$wid, $thisID, $otherID] = wanderer_sig_to_hole($db, $sig, $isA ? $obj['b'] : $obj['a'], $isA ? $st['sigB'] : $st['sigA'], $st, $isA);
+        return $isA ? [$wid, $thisID, $otherID] : [$wid, $otherID, $thisID];
+    }
+    if ($kind === 'whsig') {
+        if (!empty($target['hole'])) {
+            $w = wanderer_hole_fetch($db, $target['hole']);
+            if (!$w) return null;
+            $s1 = wanderer_sig_fetch($db, $w->initialID);
+            $s2 = wanderer_sig_fetch($db, $w->secondaryID);
+            if (!$s1 || !$s2) return null;
+            $sideA = (int) $s1->id === (int) $target['sig'] ? $s1 : $s2;
+            $sideB = $sideA === $s1 ? $s2 : $s1;
+            wanderer_write_hole($db, $w, $sideA, $sideB, $st + ['sigA' => $st['sig'], 'sigB' => null], ['type', 'parent', 'life', 'mass'], true);
+            return [(int) $w->id, (int) $sideA->id, (int) $sideB->id];
+        }
+        $sig = wanderer_sig_fetch($db, $target['sig']);
+        if (!$sig) return null;
+        return wanderer_sig_to_hole($db, $sig, $st['dest'], null, $st, true);
+    }
+    if ($kind === 'sig') {
+        $sig = wanderer_sig_fetch($db, $target['sig']);
+        if (!$sig) return null;
+        if ($sig->type === 'unknown' && $st['type'] !== 'unknown') $sig->type = $st['type'];
+        if (($sig->name === null || $sig->name === '') && $st['name'] !== null && $sig->type === $st['type']) $sig->name = $st['name'];
+        updateSignature($sig, $db);
+        return [(int) $sig->id];
+    }
+    if ($kind === 'structure') return wanderer_structure_write($db, $maskID, (int) $target['structure'], $obj, true);
+    return null;
+}
+
+/** A Wanderer object changed: writes the fields that changed in Wanderer since the last sync */
+function wanderer_update_object(PDO $db, $maskID, array $row, array $obj, array $fields) {
+    $st = $obj['state'];
+    $ids = $row['ids'];
+    if ($row['kind'] === 'hole' || $row['kind'] === 'whsig') {
+        $w = wanderer_hole_fetch($db, $ids[0]);
+        $sideA = wanderer_sig_fetch($db, $ids[1] ?? 0);
+        $sideB = wanderer_sig_fetch($db, $ids[2] ?? 0);
+        if (!$w || !$sideA || !$sideB) return null;
+        if ($row['kind'] === 'whsig') {
+            $map = ['sig' => 'sigA'];
+            $fields = array_map(function ($f) use ($map) { return $map[$f] ?? $f; }, $fields);
+            if (in_array('dest', $fields, true) && (int) $sideB->systemID < 30000000) $sideB->systemID = (int) $st['dest'];
+            $st = $st + ['sigA' => $st['sig'], 'sigB' => null];
+        }
+        wanderer_write_hole($db, $w, $sideA, $sideB, $st, $fields, false);
+        return $ids;
+    }
+    if ($row['kind'] === 'sig') {
+        $sig = wanderer_sig_fetch($db, $ids[0]);
+        if (!$sig) return null;
+        $f = array_flip($fields);
+        if (isset($f['sig'])) $sig->signatureID = $st['sig'];
+        if (isset($f['type']) && $sig->type !== 'wormhole') $sig->type = $st['type'];
+        if (isset($f['name'])) $sig->name = $st['name'];
+        updateSignature($sig, $db);
+        return $ids;
+    }
+    if ($row['kind'] === 'note') {
+        $db->prepare('UPDATE comments SET comment = ?, modified = NOW() WHERE id = ? AND maskID = ? AND modifiedByID = 0 AND modifiedByName = ?')
+            ->execute([$st['html'], (int) $ids[0], (string) $maskID, WANDERER_ACTOR]);
+        return $ids;
+    }
+    if ($row['kind'] === 'structure') return wanderer_structure_write($db, $maskID, (int) $ids[0], $obj, false, $fields);
+    return $ids;
+}
+
+/** Gone from Wanderer */
+function wanderer_delete_object(PDO $db, $maskID, array $row) {
+    $ids = $row['ids'];
+    if ($row['kind'] === 'hole' || $row['kind'] === 'whsig') return wanderer_remove_hole($db, $ids[0]);
+    if ($row['kind'] === 'sig') {
+        $sig = wanderer_sig_fetch($db, $ids[0]);
+        if ($sig) removeSignature($sig, $db);
+        return true;
+    }
+    if ($row['kind'] === 'note') {
+        $db->prepare('DELETE FROM comments WHERE id = ? AND maskID = ? AND modifiedByID = 0 AND modifiedByName = ?')->execute([(int) $ids[0], (string) $maskID, WANDERER_ACTOR]);
+        return true;
+    }
+    if ($row['kind'] === 'structure') {
+        $db->prepare("UPDATE fork_structures SET state = 'removed', goneAt = UTC_TIMESTAMP(), goneBy = ?, updatedAt = UTC_TIMESTAMP(), updatedBy = ?
+            WHERE id = ? AND maskID = ? AND goneAt IS NULL")->execute([WANDERER_ACTOR, WANDERER_ACTOR, (int) $ids[0], (string) $maskID]);
+        return true;
+    }
+    return false;
+}
+
+/** Writes a structure row (new when $id is null). $fillOnly: adoption (only what the row lacks). $fields: changed fields. */
+function wanderer_structure_write(PDO $db, $maskID, $id, array $obj, $fillOnly, ?array $fields = null) {
+    require_once(__DIR__ . '/../structures/structures.inc.php');
+    structures_schema($db);
+    $st = $obj['state'];
+    $info = $st['typeID'] !== null || $st['typeName'] !== '' ? structures_type_info($st['typeID'], $st['typeName']) : null;
+    $kind = $info ? $info[2] : 'upwell';
+    $typeName = $info ? $info[1] : ($st['typeName'] !== '' ? $st['typeName'] : 'Structure');
+    $note = $st['note'] !== '' ? 'From Wanderer: ' . $st['note'] : 'From Wanderer';
+    $owner = $st['ownerID'] !== null ? ['ownerID' => $st['ownerID'], 'ownerType' => 'corporation', 'ownerName' => $st['ownerName'] ?: null,
+        'ownerTicker' => $st['ownerTicker'] ?: null, 'ownerText' => null]
+        : ['ownerID' => null, 'ownerType' => null, 'ownerName' => null, 'ownerTicker' => null, 'ownerText' => $st['ownerName'] !== '' ? $st['ownerName'] : null];
+    $timerAt = $st['timerAt'] !== null ? gmdate('Y-m-d H:i:s', $st['timerAt']) : null;
+    if ($id === null) {
+        $db->prepare('INSERT INTO fork_structures (maskID, systemID, typeID, typeName, kind, name, ownerID, ownerType, ownerName, ownerTicker, ownerText,
+                state, timerKind, timerAt, timerSetBy, timerSetAt, note, firstSeenAt, firstSeenBy, lastSeenAt, lastSeenBy, updatedAt, updatedBy)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), ?, UTC_TIMESTAMP(), ?, UTC_TIMESTAMP(), ?)')
+            ->execute([(string) $maskID, $obj['systemID'], $info ? $info[0] : $st['typeID'], mb_substr($typeName, 0, 100), $kind, $st['name'],
+                $owner['ownerID'], $owner['ownerType'], $owner['ownerName'], $owner['ownerTicker'], $owner['ownerText'],
+                $st['state'], $st['timerKind'], $timerAt, $timerAt ? WANDERER_ACTOR : null, $timerAt ? gmdate('Y-m-d H:i:s') : null,
+                $note, WANDERER_ACTOR, WANDERER_ACTOR, WANDERER_ACTOR]);
+        return [(int) $db->lastInsertId()];
+    }
+    $stmt = $db->prepare('SELECT * FROM fork_structures WHERE id = ? AND maskID = ?');
+    $stmt->execute([$id, (string) $maskID]);
+    $cur = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$cur) return null;
+    $set = [];
+    $f = $fields === null ? array_flip(array_keys($st)) : array_flip($fields);
+    $blankOwner = $cur['ownerID'] === null && ($cur['ownerText'] === null || $cur['ownerText'] === '');
+    if ((isset($f['ownerID']) || isset($f['ownerName']) || isset($f['ownerTicker'])) && (!$fillOnly || $blankOwner)) $set += $owner;
+    if (isset($f['state']) && (!$fillOnly || $cur['state'] === 'unknown')) $set['state'] = $st['state'];
+    if ((isset($f['timerAt']) || isset($f['timerKind'])) && (!$fillOnly || $cur['timerAt'] === null)) {
+        $set['timerKind'] = $st['timerKind'];
+        $set['timerAt'] = $timerAt;
+        $set['timerSetBy'] = $timerAt ? WANDERER_ACTOR : null;
+        $set['timerSetAt'] = $timerAt ? gmdate('Y-m-d H:i:s') : null;
+    }
+    if (isset($f['name']) && (!$fillOnly || $cur['name'] === '')) $set['name'] = $st['name'];
+    if (isset($f['note']) && (!$fillOnly || $cur['note'] === '')) $set['note'] = $note;
+    $set['updatedAt'] = gmdate('Y-m-d H:i:s');
+    $set['updatedBy'] = WANDERER_ACTOR;
+    $cols = implode(', ', array_map(function ($c) { return "`$c` = ?"; }, array_keys($set)));
+    $db->prepare("UPDATE fork_structures SET $cols WHERE id = ? AND maskID = ?")->execute(array_merge(array_values($set), [$id, (string) $maskID]));
+    return [$id];
+}
+
+/** First import: the holes it maps are "already seen" for Discord's new-hole and k-space notices (no flood of old holes) */
+function wanderer_quiet_discord(PDO $db, $maskID, $wormholeID, array $systems) {
+    try {
+        $ins = $db->prepare('INSERT IGNORE INTO discord_sent (maskID, kind, ref, createdAt) VALUES (?, ?, ?, UTC_TIMESTAMP())');
+        $ins->execute([(string) $maskID, 'chole', 'wh:' . (int) $wormholeID]);
+        foreach ($systems as $s) $ins->execute([(string) $maskID, 'kspace', 'wh:' . (int) $wormholeID . ':' . (int) $s]);
+    } catch (Throwable $e) { /* no Discord tables: nothing to quieten */ }
+}
+
+/** A hole the first import created (a connection, or a wormhole signature's hole to a class): no Discord notice */
+function wanderer_quiet_new(PDO $db, $maskID, $kind, array $ids, array $obj) {
+    if ($kind === 'hole') wanderer_quiet_discord($db, $maskID, $ids[0], [$obj['a'], $obj['b']]);
+    elseif ($kind === 'whsig') wanderer_quiet_discord($db, $maskID, $ids[0], [$obj['systemID']]);
+}
+
+/** Disconnect with "remove what the sync created": deletes the objects it created (adopted ones stay), then the mapping */
+function wanderer_remove_created(PDO $db, $maskID) {
+    $mapping = wanderer_mapping($db, $maskID);
+    $removed = 0;
+    wanderer_as_sync($db, $maskID, function () use ($db, $maskID, $mapping, &$removed) {
+        foreach ($mapping as $row) {
+            if ($row['origin'] !== 'created' || $row['dismissed']) continue;
+            try { if (wanderer_delete_object($db, $maskID, $row)) $removed++; }
+            catch (Throwable $e) { wanderer_log('mask ' . $maskID . ': remove ' . $row['kind'] . ' failed: ' . $e->getMessage()); }
+        }
+    });
+    return $removed;
+}

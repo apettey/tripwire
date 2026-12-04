@@ -1,0 +1,129 @@
+# Wanderer map sync
+
+**Date:** 2026-12-04
+
+## Description
+
+A mask admin can link the mask to a [Wanderer](https://wanderer.ltd) map (wanderer.ltd or self-hosted) in Mask Admin >
+Wanderer, and Tripwire keeps the mask's chain in step with it on the server, one way (Wanderer -> Tripwire): holes,
+signatures, structures and system notes. Corps that map in Wanderer get their chain in Tripwire without pasting twice;
+everything that came from Wanderer is marked W, as EVE-Scout's Thera holes are marked.
+
+## Before / After
+
+| Before | After |
+| --- | --- |
+| ![Mask Admin before](before.png) | ![Mask Admin > Wanderer: status panel and link form](after.jpg) |
+| ![Chain before: a native combat site and a bare automapper hole](before-chain.jpg) | ![Chain after: holes, signatures and the system note from Wanderer, marked W](after-chain.jpg) |
+
+Close-ups: the signature list (the Tripwire-native QQQ-111 has no W; DEF-456 is the automapper hole the sync adopted
+and filled in) ![signature list](after-signatures.png), the chain map ![chain map](after-map.png) and the Edit
+Signature dialog ![edit dialog](after-dialog.png).
+
+## Settings
+
+- Mask-wide: Mask Admin > Wanderer, "Keep this mask's map in step with Wanderer" (on when a map is linked) and
+  "Use live updates when available" (on). It is a mask setting, so it lives in Mask Admin, not Settings.
+- Per user: Settings > Map Markers > Wanderer source marks (`options.wanderer.marks.enabled`, on by default; mask
+  admins can set it in the mask defaults) hides the W marks. The synced data itself stays.
+
+## Tip
+
+One tip for mask admins (`wandererSync.maskAdmin`): when Mask Admin opens, a callout on the Wanderer menu item. The
+feature lives only in Mask Admin, so it is easy to miss.
+
+## Change
+
+- **Server.** `wanderer_sync.worker.php` (supervisord `wanderer-sync`) is the only thing that reads Wanderer. Per mask:
+  an event stream (SSE) when the map has one: any event schedules a snapshot 5 s later, plus a full snapshot every
+  15 min, resume after the last event id, reconnect with backoff; otherwise polling every 1 / 2 / 5 / 10 / 15 min.
+  "Sync now" runs within 2 s. A run reads `/systems` (with connections), `/signatures`, `/structures` and reconciles
+  them with what the last run stored (`fork_wanderer_objects`: Wanderer id -> Tripwire rows, state per object), so
+  only what Wanderer changed is written, field by field. Writes go through `signatures.php` as "Wanderer sync"
+  (character 0): map refresh, audit log, hole statistics and Discord / chain alerts work as for any edit.
+- **Adopt, don't duplicate.** A hole between the same two systems (an automapper hole is filled in), a signature with
+  the same ID in the same system and a structure with the same type and name are taken over, not copied. Only what
+  the sync created or adopted is ever removed; Tripwire's own signatures are never touched. A synced signature someone
+  deletes in Tripwire stays deleted while Wanderer keeps it; a user's edit stays until Wanderer changes that field.
+- **First import is quiet:** its holes are recorded as already seen for Discord's new-hole / k-space notices, and chain
+  alerts skip them.
+- **Marks.** Chain map: a W on the far node's hole line and a teal edge on the node; signature list: a W at the end of
+  the Leads To cell; Edit Signature dialog: a line saying it is from Wanderer. Tooltip "From Wanderer: <map>, synced
+  <time> EVE". refresh.php sends the marks with the signatures only (`wanderer` key, one indexed read). Structures carry
+  "From Wanderer:" in their note and "Wanderer sync" as author; the system note is headed "From Wanderer (<map>)".
+- **Mask Admin > Wanderer** (`public/wanderer.php`, `app/js/fork/wanderer-sync.js`): address (default
+  https://wanderer.ltd), map slug / id (a pasted map URL works), Map API token (write-only: "saved, ends ...abcd"),
+  interval, live updates, on/off; Test connection (the only request a browser triggers that reaches Wanderer;
+  read-only), Save, Sync now, Disconnect (keep the imported data, the default, or remove what the sync created).
+  Status: mode ("Live (SSE)" / "Polling every 2 min" and why), last sync, last changes per kind, what is on the
+  Wanderer map but not imported, unconnected systems, Wanderer's home (a suggestion), last error in plain words, next
+  run. Mask admins only, CSRF header, same-origin, mask from the session; saves and disconnects go to the mask audit log.
+- **Security.** New third-party host: the server calls the linked Wanderer server (wanderer.ltd by default) with the
+  map's API token; no browser does, and nothing is sent to it but the token and the map id. The token is encrypted at
+  rest (`WANDERER_SECRET_KEY`, else `DISCORD_SECRET_KEY`), never logged or returned, and only sent to the server it was
+  saved for. SSRF guard: https only, every resolved address must be public (unless `WANDERER_ALLOW_PRIVATE=true`), the
+  request is pinned to the checked address, no redirects, 10 s connect timeout, 8 MiB cap. All Wanderer text is escaped.
+- **Config:** `WANDERER_SYNC_ENABLED` (true), `WANDERER_MIN_INTERVAL` (1), `WANDERER_SECRET_KEY`,
+  `WANDERER_ALLOW_PRIVATE` (false), `WANDERER_ALLOW_HTTP` (false; dev only) in `docker/config.php`, `.env.example` and
+  `docker/README.md#wanderer-map-sync`. Tables are created on first use (reference `docker/sql/wanderer.sql`). Nothing
+  is needed in eve-infrastructure: all variables are optional and default sensibly, so no `deploy:manual` label.
+- **Small upstream-file changes:** `signatures.php` skips its per-user statistics row when there is no account (the
+  sync's writes; the table's foreign key would refuse userID 0), `public/refresh.php` one line for the marks,
+  `audit/audit.inc.php` + `audit-log-tab.js` know the mask action `wanderer`, the mask-defaults allow-lists know
+  `wanderer`.
+- **Dev:** a fake Wanderer (`docker/dev/wanderer-mock.php`, `docker/dev/wanderer-fixtures/map.json`, compose service
+  `wanderer-mock`) with an event stream and links to EOL a hole, add a signature, delete a connection or refuse SSE
+  like wanderer.ltd does without a subscription. Never in the image.
+
+### Mapping (Wanderer -> Tripwire)
+
+| Wanderer | Tripwire |
+| --- | --- |
+| connection, `type` 0 (wormhole) | hole with a signature on each side; type / parent from the two signatures as the signature dialog sets them (real type where scanned, a lone K162 = `????` with the other side as parent), else `wormhole_type`, else the size-only type SML / MED / XLG from `ship_size_type` 0 / 1 / 4 |
+| `time_status` 0 / 1 / 2 / 3 / 4 / 5 / 6 | stable 24 h / EOL, 1 h left / EOL, 4 h left / 4.5 h hole / 16 h / 24 h / 48 h |
+| `mass_status` 0 / 1 / 2 | stable / destab / critical |
+| connection `type` 1 / 2 (gate, jump bridge) | not imported (counted in the status) |
+| wormhole signature not on a connection | hole to its class (`custom_info` destType / k162Type: hs, ls, ns, c1-c6, c13, thera, pochven) or Unknown |
+| other signature ("Cosmic Signature"; group in English / Russian / French / German) | combat / data / relic / ore / gas / unknown signature with its name, 7 days |
+| anomaly ("Cosmic Anomaly"), deleted signature | not imported (anomalies counted) |
+| structure | Structures panel row (type, name, owner, state, anchoring / unanchoring / reinforced timer, note "From Wanderer: ...") |
+| system custom name, temporary name, tag, status, labels, locked, description | one "From Wanderer" system note per system |
+| system status 8 (home) | shown in Mask Admin as a suggestion only |
+| system on the map without a wormhole to the chain | counted in the status ("Tripwire can't draw them") |
+| positions, characters, kills, ACLs, rally points, hidden systems | not imported |
+
+### Research notes (Wanderer source, commit 9e36a42a880f, 2026-11-19)
+
+- API: `/api/maps/:map_identifier/...` (slug or UUID) with the map's `public_api_key` as Bearer (plugs
+  `CheckMapApiKey`, `CheckMapSubscription`, `CheckApiDisabled`). On subscription-enabled servers (wanderer.ltd) a map
+  without an active plan gets plain-text 401 "Unauthorized (map subscription not active)" on the REST API too, not
+  only on SSE: linking a free map on wanderer.ltd fails with that message (shown in plain words).
+- `GET /systems` returns `{data: {systems, connections}}` (visible systems only); `/signatures` `{data: [...]}` with
+  `solar_system_id`, `eve_id` "ABC-123", `group`, `type` (hole code), `linked_system_id`, `custom_info` (JSON string);
+  `/structures` `{data: [...]}`; `/export` has the map's name.
+- SSE: `GET /api/maps/:map/events/stream?events=..&last_event_id=<ULID>`; frames `event / id / data`, a `connected`
+  event first, `: keepalive` every 30 s. Refusals: 503 SSE_GLOBALLY_DISABLED, 403 SSE_DISABLED_FOR_MAP, 402
+  SUBSCRIPTION_REQUIRED, 401, 404, 429 connection limits. The worker treats any map event as "something changed" and
+  takes a snapshot, so unknown event types do no harm.
+- Webhooks exist (`WANDERER_WEBHOOKS_ENABLED`) but need a public endpoint on our side and per-map setup in Wanderer;
+  left for later.
+
+### Behaviour notes
+
+- Tripwire's own clean-up still applies to synced data: a site goes after 7 days, a hole after its life (24 h from
+  when Wanderer first saw it, at least 1 h from the last change Wanderer made to it). Something Tripwire cleaned up is
+  treated like a user's delete: not created again while Wanderer keeps that object.
+- "Last changes" is the last run that changed something (runs that find nothing new leave it), with its time.
+
+### Not verified
+
+No real Wanderer map was linked (no token); everything ran against the fake Wanderer, which serves the shapes read from
+Wanderer's source. The localized signature group names are from Wanderer's client parser and are not tested against
+a real paste.
+
+### Follow-ups
+
+- Webhooks as a third way in (instant, no open stream per mask).
+- Watchlist Discord matches are not quietened on the first import (new-hole and k-space notices are).
+- Sync writes are not in the users' Undo history (it is per browser).
+- Optional: import Wanderer's home as the mask's home; jump bridges as Tripwire's bridge data.

@@ -49,6 +49,13 @@ services:
       # only local hosts are accepted, see docker/README.md#discord-notifications)
       DISCORD_SECRET_KEY: ${DISCORD_SECRET_KEY:-dev-only-discord-secret-key}
       DISCORD_API_BASE: ${DISCORD_API_BASE:-http://discord-mock:8080/api}
+      # Wanderer map sync: the fake Wanderer below is plain http on the compose network (dev only; production
+      # needs https and a public address, see docker/README.md#wanderer-map-sync)
+      WANDERER_SYNC_ENABLED: ${WANDERER_SYNC_ENABLED:-true}
+      WANDERER_ALLOW_PRIVATE: ${WANDERER_ALLOW_PRIVATE:-true}
+      WANDERER_ALLOW_HTTP: ${WANDERER_ALLOW_HTTP:-true}
+      WANDERER_MIN_INTERVAL: ${WANDERER_MIN_INTERVAL:-}
+      WANDERER_SECRET_KEY: ${WANDERER_SECRET_KEY:-}
       TZ: ${TZ:-}
       # Upstream's settings.php, mounted outside /opt/app (a mount point inside it would leave an empty
       # file in the repo); docker/settings.php reads upstream's version from it
@@ -107,6 +114,19 @@ services:
     command: php -S 0.0.0.0:8080 /mock/discord-mock.php
     ports:
       - "127.0.0.1:${DEV_DISCORD_MOCK_PORT:-9095}:8080"
+    volumes:
+      - ./docker/dev:/mock:ro
+
+  # Fake Wanderer map API with an event stream (docker/dev/wanderer-mock.php): in Mask Admin > Wanderer use
+  # http://wanderer-mock:8080, map otherworld-chain, token dev-wanderer-map-token-1234; change the map with
+  # http://127.0.0.1:9096/mock/... (see the file)
+  wanderer-mock:
+    image: php:8.6.0-cli-alpine
+    command: php -S 0.0.0.0:8080 /mock/wanderer-mock.php
+    environment:
+      PHP_CLI_SERVER_WORKERS: "8"
+    ports:
+      - "127.0.0.1:${DEV_WANDERER_MOCK_PORT:-9096}:8080"
     volumes:
       - ./docker/dev:/mock:ro
 

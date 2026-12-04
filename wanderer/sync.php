@@ -1,0 +1,110 @@
+<?php
+// Fork-owned: one sync run of a mask (wanderer/wanderer.inc.php): read the snapshot, plan, apply, record the status.
+
+require_once(__DIR__ . '/wanderer.inc.php');
+require_once(__DIR__ . '/apply.php');
+
+/** The map's name from Wanderer's export (map.name), or null (older Wanderer, or refused) */
+function wanderer_fetch_name($base, $slug, $token) {
+    $r = wanderer_get($base, '/api/maps/' . rawurlencode($slug) . '/export?include_signatures=false', $token);
+    $name = $r['json']['data']['map']['name'] ?? null;
+    return is_string($name) && $name !== '' ? wanderer_clip($name, 100) : null;
+}
+
+/**
+ * Read a map's snapshot. Returns ['ok' => true, 'systems' => json, 'signatures' => json, 'structures' => json|null] or
+ * ['ok' => false, 'status' => http status, 'error' => plain words]. Structures are optional (null when they can't be read).
+ */
+function wanderer_fetch_snapshot($base, $slug, $token) {
+    $path = '/api/maps/' . rawurlencode($slug);
+    $sys = wanderer_get($base, $path . '/systems', $token);
+    if ($sys['error'] !== null) return ['ok' => false, 'status' => $sys['status'], 'error' => $sys['error']];
+    if (!isset($sys['json']['data']['systems'])) return ['ok' => false, 'status' => $sys['status'], 'error' => 'The answer has no systems (is this a Wanderer map?)'];
+    $sigs = wanderer_get($base, $path . '/signatures', $token);
+    if ($sigs['error'] !== null) return ['ok' => false, 'status' => $sigs['status'], 'error' => 'Signatures: ' . $sigs['error']];
+    $structs = wanderer_get($base, $path . '/structures', $token);
+    return ['ok' => true, 'systems' => $sys['json'], 'signatures' => $sigs['json'], 'structures' => $structs['error'] === null ? $structs['json'] : null];
+}
+
+/** "Test connection": the map's name and counts, or the error. Never writes. */
+function wanderer_test($base, $slug, $token) {
+    $snap = wanderer_fetch_snapshot($base, $slug, $token);
+    if (!$snap['ok']) return ['ok' => false, 'error' => $snap['error']];
+    $model = wanderer_model($snap['systems'], $snap['signatures'], $snap['structures']);
+    $name = wanderer_fetch_name($base, $slug, $token);
+    return ['ok' => true, 'mapName' => $name ?? $slug, 'systems' => $model['stats']['systems'], 'connections' => $model['stats']['connections'],
+        'signatures' => count($model['whsigs']) + count($model['sigs']) + 2 * count($model['holes']), 'structures' => count($model['structures']),
+        'structuresReadable' => $snap['structures'] !== null];
+}
+
+/** Backoff after $failures failed runs in a row (seconds) */
+function wanderer_backoff($failures, $intervalMin) {
+    return min(WANDERER_MAX_BACKOFF, max(60 * (int) $intervalMin, 60 * (2 ** min(5, max(0, (int) $failures - 1)))));
+}
+
+/**
+ * One run for a mask (row of fork_wanderer_maps). Returns ['ok' => bool, 'counts' => [...] | 'error' => text].
+ * Two runs for one mask never overlap (a MySQL named lock), also with several workers on one database.
+ */
+function wanderer_sync_mask(PDO $db, array $row, $reason = 'interval') {
+    $mask = (string) $row['maskID'];
+    $lock = 'wanderer.' . $mask;
+    $got = $db->prepare('SELECT GET_LOCK(CONCAT(LEFT(DATABASE(), 40), ".", ?), 0)');
+    $got->execute([$lock]);
+    if ((int) $got->fetchColumn() !== 1) return ['ok' => false, 'error' => 'already running'];
+    try {
+        $token = wanderer_unseal($row['token']);
+        if ($token === null || $token === '') {
+            return wanderer_record_failure($db, $row, 0, 'The saved token can\'t be read (the server\'s secret key changed): enter the token again');
+        }
+        $snap = wanderer_fetch_snapshot($row['baseUrl'], $row['mapSlug'], $token);
+        if (!$snap['ok']) return wanderer_record_failure($db, $row, $snap['status'], $snap['error']);
+        $name = $row['mapName'];
+        if ($name === '') $name = wanderer_fetch_name($row['baseUrl'], $row['mapSlug'], $token) ?? $row['mapSlug'];
+        $model = wanderer_model($snap['systems'], $snap['signatures'], $snap['structures'], $name);
+        $mapping = wanderer_mapping($db, $mask);
+        if ($snap['structures'] === null) {
+            // not read this time: leave the structures as they are (an empty list would remove them)
+            foreach ($mapping as $k => $m) if ($m['kind'] === 'structure') { $model['structures'][$m['key']] = ['key' => $m['key'], 'systemID' => 0, 'state' => $m['state'] ?? []]; }
+        }
+        $tw = wanderer_tw_state($db, $mask, $mapping);
+        $actions = wanderer_plan($model, $mapping, $tw);
+        $quiet = $row['firstImportAt'] === null;
+        $counts = wanderer_apply($db, $mask, $actions, $quiet, $name);
+        $counts['systems'] = $model['stats']['systems'];
+        $counts['connections'] = $model['stats']['connections'];
+        $counts['gates'] = $model['stats']['gates'];
+        $counts['anomalies'] = $model['stats']['anomalies'];
+        $counts['structuresRead'] = $snap['structures'] !== null;
+        $counts['reason'] = $reason;
+        $counts['first'] = $quiet;
+        // The status shows the last run that changed something (with the snapshot's numbers from this run)
+        $stored = $counts;
+        $prev = json_decode((string) ($row['lastCounts'] ?? ''), true);
+        if (!($counts['created'] + $counts['adopted'] + $counts['updated'] + $counts['removed'] + $counts['dismissed'] + $counts['errors']) && is_array($prev) && isset($prev['changedAt'])) {
+            foreach (['created', 'adopted', 'updated', 'removed', 'dismissed', 'errors', 'byKind', 'first', 'changedAt'] as $k) if (array_key_exists($k, $prev)) $stored[$k] = $prev[$k];
+        } else {
+            $stored['changedAt'] = gmdate('Y-m-d\TH:i:s\Z');
+        }
+        $next = time() + 60 * (int) $row['intervalMin'];
+        $db->prepare('UPDATE fork_wanderer_maps SET mapName = ?, lastRunAt = UTC_TIMESTAMP(), lastSuccessAt = UTC_TIMESTAMP(), lastError = ?, failures = 0,
+                lastCounts = ?, nextRunAt = ?, firstImportAt = COALESCE(firstImportAt, UTC_TIMESTAMP()), homeSystemID = ?, unconnected = ? WHERE maskID = ?')
+            ->execute([$name, $counts['errors'] ? $counts['errors'] . ' change(s) could not be written; see the server log' : '', json_encode($stored), wanderer_utc($next),
+                (int) $model['stats']['homeSystemID'], (int) $model['stats']['unconnected'], $mask]);
+        return ['ok' => true, 'counts' => $counts];
+    } catch (Throwable $e) {
+        wanderer_log('mask ' . $mask . ': run failed: ' . $e->getMessage());
+        return wanderer_record_failure($db, $row, 0, 'Internal error while syncing (see the server log)');
+    } finally {
+        $db->prepare('SELECT RELEASE_LOCK(CONCAT(LEFT(DATABASE(), 40), ".", ?))')->execute([$lock]);
+    }
+}
+
+function wanderer_record_failure(PDO $db, array $row, $status, $error) {
+    $failures = (int) $row['failures'] + 1;
+    $next = time() + wanderer_backoff($failures, $row['intervalMin']);
+    $db->prepare('UPDATE fork_wanderer_maps SET lastRunAt = UTC_TIMESTAMP(), lastError = ?, lastErrorAt = UTC_TIMESTAMP(), failures = ?, nextRunAt = ? WHERE maskID = ?')
+        ->execute([mb_substr((string) $error, 0, 255), $failures, wanderer_utc($next), (string) $row['maskID']]);
+    wanderer_log('mask ' . $row['maskID'] . ': ' . $error . ($status ? " (HTTP $status)" : ''));
+    return ['ok' => false, 'error' => $error, 'status' => $status];
+}

@@ -1,0 +1,84 @@
+const assert = require('assert');
+const { include } = require('../helpers/helpers');
+include('app/js/fork/wanderer-sync');
+
+const NOW = Date.parse('2026-12-04T22:40:00Z');
+function link(extra) {
+	return Object.assign({
+		baseUrl: 'https://wanderer.ltd', mapSlug: 'otherworld-chain', tokenHint: 'abcd', hasToken: true, intervalMin: 2, enabled: true, live: true,
+		mapName: 'Otherworld Chain', mode: 'polling', sseStatus: '', lastEventAt: null, lastRunAt: '2026-12-04T22:37:00Z', lastSuccessAt: '2026-12-04T22:37:00Z',
+		lastError: '', lastErrorAt: null, failures: 0, counts: { created: 7, adopted: 2, updated: 0, removed: 0, dismissed: 0, errors: 0, systems: 6, connections: 3, gates: 1, anomalies: 1,
+			structuresRead: true, first: true, changedAt: '2026-12-04T22:37:00Z', byKind: { hole: { created: 2, adopted: 1 }, sig: { created: 1, adopted: 1 } } },
+		nextRunAt: '2026-12-04T22:40:20Z', requestedAt: null, firstImportAt: '2026-12-04T22:37:00Z', homeSystemID: 31002238, unconnected: 2
+	}, extra || {});
+}
+const rowsOf = (data, names) => wandererSync.statusRows(data, NOW, names || (() => 'J115405'));
+const row = (rows, label) => (rows.find(r => r[0] === label) || [null, null])[1];
+
+describe('wanderer-sync (Mask Admin > Wanderer)', () => {
+	it('says how long ago', () => {
+		assert.strictEqual(wandererSync.ago('2026-12-04T22:39:50Z', NOW), 'just now');
+		assert.strictEqual(wandererSync.ago('2026-12-04T22:37:00Z', NOW), '3 min ago');
+		assert.strictEqual(wandererSync.ago('2026-12-04T20:40:00Z', NOW), '2 h ago');
+		assert.strictEqual(wandererSync.ago('2026-12-04T22:42:00Z', NOW), 'in 2 min');
+		assert.strictEqual(wandererSync.ago(null, NOW), '');
+	});
+
+	it('names the mode', () => {
+		assert.strictEqual(wandererSync.modeText(null), 'Not linked');
+		assert.strictEqual(wandererSync.modeText(link(), true), 'Polling every 2 min');
+		assert.strictEqual(wandererSync.modeText(link({ mode: 'live' }), true), 'Live (SSE), full check every 15 min');
+		assert.strictEqual(wandererSync.modeText(link({ enabled: false }), true), 'Paused');
+		assert.strictEqual(wandererSync.modeText(link({ firstImportAt: null }), true), 'Waiting for the first import');
+		assert.strictEqual(wandererSync.modeText(link(), false), 'Off on this server (WANDERER_SYNC_ENABLED)');
+	});
+
+	it('shows the status: counts, what was not imported, home, problems; never the token', () => {
+		const rows = rowsOf({ link: link(), serverEnabled: true });
+		assert.ok(row(rows, 'Map').indexOf('Otherworld Chain') === 0);
+		assert.strictEqual(row(rows, 'Last sync'), '3 min ago');
+		assert.ok(row(rows, 'Last changes').startsWith("7 created, 2 adopted, 0 updated <span class='ws-dim'>3 min ago</span>"));
+		assert.ok(row(rows, 'Last changes').indexOf('first import, no alerts') > 0);
+		assert.ok(row(rows, 'Last changes').indexOf('holes: 2 created, 1 adopted; signatures: 1 created, 1 adopted') > 0);
+		assert.strictEqual(row(rows, 'On the Wanderer map'), '6 systems, 3 wormhole connections, 1 gate / bridge links (not imported), 1 anomalies (not imported)');
+		assert.ok(row(rows, 'Not connected').startsWith('2 systems on the Wanderer map'));
+		assert.ok(row(rows, 'Home in Wanderer').startsWith('J115405'));
+		assert.strictEqual(row(rows, 'Problem'), null);
+		assert.strictEqual(row(rows, 'Next run'), 'in a few seconds');
+		assert.ok(JSON.stringify(rows).indexOf('abcd') < 0);
+		const bad = rowsOf({ link: link({ lastError: 'Token rejected <b>', lastErrorAt: '2026-12-04T22:38:00Z', mode: 'polling', sseStatus: 'Live updates need a subscribed Wanderer map' }), serverEnabled: true });
+		assert.ok(row(bad, 'Problem').indexOf('Token rejected &lt;b&gt;') > 0);
+		assert.ok(row(bad, 'Mode').indexOf('Live updates need a subscribed Wanderer map') > 0);
+		assert.deepStrictEqual(rowsOf({ link: null }), []);
+	});
+
+	it('escapes what Wanderer sends', () => {
+		const rows = rowsOf({ link: link({ mapName: '<img src=x onerror=alert(1)>' }), serverEnabled: true });
+		assert.ok(row(rows, 'Map').indexOf('<img') < 0);
+	});
+
+	it('checks the form before sending', () => {
+		assert.strictEqual(wandererSync.validate({ baseUrl: 'https://wanderer.ltd', mapSlug: 'x', token: 't' }, false), '');
+		assert.strictEqual(wandererSync.validate({ baseUrl: 'https://wanderer.ltd', mapSlug: 'x', token: '' }, true), '', 'saved token kept');
+		assert.ok(wandererSync.validate({ baseUrl: 'https://wanderer.ltd', mapSlug: 'x', token: '' }, false).startsWith('Paste'));
+		assert.ok(wandererSync.validate({ baseUrl: 'wanderer.ltd', mapSlug: 'x', token: 't' }, false).startsWith('Enter the Wanderer address'));
+		assert.ok(wandererSync.validate({ baseUrl: 'https://wanderer.ltd', mapSlug: ' ', token: 't' }, false).startsWith("Enter the map's slug"));
+	});
+
+	it('never puts the token in the form, only its hint', () => {
+		const html = wandererSync.formHtml({ link: link(), intervals: [2, 5], defaults: { baseUrl: 'https://wanderer.ltd', intervalMin: 2 } });
+		assert.ok(html.indexOf("placeholder='saved, ends ...abcd'") > 0);
+		assert.ok(/id='ws-token'[^>]*type|type='password' id='ws-token'/.test(html));
+		assert.ok(html.indexOf("<option value='2' selected>") > 0);
+		assert.ok(html.indexOf('Disconnect') > 0 && html.indexOf('Sync now') > 0);
+		const fresh = wandererSync.formHtml({ link: null, intervals: [1, 2], defaults: { baseUrl: 'https://wanderer.ltd', intervalMin: 2 } });
+		assert.ok(fresh.indexOf('Save and import') > 0 && fresh.indexOf('Sync now') < 0);
+		assert.ok(fresh.indexOf("value='https://wanderer.ltd'") > 0);
+	});
+
+	it('asks keep or remove on disconnect, keep by default', () => {
+		const html = wandererSync.disconnectHtml(link());
+		assert.ok(/value='keep' checked/.test(html));
+		assert.ok(html.indexOf("value='remove'") > 0);
+	});
+});

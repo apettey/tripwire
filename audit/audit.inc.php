@@ -45,7 +45,7 @@ const AUDIT_WORMHOLE_FIELDS = ['type', 'parent', 'life', 'mass'];
 const AUDIT_ENTITIES = ['signature', 'wormhole', 'target', 'mask'];
 const AUDIT_ACTIONS = ['add', 'update', 'delete'];
 const AUDIT_TARGET_ACTIONS = ['add', 'update', 'delete', 'clear'];   // region map targets (map_targets.inc.php)
-const AUDIT_MASK_ACTIONS = ['grant', 'revoke', 'block', 'unblock', 'remove', 'defaults', 'token-create', 'token-revoke'];
+const AUDIT_MASK_ACTIONS = ['grant', 'revoke', 'block', 'unblock', 'remove', 'defaults', 'token-create', 'token-revoke', 'wanderer'];
 
 /** Retention in days from AUDIT_LOG_DAYS (constant or environment): 0 = off, otherwise 1..3650, default 60 */
 function audit_days() {

@@ -1,0 +1,485 @@
+<?php
+// Fork-owned: Wanderer map sync, the pure part (no database, no network; tests: wanderer/tests/wanderer_model_test.php).
+//
+// wanderer_model() turns one snapshot of a Wanderer map (the JSON of GET /api/maps/<map>/systems, /signatures and
+// /structures, shapes from Wanderer's source, see changes/2026-12-04-wanderer-map-sync/README.md) into the objects
+// Tripwire can hold, each with a stable key and a small "state" array:
+//   holes      key = Wanderer connection id   wormhole between two known systems, its two signature IDs, type, life, mass
+//   whsigs     key = Wanderer signature id    a wormhole signature not on a connection (far side unknown / a class)
+//   sigs       key = Wanderer signature id    a site (combat, data, relic, ore, gas) or an unknown signature
+//   notes      key = solar system id          one "From Wanderer" system note (names, tag, status, labels, description)
+//   structures key = Wanderer structure id    a row of the Structures panel
+// wanderer_plan() compares that with what the last sync stored (fork_wanderer_objects) and what Tripwire has now, and
+// says what to create, adopt, update, delete or leave alone. wanderer/apply.php does it.
+
+const WANDERER_GROUPS = [
+    // Wanderer stores the group as the game client pasted it (English, Russian, French, German)
+    'wormhole' => ['wormhole', 'червоточина', 'trou de ver', 'wurmloch'],
+    'combat'   => ['combat site', 'боевой район', 'site de combat', 'kampfgebiet'],
+    'data'     => ['data site', 'информационный район', 'site de données', 'datengebiet'],
+    'relic'    => ['relic site', 'археологический район', 'site de reliques', 'reliktgebiet'],
+    'ore'      => ['ore site', 'астероидный район', 'site de minerai', 'mineraliengebiet'],
+    'gas'      => ['gas site', 'газовый район', 'site de collecte de gaz', 'gasgebiet'],
+];
+const WANDERER_SIGNATURE_KINDS = ['', 'cosmic signature', 'скрытый сигнал', 'signature cosmique (type)', 'kosmische signatur (typ)'];
+// Connection enums (lib/wanderer_app/api/map_connection.ex, assets/js/hooks/Mapper/types/connection.ts)
+const WANDERER_CONN_WORMHOLE = 0;   // 1 gate, 2 jump bridge: not imported (Tripwire draws gate routes itself)
+// time_status: 0 normal, 1 <1h, 2 <4h, 3 4.5h (fresh frigate hole), 4 16h, 5 24h, 6 48h. lifeLength (s) we give each
+const WANDERER_LIFE_LENGTH = [0 => 86400, 1 => 86400, 2 => 86400, 3 => 16200, 4 => 57600, 5 => 86400, 6 => 172800];
+const WANDERER_SITE_LIFE = 604800;  // sites: 7 days, the fork's site default (sig-expiry.js)
+const WANDERER_HOLE_LIFE = 86400;   // a wormhole signature without a connection
+// ship_size_type: 0 frigate, 1 medium, 2 large (Wanderer's default, so it says nothing), 3 freighter, 4 capital
+const WANDERER_SIZE_DUMMY = [0 => 'SML', 1 => 'MED', 4 => 'XLG'];
+// system status (lib/wanderer_app/api/map_system.ex)
+const WANDERER_STATUS = [1 => 'Friendly', 2 => 'Warning', 3 => 'Target (primary)', 4 => 'Target (secondary)',
+    5 => 'Dangerous (primary)', 6 => 'Dangerous (secondary)', 7 => 'Looking for', 8 => 'Home'];
+// signature custom_info destType / k162Type -> appData.genericSystemTypes index (app/js/tripwire/genericSystemTypes.js)
+const WANDERER_DEST_GENERIC = ['ns' => 0, 'ls' => 1, 'hs' => 2, 'c1' => 3, 'c2' => 4, 'c3' => 5, 'c4' => 6, 'c5' => 7, 'c6' => 8,
+    'c13' => 9, 'pochven' => 10, 'thera' => 11];
+const WANDERER_UNKNOWN_GENERIC = 11;   // "Unknown"
+// structure status -> fork_structures.state, and the timer it has
+const WANDERER_STRUCTURE_STATE = ['powered' => 'online', 'anchoring' => 'anchoring', 'unanchoring' => 'unanchoring',
+    'low power' => 'low_power', 'abandoned' => 'abandoned', 'reinforced' => 'reinforced'];
+const WANDERER_STRUCTURE_TIMER = ['anchoring' => 'anchoring', 'unanchoring' => 'unanchoring', 'reinforced' => 'other'];
+
+/** "ABC-123" -> "abc123" (Tripwire's signatureID: 3 letters, 3 digits, lower case), null when it isn't one */
+function wanderer_sig_id($eveID) {
+    $id = strtolower(preg_replace('/[^A-Za-z0-9]/', '', (string) $eveID));
+    return preg_match('/^[a-z]{3}[0-9]{3}$/', $id) ? $id : null;
+}
+
+/** A hole type code ("H296", "K162"), upper case, or null */
+function wanderer_hole_code($type) {
+    $t = strtoupper(trim((string) $type));
+    return preg_match('/^[A-Z][0-9]{3}$/', $t) ? $t : null;
+}
+
+/** Tripwire signature type of a Wanderer group ("Data Site" -> "data"), "unknown" for anything else */
+function wanderer_group($group) {
+    $g = mb_strtolower(trim((string) $group), 'UTF-8');
+    foreach (WANDERER_GROUPS as $type => $names) if (in_array($g, $names, true)) return $type;
+    return 'unknown';
+}
+
+/** Whether a Wanderer signature row is a scanned signature (not an anomaly, structure or ship from a d-scan paste) */
+function wanderer_is_signature(array $s) {
+    return in_array(mb_strtolower(trim((string) ($s['kind'] ?? '')), 'UTF-8'), WANDERER_SIGNATURE_KINDS, true);
+}
+
+/** custom_info is a JSON string (or already decoded); [] when absent or broken */
+function wanderer_custom_info($value) {
+    if (is_array($value)) return $value;
+    if (!is_string($value) || $value === '') return [];
+    $d = json_decode($value, true);
+    return is_array($d) ? $d : [];
+}
+
+/** ISO time from Wanderer ("2026-12-04T10:00:00.000000Z") -> 'Y-m-d H:i:s' in PHP's time zone (as signatures store it), or null */
+function wanderer_time($iso) {
+    if (!is_string($iso) || $iso === '') return null;
+    $t = strtotime($iso);
+    return $t ? date('Y-m-d H:i:s', $t) : null;
+}
+
+/** ISO time -> unix, or null */
+function wanderer_unix($iso) {
+    if (!is_string($iso) || $iso === '') return null;
+    $t = strtotime($iso);
+    return $t ?: null;
+}
+
+function wanderer_clip($text, $max) {
+    $text = trim(preg_replace('/\s+/u', ' ', (string) $text));
+    return mb_strlen($text, 'UTF-8') > $max ? mb_substr($text, 0, $max, 'UTF-8') : $text;
+}
+
+/** Labels: {"customLabel":"x","labels":["la","lb"]} or "la,lb" -> ["x", "LA", "LB"] */
+function wanderer_labels($raw) {
+    if (!is_string($raw) || trim($raw) === '') return [];
+    $d = json_decode($raw, true);
+    $out = [];
+    if (is_array($d)) {
+        if (!empty($d['customLabel']) && is_string($d['customLabel'])) $out[] = wanderer_clip($d['customLabel'], 30);
+        foreach (($d['labels'] ?? []) as $l) if (is_string($l) && trim($l) !== '') $out[] = strtoupper(wanderer_clip($l, 10));
+    } else {
+        foreach (explode(',', $raw) as $l) if (trim($l) !== '') $out[] = strtoupper(wanderer_clip($l, 10));
+    }
+    return array_values(array_unique($out));
+}
+
+/**
+ * The Wanderer data a system note shows (plain values; the note's HTML is built by wanderer_note_html), or null when
+ * there is nothing to show. $original: the system's own name (custom_name equal to it isn't a custom name).
+ */
+function wanderer_note_fields(array $sys) {
+    $f = [];
+    $original = (string) ($sys['original_name'] ?? '');
+    $custom = wanderer_clip($sys['custom_name'] ?? '', 60);
+    if ($custom !== '' && $custom !== $original) $f['name'] = $custom;
+    $temp = wanderer_clip($sys['temporary_name'] ?? '', 60);
+    if ($temp !== '') $f['temporaryName'] = $temp;
+    $tag = wanderer_clip($sys['tag'] ?? '', 20);
+    if ($tag !== '') $f['tag'] = $tag;
+    $status = (int) ($sys['status'] ?? 0);
+    if (isset(WANDERER_STATUS[$status])) $f['status'] = WANDERER_STATUS[$status];
+    if (!empty($sys['locked'])) $f['locked'] = true;
+    $labels = wanderer_labels($sys['labels'] ?? '');
+    if ($labels) $f['labels'] = $labels;
+    $desc = trim((string) ($sys['description'] ?? ''));
+    if ($desc !== '') $f['description'] = mb_substr($desc, 0, 1000, 'UTF-8');
+    return $f ? $f : null;
+}
+
+/** The note's HTML: every value escaped (third-party text), a clear "From Wanderer" heading */
+function wanderer_note_html(array $f, $mapName) {
+    $e = function ($s) { return htmlspecialchars((string) $s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); };
+    $lines = ['<p><strong>From Wanderer</strong>' . ($mapName !== '' ? ' (' . $e($mapName) . ')' : '') . ' <em>kept in step by the Wanderer sync; edit it and the sync leaves it alone</em></p>'];
+    $bits = [];
+    if (isset($f['name'])) $bits[] = 'Name: ' . $e($f['name']);
+    if (isset($f['temporaryName'])) $bits[] = 'Temporary name: ' . $e($f['temporaryName']);
+    if (isset($f['tag'])) $bits[] = 'Tag: ' . $e($f['tag']);
+    if ($bits) $lines[] = '<p>' . implode(' &middot; ', $bits) . '</p>';
+    $bits = [];
+    if (isset($f['status'])) $bits[] = 'Status: ' . $e($f['status']);
+    if (!empty($f['locked'])) $bits[] = 'Locked on the Wanderer map';
+    if (isset($f['labels'])) $bits[] = 'Labels: ' . $e(implode(', ', $f['labels']));
+    if ($bits) $lines[] = '<p>' . implode(' &middot; ', $bits) . '</p>';
+    if (isset($f['description'])) $lines[] = '<p>' . nl2br($e($f['description']), false) . '</p>';
+    return implode('', $lines);
+}
+
+/** Life of a hole from Wanderer's time_status: [life, eol ('1h' / '4h' / null), lifeLength] */
+function wanderer_life($timeStatus) {
+    $ts = (int) $timeStatus;
+    $eol = $ts === 1 ? '1h' : ($ts === 2 ? '4h' : null);
+    return [$eol ? 'critical' : 'stable', $eol, WANDERER_LIFE_LENGTH[$ts] ?? WANDERER_LIFE_LENGTH[0]];
+}
+
+/** Mass from mass_status: 0 stable, 1 destab ("less than half"), 2 critical ("verge of collapse") */
+function wanderer_mass($massStatus) {
+    $m = (int) $massStatus;
+    return $m === 2 ? 'critical' : ($m === 1 ? 'destab' : 'stable');
+}
+
+/**
+ * Type and parent of a hole from its two signatures' types (A = the connection's source side, Tripwire's initial
+ * signature) as the signature dialog sets them: the real type where it was scanned; K162 on one side only = '????' with
+ * the other side as parent; nothing known = the connection's wormhole_type (side not known) or, from ship_size_type, the
+ * size-only dummy type (SML / MED / XLG) Tripwire uses for holes of unknown type.
+ */
+function wanderer_hole_type($typeA, $typeB, $connType, $shipSize) {
+    $a = wanderer_hole_code($typeA);
+    $b = wanderer_hole_code($typeB);
+    if ($a && $a !== 'K162') return [$a, 'initial'];
+    if ($b && $b !== 'K162') return [$b, 'secondary'];
+    $dummy = WANDERER_SIZE_DUMMY[(int) $shipSize] ?? null;
+    if ($shipSize === null) $dummy = null;
+    if ($a === 'K162') return [$dummy ?: '????', 'secondary'];
+    if ($b === 'K162') return [$dummy ?: '????', 'initial'];
+    $c = wanderer_hole_code($connType);
+    if ($c && $c !== 'K162') return [$c, null];
+    return [$dummy, null];
+}
+
+/** The data part of an answer: {"data": X} -> X; anything else -> [] */
+function wanderer_data($json) {
+    return is_array($json) && isset($json['data']) && is_array($json['data']) ? $json['data'] : [];
+}
+
+/**
+ * The objects of a snapshot. $systems: answer of /systems ({data: {systems, connections}}); $signatures: answer of
+ * /signatures ({data: [...]}); $structures: answer of /structures ({data: [...]}) or null (not read).
+ */
+function wanderer_model(array $systems, array $signatures, ?array $structures, $mapName = '') {
+    $sysData = wanderer_data($systems);
+    $sysList = isset($sysData['systems']) && is_array($sysData['systems']) ? $sysData['systems'] : [];
+    $connList = isset($sysData['connections']) && is_array($sysData['connections']) ? $sysData['connections'] : [];
+    $sigList = wanderer_data($signatures);
+    $out = ['holes' => [], 'whsigs' => [], 'sigs' => [], 'notes' => [], 'structures' => [],
+        'stats' => ['systems' => 0, 'connections' => 0, 'gates' => 0, 'unconnected' => 0, 'anomalies' => 0, 'homeSystemID' => null]];
+
+    $onMap = [];
+    foreach ($sysList as $s) {
+        if (!is_array($s)) continue;
+        $id = (int) ($s['solar_system_id'] ?? 0);
+        if ($id < 30000000 || $id > 34000000) continue;
+        if (array_key_exists('visible', $s) && $s['visible'] === false) continue;
+        $onMap[$id] = $s;
+        if ((int) ($s['status'] ?? 0) === 8 && $out['stats']['homeSystemID'] === null) $out['stats']['homeSystemID'] = $id;
+        $f = wanderer_note_fields($s);
+        if ($f) $out['notes'][(string) $id] = ['key' => (string) $id, 'systemID' => $id, 'state' => ['html' => wanderer_note_html($f, (string) $mapName)]];
+    }
+    $out['stats']['systems'] = count($onMap);
+
+    // Wormhole signatures by (system, the system they lead to)
+    $whBy = [];
+    $usable = [];
+    foreach ($sigList as $s) {
+        if (!is_array($s) || !empty($s['deleted'])) continue;
+        if (!wanderer_is_signature($s)) { $out['stats']['anomalies']++; continue; }
+        $sys = (int) ($s['solar_system_id'] ?? 0);
+        $sid = wanderer_sig_id($s['eve_id'] ?? '');
+        if ($sys < 30000000 || $sid === null || empty($s['id'])) continue;
+        $s['_sid'] = $sid;
+        $s['_sys'] = $sys;
+        $usable[(string) $s['id']] = $s;
+        $linked = (int) ($s['linked_system_id'] ?? 0);
+        if (wanderer_group($s['group'] ?? '') === 'wormhole' && $linked > 0) $whBy[$sys . ':' . $linked][] = (string) $s['id'];
+    }
+    foreach ($whBy as &$ids) sort($ids);
+    unset($ids);
+
+    $used = [];
+    $connected = [];
+    foreach ($connList as $c) {
+        if (!is_array($c) || empty($c['id'])) continue;
+        $a = (int) ($c['solar_system_source'] ?? 0);
+        $b = (int) ($c['solar_system_target'] ?? 0);
+        if ($a < 30000000 || $b < 30000000 || $a === $b) continue;
+        if ((int) ($c['type'] ?? 0) !== WANDERER_CONN_WORMHOLE) { $out['stats']['gates']++; continue; }
+        $out['stats']['connections']++;
+        $connected[$a] = $connected[$b] = true;
+        $pick = function ($key) use (&$whBy, &$used) {
+            foreach ($whBy[$key] ?? [] as $id) if (!isset($used[$id])) { $used[$id] = true; return $id; }
+            return null;
+        };
+        $ka = $pick($a . ':' . $b);
+        $kb = $pick($b . ':' . $a);
+        $sa = $ka ? $usable[$ka] : null;
+        $sb = $kb ? $usable[$kb] : null;
+        [$type, $parent] = wanderer_hole_type($sa['type'] ?? null, $sb['type'] ?? null, $c['wormhole_type'] ?? null,
+            array_key_exists('ship_size_type', $c) ? $c['ship_size_type'] : null);
+        [$life, $eol, $length] = wanderer_life($c['time_status'] ?? 0);
+        $out['holes'][(string) $c['id']] = [
+            'key' => (string) $c['id'], 'a' => $a, 'b' => $b, 'sigKeys' => [$ka, $kb],
+            'lifeTime' => wanderer_time($c['inserted_at'] ?? null),
+            'state' => ['sigA' => $sa ? $sa['_sid'] : null, 'sigB' => $sb ? $sb['_sid'] : null, 'type' => $type, 'parent' => $parent,
+                'life' => $life, 'eol' => $eol, 'lifeLength' => $length, 'mass' => wanderer_mass($c['mass_status'] ?? 0)],
+        ];
+    }
+    foreach (array_keys($onMap) as $id) if (!isset($connected[$id])) $out['stats']['unconnected']++;
+
+    foreach ($usable as $key => $s) {
+        if (isset($used[$key])) continue;
+        $group = wanderer_group($s['group'] ?? '');
+        $info = wanderer_custom_info($s['custom_info'] ?? null);
+        if ($group === 'wormhole') {
+            $code = wanderer_hole_code($s['type'] ?? '');
+            $dest = strtolower((string) ($info['destType'] ?? ($info['k162Type'] ?? '')));
+            [$life, $eol] = wanderer_life($info['time_status'] ?? 0);
+            $out['whsigs'][$key] = ['key' => $key, 'systemID' => $s['_sys'], 'lifeTime' => wanderer_time($s['inserted_at'] ?? null),
+                'state' => ['sig' => $s['_sid'], 'type' => $code && $code !== 'K162' ? $code : ($code === 'K162' ? '????' : null),
+                    'parent' => $code && $code !== 'K162' ? 'initial' : ($code === 'K162' ? 'secondary' : null),
+                    'dest' => WANDERER_DEST_GENERIC[$dest] ?? WANDERER_UNKNOWN_GENERIC, 'life' => $life, 'eol' => $eol,
+                    'lifeLength' => WANDERER_HOLE_LIFE, 'mass' => wanderer_mass($info['mass_status'] ?? 0)]];
+        } else {
+            $name = wanderer_clip($s['name'] ?? '', 100);
+            $out['sigs'][$key] = ['key' => $key, 'systemID' => $s['_sys'], 'lifeTime' => wanderer_time($s['inserted_at'] ?? null),
+                'state' => ['sig' => $s['_sid'], 'type' => $group, 'name' => $name === '' ? null : $name, 'lifeLength' => WANDERER_SITE_LIFE]];
+        }
+    }
+
+    foreach (($structures === null ? [] : wanderer_data($structures)) as $s) {
+        if (!is_array($s) || empty($s['id'])) continue;
+        $sys = (int) ($s['solar_system_id'] ?? 0);
+        if ($sys < 30000000) continue;
+        $status = strtolower(trim((string) ($s['status'] ?? '')));
+        $end = wanderer_unix($s['end_time'] ?? null);
+        $timer = WANDERER_STRUCTURE_TIMER[$status] ?? null;
+        $ownerID = (string) ($s['owner_id'] ?? '');
+        $out['structures'][(string) $s['id']] = ['key' => (string) $s['id'], 'systemID' => $sys, 'state' => [
+            'typeID' => ctype_digit((string) ($s['structure_type_id'] ?? '')) ? (int) $s['structure_type_id'] : null,
+            'typeName' => wanderer_clip($s['structure_type'] ?? '', 100),
+            'name' => wanderer_clip($s['name'] ?? '', 100),
+            'ownerID' => ctype_digit($ownerID) && $ownerID !== '' ? (int) $ownerID : null,
+            'ownerName' => wanderer_clip($s['owner_name'] ?? '', 255),
+            'ownerTicker' => wanderer_clip($s['owner_ticker'] ?? '', 10),
+            'state' => WANDERER_STRUCTURE_STATE[$status] ?? 'unknown',
+            'timerKind' => $timer && $end ? $timer : null,
+            'timerAt' => $timer && $end ? $end : null,
+            'note' => wanderer_clip($s['notes'] ?? '', 450),
+        ]];
+    }
+    return $out;
+}
+
+// ---- Plan ----
+
+/** The fields of $new that differ from $old (both state arrays); every field when $old is null */
+function wanderer_changed(?array $old, array $new) {
+    if ($old === null) return array_keys($new);
+    $out = [];
+    foreach ($new as $k => $v) if (!array_key_exists($k, $old) || $old[$k] !== $v) $out[] = $k;
+    return $out;
+}
+
+/** A signature ID that says nothing yet (Tripwire's blanks) */
+function wanderer_blank_sig($sig) {
+    return $sig === null || $sig === '' || $sig === '???';
+}
+
+/** A hole type that says nothing yet */
+function wanderer_blank_type($type) {
+    return $type === null || $type === '' || $type === '????' || in_array($type, ['SML', 'MED', 'LRG', 'XLG'], true);
+}
+
+/**
+ * What to do. $model: wanderer_model(); $mapping: rows of fork_wanderer_objects ("kind:key" => ['kind', 'key', 'ids' =>
+ * [...], 'origin', 'state' (array), 'dismissed' (bool)]); $tw: what Tripwire has now for the mask:
+ *   'sigs' => [id => ['id', 'signatureID', 'systemID', 'type']], 'holes' => [id => ['id', 'initialID', 'secondaryID', 'type', 'parent', 'life', 'mass']],
+ *   'notes' => [id => ['id', 'systemID', 'own' (still the sync's: nobody edited it)]], 'structures' => [id => ['id', 'systemID', 'typeID', 'name', 'gone']]
+ * Returns a list of actions: ['op' => create|adopt|update|delete|dismiss|forget, 'kind', 'key', 'obj' (model object), 'row'
+ * (mapping), 'fields' (changed state fields), 'target' (adopted Tripwire object: ['hole' => id] / ['sig' => id] ...)].
+ */
+function wanderer_plan(array $model, array $mapping, array $tw) {
+    $actions = [];
+    $kinds = ['holes' => 'hole', 'whsigs' => 'whsig', 'sigs' => 'sig', 'notes' => 'note', 'structures' => 'structure'];
+    $desired = [];
+    foreach ($kinds as $list => $kind) foreach ($model[$list] as $key => $obj) $desired[$kind . ':' . $key] = [$kind, $obj];
+
+    // Which Tripwire objects stay claimed by a mapping that stays
+    $claimedSig = [];
+    $claimedHole = [];
+    $claimedStructure = [];
+    $holeOfSig = [];
+    foreach ($tw['holes'] as $h) { $holeOfSig[(int) $h['initialID']] = (int) $h['id']; $holeOfSig[(int) $h['secondaryID']] = (int) $h['id']; }
+    $exists = function ($row) use ($tw) {
+        $ids = $row['ids'];
+        switch ($row['kind']) {
+            case 'hole': case 'whsig': return isset($tw['holes'][(int) ($ids[0] ?? 0)]);
+            case 'sig': return isset($tw['sigs'][(int) ($ids[0] ?? 0)]);
+            case 'note': return isset($tw['notes'][(int) ($ids[0] ?? 0)]) && !empty($tw['notes'][(int) $ids[0]]['own']);
+            case 'structure': return isset($tw['structures'][(int) ($ids[0] ?? 0)]) && empty($tw['structures'][(int) $ids[0]]['gone']);
+        }
+        return false;
+    };
+    $claim = function ($row) use (&$claimedSig, &$claimedHole, &$claimedStructure, $tw) {
+        $ids = $row['ids'];
+        if ($row['kind'] === 'hole' || $row['kind'] === 'whsig') {
+            $h = $tw['holes'][(int) ($ids[0] ?? 0)] ?? null;
+            if ($h) { $claimedHole[(int) $h['id']] = true; $claimedSig[(int) $h['initialID']] = true; $claimedSig[(int) $h['secondaryID']] = true; }
+        } elseif ($row['kind'] === 'sig') {
+            $claimedSig[(int) ($ids[0] ?? 0)] = true;
+        } elseif ($row['kind'] === 'structure') {
+            $claimedStructure[(int) ($ids[0] ?? 0)] = true;
+        }
+    };
+    $leaving = [];
+    foreach ($mapping as $mk => $row) {
+        if (isset($desired[$mk])) { if (empty($row['dismissed']) && $exists($row)) $claim($row); continue; }
+        $leaving[$mk] = $row;
+    }
+
+    // Adoption candidates (unclaimed Tripwire objects), indexed
+    $sigBy = [];   // "system:signatureID" => [sig ids]
+    foreach ($tw['sigs'] as $s) {
+        if (isset($claimedSig[(int) $s['id']]) || wanderer_blank_sig($s['signatureID'])) continue;
+        $sigBy[(int) $s['systemID'] . ':' . strtolower($s['signatureID'])][] = (int) $s['id'];
+    }
+    $pairBy = [];   // "low:high" => [hole ids]
+    foreach ($tw['holes'] as $h) {
+        if (isset($claimedHole[(int) $h['id']])) continue;
+        $a = (int) ($tw['sigs'][(int) $h['initialID']]['systemID'] ?? 0);
+        $b = (int) ($tw['sigs'][(int) $h['secondaryID']]['systemID'] ?? 0);
+        if ($a < 30000000 || $b < 30000000) continue;
+        $pairBy[min($a, $b) . ':' . max($a, $b)][] = (int) $h['id'];
+    }
+    $takeSig = function ($system, $sig) use (&$sigBy, &$claimedSig) {
+        if ($sig === null) return null;
+        foreach ($sigBy[$system . ':' . $sig] ?? [] as $id) if (!isset($claimedSig[$id])) { $claimedSig[$id] = true; return $id; }
+        return null;
+    };
+    $markHole = function ($holeID) use (&$claimedHole, &$claimedSig, $tw) {
+        $h = $tw['holes'][$holeID];
+        $claimedHole[$holeID] = true;
+        $claimedSig[(int) $h['initialID']] = true;
+        $claimedSig[(int) $h['secondaryID']] = true;
+    };
+
+    foreach ($desired as $mk => [$kind, $obj]) {
+        $row = $mapping[$mk] ?? null;
+        if ($row) {
+            if (!empty($row['dismissed'])) continue;
+            if (!$exists($row)) { $actions[] = ['op' => 'dismiss', 'kind' => $kind, 'key' => $obj['key'], 'row' => $row, 'obj' => $obj]; continue; }
+            $fields = wanderer_changed($row['state'], $obj['state']);
+            if ($fields) $actions[] = ['op' => 'update', 'kind' => $kind, 'key' => $obj['key'], 'row' => $row, 'obj' => $obj, 'fields' => $fields];
+            continue;
+        }
+        $target = null;
+        $st = $obj['state'];
+        if ($kind === 'hole') {
+            $pair = min($obj['a'], $obj['b']) . ':' . max($obj['a'], $obj['b']);
+            $best = null;
+            foreach ($pairBy[$pair] ?? [] as $hid) {
+                if (isset($claimedHole[$hid])) continue;
+                $h = $tw['holes'][$hid];
+                $sigs = [strtolower((string) ($tw['sigs'][(int) $h['initialID']]['signatureID'] ?? '')), strtolower((string) ($tw['sigs'][(int) $h['secondaryID']]['signatureID'] ?? ''))];
+                $score = (int) ($st['sigA'] !== null && in_array($st['sigA'], $sigs, true)) + (int) ($st['sigB'] !== null && in_array($st['sigB'], $sigs, true));
+                if ($best === null || $score > $best[1]) $best = [$hid, $score];
+            }
+            if ($best) { $markHole($best[0]); $target = ['hole' => $best[0]]; }
+            else {
+                // A signature scanned in Tripwire with the same ID (a hole whose far side isn't known yet, or a plain sig)
+                foreach ([[$obj['a'], $st['sigA'], 'a'], [$obj['b'], $st['sigB'], 'b']] as [$sys, $sig, $side]) {
+                    $sid = $takeSig($sys, $sig);
+                    if ($sid === null) continue;
+                    $hid = $holeOfSig[$sid] ?? null;
+                    if ($hid !== null && isset($claimedHole[$hid])) continue;
+                    if ($hid !== null) $markHole($hid);
+                    $target = ['sig' => $sid, 'side' => $side, 'hole' => $hid];
+                    break;
+                }
+            }
+        } elseif ($kind === 'whsig' || $kind === 'sig') {
+            $sid = $takeSig($obj['systemID'], $st['sig']);
+            if ($sid !== null) {
+                $hid = $holeOfSig[$sid] ?? null;
+                if ($hid !== null && isset($claimedHole[$hid])) $hid = null;
+                if ($hid !== null) $markHole($hid);
+                $target = ['sig' => $sid, 'hole' => $hid];
+            }
+        } elseif ($kind === 'structure') {
+            foreach ($tw['structures'] as $s) {
+                if (isset($claimedStructure[(int) $s['id']]) || !empty($s['gone']) || (int) $s['systemID'] !== (int) $obj['systemID']) continue;
+                if ($st['typeID'] === null || (int) $s['typeID'] !== $st['typeID']) continue;
+                if ($st['name'] !== '' && $s['name'] !== '' && mb_strtolower($s['name'], 'UTF-8') !== mb_strtolower($st['name'], 'UTF-8')) continue;
+                $claimedStructure[(int) $s['id']] = true;
+                $target = ['structure' => (int) $s['id']];
+                break;
+            }
+        }
+        if ($target) {
+            // taken over from a mapping that is leaving (a site that turned out to be a hole): keep that mapping's origin
+            foreach ($leaving as $lrow) {
+                $lids = array_map('intval', $lrow['ids']);
+                if ((isset($target['sig']) && in_array((int) $target['sig'], $lids, true)) || (isset($target['hole']) && $target['hole'] !== null && in_array((int) $target['hole'], $lids, true))
+                    || (isset($target['structure']) && in_array((int) $target['structure'], $lids, true))) { $target['origin'] = $lrow['origin']; break; }
+            }
+        }
+        $actions[] = $target ? ['op' => 'adopt', 'kind' => $kind, 'key' => $obj['key'], 'obj' => $obj, 'target' => $target]
+            : ['op' => 'create', 'kind' => $kind, 'key' => $obj['key'], 'obj' => $obj];
+    }
+
+    // Gone from Wanderer: remove what the sync created or adopted, unless something else adopted it just now
+    foreach ($leaving as $mk => $row) {
+        $still = !empty($row['dismissed']) ? false : $exists($row);
+        if ($still) {
+            $ids = $row['ids'];
+            if ($row['kind'] === 'hole' || $row['kind'] === 'whsig') {
+                $h = $tw['holes'][(int) $ids[0]];
+                if (isset($claimedHole[(int) $h['id']])) $still = false;
+            } elseif ($row['kind'] === 'sig') {
+                if (isset($claimedSig[(int) $ids[0]])) $still = false;
+            } elseif ($row['kind'] === 'structure') {
+                if (isset($claimedStructure[(int) $ids[0]])) $still = false;
+            }
+        }
+        $actions[] = ['op' => $still ? 'delete' : 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row];
+    }
+    // Deletes last: a signature that becomes part of a hole is taken over (adopt) before its old mapping is looked at
+    usort($actions, function ($x, $y) {
+        $order = ['forget' => 0, 'dismiss' => 0, 'adopt' => 1, 'update' => 2, 'create' => 3, 'delete' => 4];
+        return $order[$x['op']] - $order[$y['op']];
+    });
+    return $actions;
+}

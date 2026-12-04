@@ -1,0 +1,196 @@
+<?php
+// Fork-owned: Wanderer map sync runs against the dev database (wanderer/sync.php, apply.php), with the requests answered
+// from the fake map (docker/dev/wanderer-fixtures/map.json) instead of the network. Covers: the quiet first import,
+// adopting a bare automapper hole and a hand-scanned signature instead of duplicating them, a Tripwire-native signature
+// surviving every run, Wanderer changes (EOL, new signature, deleted connection), a synced signature deleted in Tripwire
+// staying deleted, failures with backoff, and Disconnect > remove what the sync created. Own test mask; cleans up.
+//   docker compose -f docker-compose.dev.yml exec -T app php wanderer/tests/wanderer_sync_test.php
+if (php_sapi_name() !== 'cli') { http_response_code(404); exit(); }
+
+chdir(__DIR__ . '/../..');
+require_once('config.php');
+require_once(__DIR__ . '/../sync.php');
+
+$mask = '999990041.0';
+$failures = 0;
+$count = 0;
+function check($name, $actual, $expected) {
+    global $failures, $count;
+    $count++;
+    if ($actual !== $expected) {
+        $failures++;
+        fwrite(STDERR, "FAIL $name\n  expected: " . var_export($expected, true) . "\n  actual:   " . var_export($actual, true) . "\n");
+    }
+}
+function connect() {
+    $db = new PDO('mysql:host=' . getenv('DB_HOST') . ';dbname=' . getenv('DB_NAME') . ';charset=utf8mb4', getenv('DB_USER'), getenv('DB_PASSWORD'));
+    $db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    return $db;
+}
+function cleanup(PDO $db, $mask) {
+    foreach (['wormholes', 'signatures', 'comments', 'fork_wanderer_objects', 'fork_wanderer_maps', 'fork_structures', 'discord_sent', 'fork_audit_log'] as $t) {
+        try { $db->prepare("DELETE FROM $t WHERE maskID = ?")->execute([$mask]); } catch (Throwable $e) { /* table not there */ }
+    }
+}
+function fixture() {
+    $text = preg_replace_callback('/\{\{now(?:-(\d+)([smhd]))?\}\}/', function ($m) {
+        $mult = ['s' => 1, 'm' => 60, 'h' => 3600, 'd' => 86400][$m[2] ?? 's'];
+        return gmdate('Y-m-d\TH:i:s', time() - (int) ($m[1] ?? 0) * $mult) . '.000000Z';
+    }, file_get_contents(__DIR__ . '/../../docker/dev/wanderer-fixtures/map.json'));
+    return json_decode($text, true);
+}
+function q(PDO $db, $sql, array $args = []) { $s = $db->prepare($sql); $s->execute($args); return $s->fetchAll(PDO::FETCH_ASSOC); }
+function sig(PDO $db, $mask, $signatureID) { return q($db, 'SELECT * FROM signatures WHERE maskID = ? AND signatureID = ?', [$mask, $signatureID])[0] ?? null; }
+function holeOf(PDO $db, $sigRowID) { return q($db, 'SELECT * FROM wormholes WHERE initialID = ? OR secondaryID = ?', [$sigRowID, $sigRowID])[0] ?? null; }
+function linkRow(PDO $db, $mask) { return q($db, 'SELECT * FROM fork_wanderer_maps WHERE maskID = ?', [$mask])[0]; }
+
+// The fake map, served through the transport hook
+$F = fixture();
+$apiStatus = 200;
+wanderer_resolver(function ($host) { return ['203.0.113.20']; });
+wanderer_transport(function ($url, $headers, $pin) use (&$F, &$apiStatus) {
+    if (!in_array('Authorization: Bearer ' . $F['token'], $headers, true)) return [401, '{"error":"Unauthorized (invalid token for map)"}', null];
+    if ($apiStatus !== 200) return [$apiStatus, $apiStatus === 401 ? 'Unauthorized (map subscription not active)' : '{}', null];
+    $visible = array_values(array_filter($F['systems'], function ($s) { return $s['visible']; }));
+    $on = array_column($visible, 'solar_system_id');
+    $path = parse_url($url, PHP_URL_PATH);
+    if (substr($path, -8) === '/systems') return [200, json_encode(['data' => ['systems' => $visible, 'connections' => $F['connections']]]), null];
+    if (substr($path, -11) === '/signatures') return [200, json_encode(['data' => array_values(array_filter($F['signatures'], function ($s) use ($on) { return !$s['deleted'] && in_array($s['solar_system_id'], $on, true); }))]), null];
+    if (substr($path, -11) === '/structures') return [200, json_encode(['data' => $F['structures']]), null];
+    if (substr($path, -7) === '/export') return [200, json_encode(['data' => ['map' => $F['map']]]), null];
+    return [404, '{}', null];
+});
+$silent = [];
+wanderer_log_sink(function ($m) use (&$silent) { $silent[] = $m; });
+
+$db = connect();
+wanderer_ensure_schema($db);
+cleanup($db, $mask);
+try {
+    // Tripwire before the link: a native combat site, a bare automapper hole J115405 -> J105443, GHI-789 scanned by hand
+    $ins = $db->prepare('INSERT INTO signatures (signatureID, systemID, type, name, lifeTime, lifeLeft, lifeLength, createdByID, createdByName, modifiedByID, modifiedByName, modifiedTime, maskID)
+        VALUES (?, ?, ?, ?, NOW(), NOW() + INTERVAL 1 DAY, 86400, 990201, "Scout", 990201, "Scout", NOW(), ?)');
+    $ins->execute(['qqq111', 31002238, 'combat', 'Sansha Hideaway', $mask]);
+    $native = (int) $db->lastInsertId();
+    $ins->execute([null, 31002238, 'wormhole', null, $mask]);
+    $bareA = (int) $db->lastInsertId();
+    $ins->execute([null, 31000007, 'wormhole', null, $mask]);
+    $bareB = (int) $db->lastInsertId();
+    $db->prepare('INSERT INTO wormholes (initialID, secondaryID, type, parent, life, mass, maskID) VALUES (?, ?, NULL, "initial", "stable", "stable", ?)')->execute([$bareA, $bareB, $mask]);
+    $bareHole = (int) $db->lastInsertId();
+    $ins->execute(['ghi789', 31002238, 'unknown', null, $mask]);
+    $handSite = (int) $db->lastInsertId();
+
+    $db->prepare('INSERT INTO fork_wanderer_maps (maskID, baseUrl, mapSlug, token, tokenHint, intervalMin, enabled, live, updatedAt) VALUES (?, ?, ?, ?, ?, 2, 1, 0, UTC_TIMESTAMP())')
+        ->execute([$mask, 'https://wanderer.test', 'otherworld-chain', wanderer_seal($F['token']), '1234']);
+
+    // ---- first import ----
+    $r = wanderer_sync_mask($db, linkRow($db, $mask), 'requested');
+    check('first run ok', $r['ok'], true);
+    $c = $r['counts'];
+    check('first run counts', [$c['created'], $c['adopted'], $c['removed'], $c['errors'], $c['first']], [7, 2, 0, 0, true]);
+    $link = linkRow($db, $mask);
+    check('status saved', [$link['mapName'], $link['lastError'], (int) $link['failures'], $link['firstImportAt'] !== null, (int) $link['homeSystemID'], (int) $link['unconnected']],
+        ['Otherworld Chain', '', 0, true, 31002238, 2]);
+    check('token never in the status', strpos(json_encode(wanderer_public_state($link)), $F['token']), false);
+
+    $abc = sig($db, $mask, 'abc123');
+    $xyz = sig($db, $mask, 'xyz789');
+    $h1 = holeOf($db, (int) $abc['id']);
+    check('hole 1 created between both sigs', [$abc['systemID'], $xyz['systemID'], (int) $h1['initialID'] === (int) $abc['id'], (int) $h1['secondaryID'] === (int) $xyz['id'], $h1['type'], $h1['parent']],
+        [31002238, 31000376, true, true, 'D383', 'initial']);
+    check('author is the sync', [(int) $abc['createdByID'], $abc['createdByName'], $abc['type']], [0, 'Wanderer sync', 'wormhole']);
+    $low = sig($db, $mask, 'low111');
+    $h2 = holeOf($db, (int) $low['id']);
+    $far = q($db, 'SELECT * FROM signatures WHERE id = ?', [(int) $h2['secondaryID']])[0];
+    check('hole 2: far side unscanned in Amamake', [$far['systemID'], $far['signatureID'], $h2['type'], $h2['mass']], [30002537, null, 'A239', 'destab']);
+    // the bare automapper hole is filled in, not duplicated
+    $bare = q($db, 'SELECT * FROM wormholes WHERE id = ?', [$bareHole])[0] ?? null;
+    check('bare hole adopted', [$bare !== null, $bare['type'] ?? null, $bare['life'] ?? null, (int) (sig($db, $mask, 'def456')['id'] ?? 0)], [true, 'N062', 'critical', $bareA]);
+    check('no duplicate J115405-J105443 hole', count(q($db, 'SELECT w.id FROM wormholes w JOIN signatures a ON a.id = w.initialID JOIN signatures b ON b.id = w.secondaryID
+        WHERE w.maskID = ? AND ((a.systemID = 31002238 AND b.systemID = 31000007) OR (a.systemID = 31000007 AND b.systemID = 31002238))', [$mask])), 1);
+    $hs = q($db, 'SELECT * FROM signatures WHERE id = ?', [$handSite])[0];
+    check('hand-scanned site adopted and filled in', [$hs['type'], $hs['name'], $hs['createdByName']], ['data', 'Unsecured Perimeter Information Center', 'Scout']);
+    check('native sig untouched', q($db, 'SELECT signatureID, type, name, modifiedByName FROM signatures WHERE id = ?', [$native])[0],
+        ['signatureID' => 'qqq111', 'type' => 'combat', 'name' => 'Sansha Hideaway', 'modifiedByName' => 'Scout']);
+    $mno = sig($db, $mask, 'mno345');
+    $mnoHole = holeOf($db, (int) $mno['id']);
+    $mnoFar = q($db, 'SELECT systemID FROM signatures WHERE id = ?', [(int) $mnoHole['secondaryID']])[0];
+    check('unlinked K162 from null-sec', [$mnoHole['type'], $mnoHole['parent'], $mnoHole['life'], (int) $mnoFar['systemID']], ['????', 'secondary', 'critical', 0]);
+    check('anomaly not imported', sig($db, $mask, 'aaa001'), null);
+    check('deleted sig not imported', sig($db, $mask, 'old999'), null);
+    $notes = q($db, 'SELECT systemID, comment, createdByName FROM comments WHERE maskID = ? ORDER BY systemID', [$mask]);
+    check('two system notes', array_map(function ($n) { return [(int) $n['systemID'], $n['createdByName']]; }, $notes), [[31000376, 'Wanderer sync'], [31002238, 'Wanderer sync']]);
+    check('note escaped', strpos($notes[0]['comment'], '&lt;b&gt;careful') !== false, true);
+    $st = q($db, 'SELECT name, typeID, ownerID, state, note, updatedBy FROM fork_structures WHERE maskID = ?', [$mask]);
+    check('structure', [count($st), $st[0]['name'] ?? null, (int) ($st[0]['typeID'] ?? 0), $st[0]['state'] ?? null, strpos($st[0]['note'] ?? '', 'From Wanderer') === 0], [1, 'Otherworld HQ', 35832, 'online', true]);
+    $quiet = q($db, 'SELECT COUNT(*) n FROM discord_sent WHERE maskID = ? AND kind = "chole"', [$mask])[0]['n'] ?? 0;
+    check('first import quiet for Discord (2 holes, 1 wormhole sig)', (int) $quiet, 3);
+    $marks = wanderer_marks($db, $mask);
+    $s = (array) $marks['s'];
+    check('marks', [$marks['map'], $s[(int) $abc['id']] ?? null, $s[$handSite] ?? null, $s[$bareA] ?? null, isset($s[$native])], ['Otherworld Chain', 3, 2, 2, false]);
+
+    // ---- second run, nothing changed: nothing written ----
+    $before = q($db, 'SELECT MAX(modifiedTime) t, COUNT(*) n FROM signatures WHERE maskID = ?', [$mask])[0];
+    $r = wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
+    check('unchanged run', [$r['counts']['created'], $r['counts']['updated'], $r['counts']['removed'], $r['counts']['adopted'], $r['counts']['first']], [0, 0, 0, 0, false]);
+    check('nothing rewritten', q($db, 'SELECT MAX(modifiedTime) t, COUNT(*) n FROM signatures WHERE maskID = ?', [$mask])[0], $before);
+
+    // ---- Wanderer changes: hole 1 EOL, a new relic site, hole 2 deleted ----
+    $F['connections'][0]['time_status'] = 1;
+    array_splice($F['connections'], 1, 1);
+    foreach ($F['signatures'] as &$sg) if ($sg['eve_id'] === 'LOW-111') $sg['deleted'] = true;
+    unset($sg);
+    $F['signatures'][] = ['id' => 'new-relic', 'solar_system_id' => 31002238, 'eve_id' => 'REL-555', 'name' => 'Ruined Sansha Temple', 'type' => null, 'linked_system_id' => null,
+        'kind' => 'Cosmic Signature', 'group' => 'Relic Site', 'custom_info' => null, 'deleted' => false, 'inserted_at' => gmdate('Y-m-d\TH:i:s\Z')];
+    $r = wanderer_sync_mask($db, linkRow($db, $mask), 'event');
+    check('changes run', [$r['counts']['created'], $r['counts']['updated'], $r['counts']['removed']], [1, 1, 1]);
+    check('hole 1 now EOL', holeOf($db, (int) $abc['id'])['life'], 'critical');
+    check('EOL life left about 1 h', abs(strtotime(sig($db, $mask, 'abc123')['lifeLeft']) - (time() + 3600)) < 120, true);
+    check('relic added', [sig($db, $mask, 'rel555')['type'] ?? null, sig($db, $mask, 'rel555')['name'] ?? null], ['relic', 'Ruined Sansha Temple']);
+    check('hole 2 gone', [sig($db, $mask, 'low111'), q($db, 'SELECT id FROM wormholes WHERE id = ?', [(int) $h2['id']])], [null, []]);
+    check('new hole not quiet', ((array) wanderer_marks($db, $mask)['s'])[(int) sig($db, $mask, 'rel555')['id']] ?? null, 1);
+    check('native sig still there', sig($db, $mask, 'qqq111')['name'], 'Sansha Hideaway');
+
+    // ---- a synced site deleted in Tripwire stays deleted ----
+    $db->prepare('DELETE FROM signatures WHERE id = ?')->execute([(int) sig($db, $mask, 'jkl012')['id']]);
+    $r = wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
+    check('dismissed, not recreated', [sig($db, $mask, 'jkl012'), $r['counts']['dismissed'], $r['counts']['created']], [null, 1, 0]);
+    $r = wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
+    check('still not recreated', [sig($db, $mask, 'jkl012'), $r['counts']['created']], [null, 0]);
+
+    // ---- a user's edit of a synced value: kept until Wanderer changes that value ----
+    $db->prepare('UPDATE signatures SET name = "My own name" WHERE id = ?')->execute([(int) sig($db, $mask, 'rel555')['id']]);
+    wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
+    check('user edit kept', sig($db, $mask, 'rel555')['name'], 'My own name');
+
+    // ---- failures: plain words, backoff, other data untouched ----
+    $apiStatus = 401;
+    $r = wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
+    $link = linkRow($db, $mask);
+    check('failure recorded', [$r['ok'], $link['lastError'], (int) $link['failures']], [false, 'The Wanderer map has no active subscription, so its API is closed (401)', 1]);
+    check('nothing removed on failure', sig($db, $mask, 'abc123') !== null, true);
+    check('backoff at least the interval', strtotime($link['nextRunAt'] . ' UTC') - time() >= 110, true);
+    check('backoff grows', [wanderer_backoff(1, 2), wanderer_backoff(4, 2), wanderer_backoff(20, 2)], [120, 480, 1800]);
+    $apiStatus = 200;
+    $r = wanderer_sync_mask($db, linkRow($db, $mask), 'requested');
+    check('recovers', [$r['ok'], linkRow($db, $mask)['lastError'], (int) linkRow($db, $mask)['failures']], [true, '', 0]);
+
+    // ---- Disconnect > remove what the sync created: adopted and native data stay ----
+    $removed = wanderer_remove_created($db, $mask);
+    check('removed created objects', $removed > 0, true);
+    check('created gone', [sig($db, $mask, 'abc123'), sig($db, $mask, 'mno345'), sig($db, $mask, 'rel555')], [null, null, null]);
+    check('adopted stay', [q($db, 'SELECT id FROM wormholes WHERE id = ?', [$bareHole]) !== [], q($db, 'SELECT id FROM signatures WHERE id = ?', [$handSite]) !== []], [true, true]);
+    check('native stays', sig($db, $mask, 'qqq111') !== null, true);
+    check('notes removed', (int) q($db, 'SELECT COUNT(*) n FROM comments WHERE maskID = ?', [$mask])[0]['n'], 0);
+} catch (Throwable $e) {
+    $failures++;
+    fwrite(STDERR, 'ERROR ' . get_class($e) . ': ' . $e->getMessage() . ' at ' . $e->getFile() . ':' . $e->getLine() . "\n");
+} finally {
+    cleanup($db, $mask);
+    wanderer_transport(null, true);
+}
+
+echo ($failures ? "$failures of $count checks failed\n" : "All $count checks passed\n");
+if ($failures && $silent) fwrite(STDERR, "log:\n  " . implode("\n  ", array_slice($silent, -10)) . "\n");
+exit($failures ? 1 : 0);

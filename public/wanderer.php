@@ -1,0 +1,179 @@
+<?php
+//***********************************************************
+//	File: 		wanderer.php
+//	Author: 	Tripwire fork
+//
+//	Purpose:	Mask Admin > Wanderer (see docker/README.md#wanderer-map-sync): link the session's mask to a Wanderer
+//				map, which wanderer_sync.worker.php then keeps in step (one way, Wanderer -> Tripwire). Mask admins
+//				only (maskadmin_is_admin); the mask is always the session's mask. The Map API token is write-only: it
+//				is stored encrypted and never sent back (only "ends ...abcd").
+//
+//				GET  ?mode=get                 -> {link, csrf, intervals, defaults, serverEnabled}
+//				POST JSON {mode, ...}          -> save {baseUrl, mapSlug, token?, intervalMin, enabled, live},
+//				                                  test {baseUrl, mapSlug, token?} (the only request that calls Wanderer;
+//				                                  read-only), sync-now, disconnect {remove: bool}
+//				POSTs need the X-CSRF-Token header (token from mode=get, per session), X-Requested-With:
+//				XMLHttpRequest, Content-Type: application/json and, if the browser sends Origin, this host.
+//***********************************************************
+
+if (!session_id()) session_start();
+
+if (!isset($_SESSION['userID']) || !isset($_SESSION['mask']) || !isset($_SESSION['characterID'])) {
+	http_response_code(403);
+	exit();
+}
+
+require_once('../config.php');
+if (is_file(__DIR__ . '/../settings.php')) require_once('../settings.php');
+require_once('../db.inc.php');
+require_once('../lib.inc.php');
+require_once('../maskadmin/maskadmin.inc.php');
+require_once('../wanderer/sync.php');
+
+header('Content-Type: application/json');
+header('Cache-Control: no-store');
+header('X-Content-Type-Options: nosniff');
+
+function wanderer_fail($code, $message) {
+	http_response_code($code);
+	echo json_encode(array('error' => $message));
+	exit();
+}
+
+if (!isset($mysql) || !($mysql instanceof PDO)) wanderer_fail(500, 'Database error');
+$mysql->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+
+$mask = (string) $_SESSION['mask'];
+$characterID = (int) $_SESSION['characterID'];
+$characterName = isset($_SESSION['characterName']) ? (string) $_SESSION['characterName'] : '';
+$allianceID = isset($_SESSION['allianceID']) ? $_SESSION['allianceID'] : null;
+if (empty($_SESSION['wandererCsrf'])) $_SESSION['wandererCsrf'] = bin2hex(random_bytes(32));
+$csrf = $_SESSION['wandererCsrf'];
+session_write_close();
+
+$actor = array('id' => $characterID, 'name' => $characterName);
+$method = $_SERVER['REQUEST_METHOD'];
+
+function wanderer_answer(PDO $db, $mask, $csrf, $extra = array()) {
+	$row = wanderer_map_row($db, $mask);
+	echo json_encode($extra + array(
+		'link' => wanderer_public_state($row),
+		'csrf' => $csrf,
+		'intervals' => wanderer_intervals(),
+		'defaults' => array('baseUrl' => WANDERER_DEFAULT_URL, 'intervalMin' => max(2, wanderer_min_interval())),
+		'serverEnabled' => wanderer_enabled(),
+		'now' => gmdate('Y-m-d\TH:i:s\Z'),
+	));
+}
+
+try {
+	wanderer_ensure_schema($mysql);
+	if (!maskadmin_run($mysql, function () use ($mysql, $mask, $characterID, $allianceID) { return maskadmin_is_admin($mysql, $mask, $characterID, $allianceID); })) {
+		wanderer_fail(403, 'Only mask admins can link a Wanderer map');
+	}
+
+	if ($method === 'GET') {
+		$mode = isset($_GET['mode']) ? $_GET['mode'] : 'get';
+		if ($mode !== 'get') wanderer_fail(400, 'Unknown mode');
+		wanderer_answer($mysql, $mask, $csrf);
+		exit();
+	}
+	if ($method !== 'POST') {
+		header('Allow: GET, POST');
+		wanderer_fail(405, 'Method not allowed');
+	}
+
+	// CSRF: per-session token in a custom header, plus same-origin check when the browser says where the request comes from
+	$token = isset($_SERVER['HTTP_X_CSRF_TOKEN']) ? (string) $_SERVER['HTTP_X_CSRF_TOKEN'] : '';
+	if ($token === '' || !hash_equals($csrf, $token)) wanderer_fail(403, 'Invalid CSRF token: reload the page');
+	if (strtolower(isset($_SERVER['HTTP_X_REQUESTED_WITH']) ? $_SERVER['HTTP_X_REQUESTED_WITH'] : '') !== 'xmlhttprequest') wanderer_fail(400, 'Missing X-Requested-With header');
+	if (stripos(isset($_SERVER['CONTENT_TYPE']) ? $_SERVER['CONTENT_TYPE'] : '', 'application/json') !== 0) wanderer_fail(415, 'JSON only');
+	if (!empty($_SERVER['HTTP_ORIGIN'])) {
+		$originHost = strtolower((string) parse_url($_SERVER['HTTP_ORIGIN'], PHP_URL_HOST) . (parse_url($_SERVER['HTTP_ORIGIN'], PHP_URL_PORT) ? ':' . parse_url($_SERVER['HTTP_ORIGIN'], PHP_URL_PORT) : ''));
+		if ($originHost !== strtolower(isset($_SERVER['HTTP_HOST']) ? $_SERVER['HTTP_HOST'] : '')) wanderer_fail(403, 'Cross-origin request refused');
+	}
+	$input = json_decode((string) file_get_contents('php://input', false, null, 0, 16384), true);
+	if (!is_array($input)) wanderer_fail(400, 'Invalid JSON');
+	$mode = isset($input['mode']) && is_string($input['mode']) ? $input['mode'] : '';
+	$row = wanderer_map_row($mysql, $mask);
+
+	if ($mode === 'save' || $mode === 'test') {
+		$check = wanderer_check_url(isset($input['baseUrl']) && is_string($input['baseUrl']) ? $input['baseUrl'] : '');
+		if (!$check['ok']) wanderer_fail(400, $check['error']);
+		$slug = wanderer_clean_slug(isset($input['mapSlug']) && is_string($input['mapSlug']) ? $input['mapSlug'] : '');
+		if ($slug === null) wanderer_fail(400, 'Enter the map\'s slug (the last part of its address in Wanderer) or its id');
+		$newToken = isset($input['token']) && is_string($input['token']) ? trim($input['token']) : '';
+		if ($newToken !== '' && !preg_match('/^[\x21-\x7e]{8,200}$/', $newToken)) wanderer_fail(400, 'That doesn\'t look like a Map API token');
+		$sameMap = $row && $row['baseUrl'] === $check['base'] && $row['mapSlug'] === $slug;
+		if ($newToken === '') {
+			// keep the saved token, but only for the map it was saved for (a token is never sent to another server)
+			if (!$row || !$sameMap) wanderer_fail(400, 'Paste the map\'s API token (Wanderer: map settings > Public API)');
+			$newToken = wanderer_unseal($row['token']);
+			if ($newToken === null || $newToken === '') wanderer_fail(400, 'The saved token can\'t be read any more: paste it again');
+		}
+
+		if ($mode === 'test') {
+			$result = wanderer_test($check['base'], $slug, $newToken);
+			if (!$result['ok']) wanderer_fail(502, $result['error']);
+			echo json_encode(array('test' => $result));
+			exit();
+		}
+
+		$interval = isset($input['intervalMin']) ? (int) $input['intervalMin'] : 2;
+		if (!in_array($interval, wanderer_intervals(), true)) wanderer_fail(400, 'Pick one of the sync intervals');
+		$enabled = !empty($input['enabled']) ? 1 : 0;
+		$live = !isset($input['live']) || !empty($input['live']) ? 1 : 0;
+		$sealed = wanderer_seal($newToken);
+		$hint = wanderer_token_hint($newToken);
+		if ($row && !$sameMap) {
+			// another map: what the old one imported stays (Tripwire data now) but is no longer the sync's
+			$mysql->prepare('DELETE FROM fork_wanderer_objects WHERE maskID = ?')->execute(array($mask));
+		}
+		$mysql->prepare('INSERT INTO fork_wanderer_maps (maskID, baseUrl, mapSlug, token, tokenHint, intervalMin, enabled, live, createdBy, updatedBy, updatedAt, nextRunAt, requestedAt)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), NULL, IF(? = 1, UTC_TIMESTAMP(), NULL))
+				ON DUPLICATE KEY UPDATE baseUrl = VALUES(baseUrl), mapSlug = VALUES(mapSlug), token = VALUES(token), tokenHint = VALUES(tokenHint),
+				intervalMin = VALUES(intervalMin), enabled = VALUES(enabled), live = VALUES(live), updatedBy = VALUES(updatedBy), updatedAt = VALUES(updatedAt),
+				failures = 0, lastError = \'\', nextRunAt = NULL, requestedAt = VALUES(requestedAt)' . ($sameMap ? '' : ', mapName = \'\', firstImportAt = NULL, lastEventID = \'\', lastCounts = NULL, mode = \'polling\', sseStatus = \'\''))
+			->execute(array($mask, $check['base'], $slug, $sealed, $hint, $interval, $enabled, $live, mb_substr($characterName, 0, 100), mb_substr($characterName, 0, 100), $enabled));
+		maskadmin_audit($mysql, $mask, $actor, 'wanderer', 0, '', ($row ? ($sameMap ? 'changed the link to ' : 'linked another map: ') : 'linked ') . preg_replace('~^https://~', '', $check['base']) . '/' . $slug
+			. ($enabled ? '' : ', paused'));
+		wanderer_answer($mysql, $mask, $csrf, array('saved' => true));
+		exit();
+	}
+
+	if ($mode === 'sync-now') {
+		if (!$row) wanderer_fail(404, 'No Wanderer map is linked');
+		if (!(int) $row['enabled']) wanderer_fail(409, 'The sync is paused: turn it on first');
+		if (!wanderer_enabled()) wanderer_fail(409, 'The Wanderer sync is turned off on this server');
+		wanderer_request_run($mysql, $mask);
+		wanderer_answer($mysql, $mask, $csrf, array('requested' => true));
+		exit();
+	}
+
+	if ($mode === 'disconnect') {
+		if (!$row) wanderer_fail(404, 'No Wanderer map is linked');
+		$remove = !empty($input['remove']);
+		// stop the worker first (it re-reads the links every 2 s and takes the mask's lock while it runs)
+		$mysql->prepare('UPDATE fork_wanderer_maps SET enabled = 0 WHERE maskID = ?')->execute(array($mask));
+		$lock = $mysql->prepare('SELECT GET_LOCK(CONCAT(LEFT(DATABASE(), 40), ".", ?), 20)');
+		$lock->execute(array('wanderer.' . $mask));
+		$removed = 0;
+		try {
+			if ($remove) $removed = wanderer_remove_created($mysql, $mask);
+			$mysql->prepare('DELETE FROM fork_wanderer_objects WHERE maskID = ?')->execute(array($mask));
+			$mysql->prepare('DELETE FROM fork_wanderer_maps WHERE maskID = ?')->execute(array($mask));
+			// the browsers drop the "W" marks with the next signature update: make there be one
+			$mysql->prepare('UPDATE signatures SET modifiedTime = NOW() WHERE maskID = ? ORDER BY modifiedTime DESC LIMIT 1')->execute(array($mask));
+		} finally {
+			$mysql->prepare('SELECT RELEASE_LOCK(CONCAT(LEFT(DATABASE(), 40), ".", ?))')->execute(array('wanderer.' . $mask));
+		}
+		maskadmin_audit($mysql, $mask, $actor, 'wanderer', 0, '', 'unlinked ' . $row['mapSlug'] . ($remove ? ', removed ' . $removed . ' synced object(s)' : ', kept the imported data'));
+		wanderer_answer($mysql, $mask, $csrf, array('disconnected' => true, 'removed' => $removed));
+		exit();
+	}
+
+	wanderer_fail(400, 'Unknown mode');
+} catch (PDOException $e) {
+	error_log('wanderer.php: ' . $e->getMessage());
+	wanderer_fail(500, 'Database error');
+}

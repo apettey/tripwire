@@ -87,7 +87,7 @@ describe('feature tips: content', () => {
 
 	it('the Mask Admin tips are for mask admins, in one section, inside the Mask Admin dialog, Discord first', () => {
 		const admin = tips.filter(t => field(t.text, 'trigger') === 'maskAdmin.open');
-		assert.deepStrictEqual(admin.map(t => field(t.text, 'feature')).sort(), ['bookmarkTemplate', 'discordNotifications', 'watchlist']);
+		assert.deepStrictEqual(admin.map(t => field(t.text, 'feature')).sort(), ['bookmarkTemplate', 'discordNotifications', 'wandererSync', 'watchlist']);
 		admin.forEach(t => {
 			assert.strictEqual(field(t.text, 'audience'), 'maskAdmin');
 			assert.strictEqual(field(t.text, 'section'), 'maskAdmin');
