@@ -20,9 +20,9 @@ Settings row: ![settings](settings.png)
 
 ## Settings
 
-Toggle: Settings > Map Markers > Wormhole regions (on by default), right after Home region; stored in
+Toggle: Settings > Map Markers > WH regions (on by default), right after Home region; stored in
 `options.wormholeRegion.enabled`, Reset deletes the key. Mask admins can make it a mask default (added to the
-mask-defaults allow-list). With Home region off, every wormhole system gets the neutral tag; with Wormhole regions
+mask-defaults allow-list). With Home region off, every wormhole system gets the neutral tag; with WH regions
 off, the map looks exactly as before.
 
 Tip: none. The tag is visible on the map whenever it applies, and the Map key has an entry for it.

@@ -124,11 +124,13 @@ const homeRegion = {
 		return html.substring(0, end) + marker + html.substring(end);
 	},
 
-	/** The region of a wormhole system (isWormhole and a regionID), or null */
+	/** The region of a wormhole system (isWormhole and a J-space region, 11000001-11000999), or null. Abyssal
+	(ADR01-05, VR-01-05) and Pochven-like GPMR-01 systems have a class but no "-R0000N" region: no tag ("R?") for them. */
 	wormholeRegionID: function(systemID, systems) {
 		if (!systems || systemID === null || systemID === undefined) { return null; }
 		const system = systems[systemID];
-		return homeRegion.isWormhole(system) && system.regionID ? system.regionID : null;
+		const id = system ? Number(system.regionID) : NaN;
+		return homeRegion.isWormhole(system) && id > 11000000 && id < 11001000 ? system.regionID : null;
 	},
 
 	/** Decorate the result of chain.nodes() in place: tag home and every node in home's region; with `all`, also
@@ -200,7 +202,6 @@ const homeRegion = {
 
 	// ---- browser: tooltips, group highlight, Settings row ----
 
-	HOVER_CLASS: 'home-region-hover',	// on #chainMap while the pointer is over a tag
 	LIT_CLASS: 'home-region-lit',		// on the tags of the hovered tag's region
 	tipEls: null,
 
@@ -213,13 +214,11 @@ const homeRegion = {
 	/** Light up the tags of a tag's region (only the tag itself when it has no region) */
 	highlight: function(el) {
 		homeRegion.clearHighlight();
-		$("#chainMap").addClass(homeRegion.HOVER_CLASS);
 		const selector = homeRegion.regionSelector($(el).attr("data-region"));
 		(selector ? $(selector) : $(el)).addClass(homeRegion.LIT_CLASS);
 	},
 
 	clearHighlight: function() {
-		$("#chainMap").removeClass(homeRegion.HOVER_CLASS);
 		$("#chainMap ." + homeRegion.LIT_CLASS).removeClass(homeRegion.LIT_CLASS);
 	},
 
@@ -305,7 +304,7 @@ if (typeof window !== "undefined" && typeof jQuery !== "undefined" && jQuery.fn 
 		// Settings > Map Markers, right after Home region: every wormhole system's region tag. Reset deletes the key (= on).
 		forkSettings.register({
 			section: "markers", order: 23, id: "wormholeRegion-enabled", type: "checkbox", key: "wormholeRegion",
-			label: "Wormhole regions:", text: "Tag every wormhole system with its region (R04)", keywords: "region tag wormhole j-space",
+			label: "WH regions:", text: "Tag every wormhole system with its region (R04)", keywords: "region tag wormhole j-space",
 			get: function(o) { return homeRegion.wormholeEnabled(o); },
 			set: function(o, on) { o.wormholeRegion = { enabled: on }; }
 		});

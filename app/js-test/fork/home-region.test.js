@@ -299,6 +299,15 @@ describe('Home region tag', () => {
 			assert.equal(homeRegion.wormholeRegionID(null, appData.systems), null);
 		});
 
+		it('wormholeRegionID: no tag for Abyssal and GPMR-01 systems (a class but no R-region)', () => {
+			assert.ok(homeRegion.isWormhole(appData.systems[32000001]));	// AD001, ADR01
+			assert.equal(homeRegion.wormholeRegionID(32000001, appData.systems), null);
+			assert.equal(homeRegion.wormholeRegionID(34000001, appData.systems), null);	// V-001, VR-01
+			assert.equal(homeRegion.wormholeRegionID(36000001, appData.systems), null);	// GPMS-01, GPMR-01
+			const r = homeRegion.decorate({ map: { rows: [row(1, null, 32000001), row(2, 1, R22)] } }, null, appData.systems, appData.regions, 'teal', true);
+			assert.deepEqual(tags(r, 'home-region-mark'), [2]);
+		});
+
 		it('otherTooltip: wording, count only above one, code without a name', () => {
 			assert.equal(homeRegion.otherTooltip('A-R00004', 'R04', 2), 'A-R00004 · wormhole region · 2 systems on the chain');
 			assert.equal(homeRegion.otherTooltip('A-R00004', 'R04', 1), 'A-R00004 · wormhole region');

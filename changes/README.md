@@ -5,7 +5,7 @@ Every change to this fork gets an entry here. See [AGENTS.md](../AGENTS.md) for 
 
 | Date | Feature | Summary |
 | --- | --- | --- |
-| 2026-12-04 | [Wormhole region tags](2026-12-04-wormhole-region-tags/README.md) | Every wormhole system on the chain map shows its region code; other regions than home's get a neutral grey tag, hover highlights the region; Settings > Map Markers > Wormhole regions |
+| 2026-12-04 | [Wormhole region tags](2026-12-04-wormhole-region-tags/README.md) | Every wormhole system on the chain map shows its region code; other regions than home's get a neutral grey tag, hover highlights the region; Settings > Map Markers > WH regions |
 | 2026-12-04 | [Expanded README](2026-12-04-readme-expansion/README.md) | Root README explains the fork: features, Docker setup, configuration, privacy, development, layout, contributing, releases, bare metal, and who to contact now that the fork is maintained separately from upstream |
 | 2026-12-04 | [Chain map: EVE-Scout links no longer reuse node ids](2026-12-04-chain-node-ids-eve-scout/README.md) | An EVE-Scout link skipped because the mask already maps that hole no longer uses up a chain node id, so the next system's connections can't reuse an id and point lines, rally, favourites routes and route-strip names at the wrong system |
 | 2026-12-04 | [Favourites: jump markers name the hole](2026-12-04-favourites-strip-hole-name/README.md) | Wormhole jump markers on Favourites rows name the system by the chain map's hole name first ("A (J160650)"), not only its J-code |
