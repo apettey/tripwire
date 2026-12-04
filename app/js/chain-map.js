@@ -3,7 +3,7 @@ var chain = new function() {
 	this.map, this.view, this.drawing, this.data = {};
 	
 	// Third party suppliers should have:
-	//  findLinks(systemId, ids) - Find links from the given system coming from the third party. ids contain a parent and a child ID; the child ID should be incremented for every new connection
+	//  findLinks(systemId, ids) - Find links from the given system coming from the third party. ids contain a parent and a child ID; the child ID should be incremented for every new connection (chain-map renumbers the ones it adds)
 	
 	thirdPartySuppliers = [ eveScout ];
 

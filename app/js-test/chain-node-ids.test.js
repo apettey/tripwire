@@ -11,16 +11,17 @@ const assert = require('assert');
 const fs = require('fs');
 const vm = require('vm');
 
-const THERA = 31000005, KHERAM = 30003486, RETEKA = 30003880, J100001 = 31000100;
+const THERA = 31000005, KHERAM = 30003486, RETEKA = 30003880, J100001 = 31000100, JITA = 30000142;
 
-function loadChain(eveScoutLinks) {
+function loadChain(eveScoutLinks, tabSystems) {
 	const renderer = function() { return { switchTo() {}, switchFrom() {}, ready() { return true; } }; };
 	const sandbox = {
 		console, setInterval() {}, setTimeout() {},
 		ChainMapRendererOrgchart: renderer, ChainMapRendererOrgchartTop: renderer,
 		ChainMapRendererOrgchartSide: renderer, ChainMapRendererRadial: renderer,
 		options: { chain: { renderer: 'orgChart', active: 0, tabs: [ { evescout: true, systemID: '0', name: 'Tab' } ], sigNameLocation: 'ref' } },
-		$: Object.assign(function() { return { length: 0, hasClass: () => false, hide() {} }; },
+		// tabSystems: a chain tab rooted at these systems ("#chainTabs .current"); otherwise the viewing system's chain
+		$: Object.assign(function() { return { length: tabSystems ? 1 : 0, data: () => tabSystems, hasClass: () => false, hide() {} }; },
 			{ inArray: (x, a) => a.indexOf(x) }),
 		_: { escape: s => s },
 		systemAnalysis: { analyse: id => ({ systemTypeClass: '', systemTypeName: '', systemTypeModifiers: [], name: 'S' + id, statics: [] }) },
@@ -30,7 +31,7 @@ function loadChain(eveScoutLinks) {
 		tripwire: {
 			systems: {
 				[THERA]: { name: 'Thera', class: 12 }, [KHERAM]: { name: 'Kheram' }, [RETEKA]: { name: 'Reteka' },
-				[J100001]: { name: 'J100001', class: 3 },
+				[J100001]: { name: 'J100001', class: 3 }, [JITA]: { name: 'Jita' },
 			},
 			client: { signatures: {
 				// Thera -> Kheram (the same hole EVE-Scout reports), Kheram -> J100001
@@ -59,8 +60,8 @@ describe('Chain map node ids', () => {
 	// Kheram's hole is on the mask and on EVE-Scout (skipped as a duplicate); Reteka's is only on EVE-Scout
 	const links = [ esLink('1', KHERAM, 'AOX-264', 'CVD-320'), esLink('2', RETEKA, 'IFN-322', 'TVK-336') ];
 
-	function draw() {
-		const sandbox = loadChain(links);
+	function draw(tabSystems) {
+		const sandbox = loadChain(links, tabSystems);
 		return sandbox.chain.nodes(JSON.parse(JSON.stringify(map)));
 	}
 
@@ -80,5 +81,15 @@ describe('Chain map node ids', () => {
 			'ES-2': [THERA, RETEKA],
 			102: [KHERAM, J100001],
 		});
+	});
+
+	it('on a tab with several top-level systems too', () => {
+		const result = draw([JITA, THERA].join(','));	// Jita: a root with no connections
+		const ids = result.map.rows.map(r => r.c[0].v);
+		assert.deepEqual(ids.filter((v, i) => ids.indexOf(v) != i), [], 'duplicate node ids: ' + ids.join(','));
+		const systemOf = {};
+		result.map.rows.forEach(r => { systemOf[r.c[0].v] = r.c[0].systemID; });
+		const esLine = result.lines.find(l => l[3] == 'ES-2');
+		assert.deepEqual([systemOf[esLine[1]], systemOf[esLine[0]]].map(Number), [THERA, RETEKA]);
 	});
 });
