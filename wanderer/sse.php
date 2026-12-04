@@ -4,7 +4,7 @@
 // Wanderer (lib/wanderer_app_web/controllers/api/events_controller.ex): GET /api/maps/<map>/events/stream with the Map
 // API token as Bearer; ?events=a,b filters the event types, ?last_event_id=<ULID> replays what came after that event.
 // Frames are "event: <type>\nid: <ULID>\ndata: <json>\n\n", ": keepalive" comments every 30 s, a "connected" event
-// first. Refusals are JSON {error, code, status}: 503 SSE_GLOBALLY_DISABLED, 403 SSE_DISABLED_FOR_MAP, 402
+// first. Refusals are JSON {error, code, status}: 503 SSE_GLOBALLY_DISABLED, 403 SSE_DISABLED_FOR_MAP / SSE_NOT_AVAILABLE, 402
 // SUBSCRIPTION_REQUIRED (wanderer.ltd: subscribed maps only), 401 / 404 bad token / map, 429 connection limits.
 // The worker never applies an event itself: any map event schedules a debounced snapshot sync (the snapshot is the one
 // source of truth), so events we don't know yet do no harm.
@@ -18,10 +18,13 @@ const WANDERER_SSE_UNAVAILABLE = 3600;  // the map has no stream (402 / 403 / 50
 /**
  * Parse SSE text. $buffer: everything received and not parsed yet (in/out: what is left of an unfinished frame).
  * Returns the complete events: [['event' => type ('message' if none), 'id' => id or null, 'data' => text]]. Comments
- * (": keepalive") give no event. Handles \n, \r\n and \r line ends.
+ * (": keepalive") give no event. Handles \n, \r\n and \r line ends (a \r at the end waits for the next
+ * chunk: it may be the first half of a \r\n split between two chunks).
  */
 function wanderer_sse_parse(&$buffer) {
     $events = [];
+    $tail = '';
+    if (substr($buffer, -1) === "\r") { $tail = "\r"; $buffer = substr($buffer, 0, -1); }
     $buffer = str_replace(["\r\n", "\r"], "\n", $buffer);
     while (($pos = strpos($buffer, "\n\n")) !== false) {
         $frame = substr($buffer, 0, $pos);
@@ -43,6 +46,7 @@ function wanderer_sse_parse(&$buffer) {
         $events[] = $ev;
     }
     if (strlen($buffer) > 1048576) $buffer = '';   // a frame over 1 MiB: drop it (Wanderer's are small)
+    $buffer .= $tail;
     return $events;
 }
 
@@ -52,6 +56,7 @@ function wanderer_sse_refusal($status, $body) {
     $json = json_decode((string) $body, true);
     if (is_array($json) && isset($json['code'])) $code = (string) $json['code'];
     if ($status === 402 || $code === 'SUBSCRIPTION_REQUIRED') return ['retry' => WANDERER_SSE_UNAVAILABLE, 'unavailable' => true, 'status' => 'Live updates need a subscribed Wanderer map'];
+    if ($code === 'SSE_NOT_AVAILABLE') return ['retry' => WANDERER_SSE_UNAVAILABLE, 'unavailable' => true, 'status' => 'Wanderer has no live updates for this map'];
     if ($code === 'SSE_DISABLED_FOR_MAP') return ['retry' => WANDERER_SSE_UNAVAILABLE, 'unavailable' => true, 'status' => 'Live updates are turned off for this map in Wanderer'];
     if ($status === 503 || $code === 'SSE_GLOBALLY_DISABLED') return ['retry' => WANDERER_SSE_UNAVAILABLE, 'unavailable' => true, 'status' => 'This Wanderer server has live updates turned off'];
     if ($status === 404 && $code === '') return ['retry' => WANDERER_SSE_UNAVAILABLE, 'unavailable' => true, 'status' => 'This Wanderer server has no live updates'];
@@ -76,6 +81,7 @@ function wanderer_sse_url($base, $slug, $lastEventID) {
 class WandererStreams {
     private $multi;
     private $streams = [];
+    private $lastPollAt = null;
 
     public function __construct() { $this->multi = curl_multi_init(); }
 
@@ -123,10 +129,21 @@ class WandererStreams {
         unset($this->streams[$mask]);
     }
 
+    /** Reads what has arrived without waiting (between a run's requests); the happenings wait for the next poll() */
+    public function pump() {
+        if (!$this->streams) return;
+        do { $code = curl_multi_exec($this->multi, $running); } while ($code === CURLM_CALL_MULTI_PERFORM);
+        $this->lastPollAt = time();
+    }
+
     /** Run for up to $wait seconds; returns the happenings */
     public function poll($wait = 1.0) {
         $out = [];
-        if (!$this->streams) { usleep((int) ($wait * 1000000)); return $out; }
+        if (!$this->streams) { usleep((int) ($wait * 1000000)); $this->lastPollAt = time(); return $out; }
+        // Time nobody read the streams (a long run) doesn't count as silence from the server
+        $gap = $this->lastPollAt === null ? 0 : time() - $this->lastPollAt;
+        if ($gap > 5) foreach ($this->streams as &$g) $g['lastByteAt'] += $gap;
+        unset($g);
         do { $code = curl_multi_exec($this->multi, $running); } while ($code === CURLM_CALL_MULTI_PERFORM);
         curl_multi_select($this->multi, $wait);
         do { $code = curl_multi_exec($this->multi, $running); } while ($code === CURLM_CALL_MULTI_PERFORM);
@@ -140,6 +157,7 @@ class WandererStreams {
             if (!isset($done[$mask]) && time() - $s['lastByteAt'] > WANDERER_SSE_STALL) $done[$mask] = 'no data for ' . WANDERER_SSE_STALL . ' s';
         }
         unset($s);
+        $this->lastPollAt = time();
         foreach ($done as $mask => $error) {
             $s = $this->streams[$mask];
             $out[] = ['mask' => (string) $mask, 'type' => 'closed', 'status' => $s['status'], 'body' => $s['body'], 'error' => $error, 'opened' => $s['opened']];

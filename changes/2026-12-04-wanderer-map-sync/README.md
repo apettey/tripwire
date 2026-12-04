@@ -83,7 +83,7 @@ feature lives only in Mask Admin, so it is easy to miss.
 | `time_status` 0 / 1 / 2 / 3 / 4 / 5 / 6 | stable 24 h / EOL, 1 h left / EOL, 4 h left / 4.5 h hole / 16 h / 24 h / 48 h |
 | `mass_status` 0 / 1 / 2 | stable / destab / critical |
 | connection `type` 1 / 2 (gate, jump bridge) | not imported (counted in the status) |
-| wormhole signature not on a connection | hole to its class (`custom_info` destType / k162Type: hs, ls, ns, c1-c6, c13, thera, pochven) or Unknown |
+| wormhole signature not on a connection | hole to its class (`custom_info` destType / k162Type: hs, ls, ns, c1-c6, c13, pochven), to Thera itself (thera), or Unknown; one linked to a system on the map without a connection to it is skipped (an inconsistent answer) |
 | other signature ("Cosmic Signature"; group in English / Russian / French / German) | combat / data / relic / ore / gas / unknown signature with its name, 7 days |
 | anomaly ("Cosmic Anomaly"), deleted signature | not imported (anomalies counted) |
 | structure | Structures panel row (type, name, owner, state, anchoring / unanchoring / reinforced timer, note "From Wanderer: ...") |
@@ -114,6 +114,16 @@ feature lives only in Mask Admin, so it is easy to miss.
   when Wanderer first saw it, at least 1 h from the last change Wanderer made to it). Something Tripwire cleaned up is
   treated like a user's delete: not created again while Wanderer keeps that object.
 - "Last changes" is the last run that changed something (runs that find nothing new leave it), with its time.
+- Removal safety (Wanderer answers an empty list with 200 on its own database errors): every answer must have
+  Wanderer's shape, or the run fails; something gone from Wanderer is removed only when two successful snapshots in a
+  row lack it; a snapshot with no systems removes and creates nothing, and one that would newly drop at least 5
+  objects and more than 30% of what the sync keeps (or every synced signature) removes nothing and says so in the
+  status ("Wanderer returned much less than last time"); Sync now confirms such a removal.
+- The worker: 10 s per request, a run skips structures after 25 s, at most 20 s of runs before the event streams are
+  read again (they are also read between requests); event snapshots at most every 30 s per map, a dropped stream asks
+  for one at most once per interval, and its reconnect backoff only starts over once it stayed up a minute.
+- Save (new link / another map) and Disconnect wait for a running sync (the mask's lock), or answer "a sync is
+  running, try again in a few seconds"; a run re-reads the link under the lock and does nothing if it changed.
 
 ### Not verified
 

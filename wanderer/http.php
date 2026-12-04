@@ -6,7 +6,7 @@
 // host resolved here and refused when any address is private, loopback, link-local, multicast or reserved (unless
 // WANDERER_ALLOW_PRIVATE=true, for a self-hosted Wanderer on the same network or the dev stack's fake one), and the
 // request pinned to the address that was checked (CURLOPT_RESOLVE, so DNS can't change between check and request).
-// No redirects, 10 s timeouts, answers capped at WANDERER_MAX_BYTES. The token goes only in the Authorization header,
+// No redirects, 10 s per request (5 s to connect), answers capped at WANDERER_MAX_BYTES. The token goes only in the Authorization header,
 // never in a URL or a log line.
 
 const WANDERER_TIMEOUT = 10;
@@ -80,6 +80,8 @@ function wanderer_get($baseUrl, $path, $token) {
     $url = $check['base'] . $path;
     $headers = ['Authorization: Bearer ' . $token, 'Accept: application/json', 'User-Agent: ' . wanderer_user_agent()];
     $pin = $check['host'] . ':' . $check['port'] . ':' . (strpos($check['ip'], ':') !== false ? '[' . $check['ip'] . ']' : $check['ip']);
+    $between = wanderer_between_requests();
+    if ($between) $between();   // the worker keeps its event streams read while a run waits on Wanderer
     $transport = wanderer_transport();
     if ($transport) [$status, $body, $err] = $transport($url, $headers, $pin);
     else [$status, $body, $err] = wanderer_curl_get($url, $headers, $pin);
@@ -90,6 +92,13 @@ function wanderer_get($baseUrl, $path, $token) {
         return ['status' => $status, 'json' => $json, 'error' => null];
     }
     return ['status' => $status, 'json' => is_array($json) ? $json : null, 'error' => wanderer_error_text($status, $body)];
+}
+
+/** Called before each request (the worker sets it); null by default */
+function wanderer_between_requests(?callable $set = null) {
+    static $fn = null;
+    if ($set !== null) $fn = $set;
+    return $fn;
 }
 
 function wanderer_user_agent() {
@@ -104,8 +113,8 @@ function wanderer_curl_get($url, array $headers, $pin) {
     curl_setopt_array($ch, [
         CURLOPT_HTTPHEADER => $headers,
         CURLOPT_FOLLOWLOCATION => false,
-        CURLOPT_CONNECTTIMEOUT => WANDERER_TIMEOUT,
-        CURLOPT_TIMEOUT => WANDERER_TIMEOUT * 3,
+        CURLOPT_CONNECTTIMEOUT => 5,
+        CURLOPT_TIMEOUT => WANDERER_TIMEOUT,
         CURLOPT_RESOLVE => [$pin],
         CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_HTTP,
         CURLOPT_ENCODING => '',

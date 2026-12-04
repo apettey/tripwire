@@ -33,10 +33,16 @@ const WANDERER_SIZE_DUMMY = [0 => 'SML', 1 => 'MED', 4 => 'XLG'];
 // system status (lib/wanderer_app/api/map_system.ex)
 const WANDERER_STATUS = [1 => 'Friendly', 2 => 'Warning', 3 => 'Target (primary)', 4 => 'Target (secondary)',
     5 => 'Dangerous (primary)', 6 => 'Dangerous (secondary)', 7 => 'Looking for', 8 => 'Home'];
-// signature custom_info destType / k162Type -> appData.genericSystemTypes index (app/js/tripwire/genericSystemTypes.js)
+// signature custom_info destType / k162Type -> appData.genericSystemTypes index (app/js/tripwire/genericSystemTypes.js);
+// Thera is one real system, so the hole leads to it (31000005) rather than to a class
 const WANDERER_DEST_GENERIC = ['ns' => 0, 'ls' => 1, 'hs' => 2, 'c1' => 3, 'c2' => 4, 'c3' => 5, 'c4' => 6, 'c5' => 7, 'c6' => 8,
-    'c13' => 9, 'pochven' => 10, 'thera' => 11];
+    'c13' => 9, 'pochven' => 10, 'thera' => 31000005];
 const WANDERER_UNKNOWN_GENERIC = 11;   // "Unknown"
+// Removal safety: an object gone from Wanderer is removed only when it is missing from two successful snapshots in a
+// row, and a snapshot that would newly miss at least WANDERER_HOLD_MIN objects and more than WANDERER_HOLD_SHARE of
+// what the sync keeps (or that has no systems at all) removes nothing: Wanderer answers [] on its own database errors.
+const WANDERER_HOLD_MIN = 5;
+const WANDERER_HOLD_SHARE = 0.3;
 // structure status -> fork_structures.state, and the timer it has
 const WANDERER_STRUCTURE_STATE = ['powered' => 'online', 'anchoring' => 'anchoring', 'unanchoring' => 'unanchoring',
     'low power' => 'low_power', 'abandoned' => 'abandoned', 'reinforced' => 'reinforced'];
@@ -196,7 +202,7 @@ function wanderer_model(array $systems, array $signatures, ?array $structures, $
     $connList = isset($sysData['connections']) && is_array($sysData['connections']) ? $sysData['connections'] : [];
     $sigList = wanderer_data($signatures);
     $out = ['holes' => [], 'whsigs' => [], 'sigs' => [], 'notes' => [], 'structures' => [],
-        'stats' => ['systems' => 0, 'connections' => 0, 'gates' => 0, 'unconnected' => 0, 'anomalies' => 0, 'homeSystemID' => null]];
+        'stats' => ['systems' => 0, 'connections' => 0, 'gates' => 0, 'unconnected' => 0, 'anomalies' => 0, 'signatures' => 0, 'homeSystemID' => null]];
 
     $onMap = [];
     foreach ($sysList as $s) {
@@ -219,13 +225,14 @@ function wanderer_model(array $systems, array $signatures, ?array $structures, $
         if (!wanderer_is_signature($s)) { $out['stats']['anomalies']++; continue; }
         $sys = (int) ($s['solar_system_id'] ?? 0);
         $sid = wanderer_sig_id($s['eve_id'] ?? '');
-        if ($sys < 30000000 || $sid === null || empty($s['id'])) continue;
+        if ($sys < 30000000 || $sid === null || empty($s['id']) || !isset($onMap[$sys])) continue;   // only systems on the map
         $s['_sid'] = $sid;
         $s['_sys'] = $sys;
         $usable[(string) $s['id']] = $s;
         $linked = (int) ($s['linked_system_id'] ?? 0);
         if (wanderer_group($s['group'] ?? '') === 'wormhole' && $linked > 0) $whBy[$sys . ':' . $linked][] = (string) $s['id'];
     }
+    $out['stats']['signatures'] = count($usable);
     foreach ($whBy as &$ids) sort($ids);
     unset($ids);
 
@@ -264,6 +271,10 @@ function wanderer_model(array $systems, array $signatures, ?array $structures, $
         $group = wanderer_group($s['group'] ?? '');
         $info = wanderer_custom_info($s['custom_info'] ?? null);
         if ($group === 'wormhole') {
+            // linked to a system on the map but no connection to it: the answer is inconsistent (Wanderer lost the
+            // connection list?), so not a new hole of its own; it is picked up again once the connection is back
+            $linked = (int) ($s['linked_system_id'] ?? 0);
+            if ($linked > 0 && isset($onMap[$linked])) continue;
             $code = wanderer_hole_code($s['type'] ?? '');
             $dest = strtolower((string) ($info['destType'] ?? ($info['k162Type'] ?? '')));
             [$life, $eol] = wanderer_life($info['time_status'] ?? 0);
@@ -328,10 +339,13 @@ function wanderer_blank_type($type) {
  * [...], 'origin', 'state' (array), 'dismissed' (bool)]); $tw: what Tripwire has now for the mask:
  *   'sigs' => [id => ['id', 'signatureID', 'systemID', 'type']], 'holes' => [id => ['id', 'initialID', 'secondaryID', 'type', 'parent', 'life', 'mass']],
  *   'notes' => [id => ['id', 'systemID', 'own' (still the sync's: nobody edited it)]], 'structures' => [id => ['id', 'systemID', 'typeID', 'name', 'gone']]
- * Returns a list of actions: ['op' => create|adopt|update|delete|dismiss|forget, 'kind', 'key', 'obj' (model object), 'row'
- * (mapping), 'fields' (changed state fields), 'target' (adopted Tripwire object: ['hole' => id] / ['sig' => id] ...)].
+ * Returns a list of actions: ['op' => create|adopt|update|delete|dismiss|forget|miss|seen|hold, 'kind', 'key', 'obj' (model
+ * object), 'row' (mapping), 'fields' (changed state fields), 'target' (adopted Tripwire object: ['hole' => id] / ['sig' => id]
+ * ...), 'absorb' (update: side => id of an unclaimed plain signature with the new ID, taken over as that side)].
+ * Mapping rows carry 'missing' (snapshots in a row the object was absent from). $opts['force']: "Sync now" (the admin
+ * confirms a big removal: the share rule is skipped, never the "no systems at all" rule).
  */
-function wanderer_plan(array $model, array $mapping, array $tw) {
+function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []) {
     $actions = [];
     $kinds = ['holes' => 'hole', 'whsigs' => 'whsig', 'sigs' => 'sig', 'notes' => 'note', 'structures' => 'structure'];
     $desired = [];
@@ -396,13 +410,34 @@ function wanderer_plan(array $model, array $mapping, array $tw) {
         $claimedSig[(int) $h['secondaryID']] = true;
     };
 
+    // An unclaimed plain signature (not a side of a hole) with this ID in this system, for a mapped hole side that gets it
+    $plainSig = function ($system, $sig) use (&$sigBy, &$claimedSig, $holeOfSig) {
+        if ($sig === null) return null;
+        foreach ($sigBy[$system . ':' . $sig] ?? [] as $id) if (!isset($claimedSig[$id]) && !isset($holeOfSig[$id])) { $claimedSig[$id] = true; return $id; }
+        return null;
+    };
+
     foreach ($desired as $mk => [$kind, $obj]) {
         $row = $mapping[$mk] ?? null;
         if ($row) {
+            if ((int) ($row['missing'] ?? 0) > 0) $actions[] = ['op' => 'seen', 'kind' => $kind, 'key' => $obj['key'], 'row' => $row];
             if (!empty($row['dismissed'])) continue;
             if (!$exists($row)) { $actions[] = ['op' => 'dismiss', 'kind' => $kind, 'key' => $obj['key'], 'row' => $row, 'obj' => $obj]; continue; }
             $fields = wanderer_changed($row['state'], $obj['state']);
-            if ($fields) $actions[] = ['op' => 'update', 'kind' => $kind, 'key' => $obj['key'], 'row' => $row, 'obj' => $obj, 'fields' => $fields];
+            if ($fields) {
+                $action = ['op' => 'update', 'kind' => $kind, 'key' => $obj['key'], 'row' => $row, 'obj' => $obj, 'fields' => $fields];
+                // A side that gets a signature ID a Tripwire user already scanned there as a plain signature: take that
+                // signature over as the side (no second row with the same ID)
+                $absorb = [];
+                if ($kind === 'hole') {
+                    if (in_array('sigA', $fields, true) && ($id = $plainSig($obj['a'], $obj['state']['sigA'])) !== null) $absorb['a'] = $id;
+                    if (in_array('sigB', $fields, true) && ($id = $plainSig($obj['b'], $obj['state']['sigB'])) !== null) $absorb['b'] = $id;
+                } elseif ($kind === 'whsig' && in_array('sig', $fields, true) && ($id = $plainSig($obj['systemID'], $obj['state']['sig'])) !== null) {
+                    $absorb['a'] = $id;
+                }
+                if ($absorb) $action['absorb'] = $absorb;
+                $actions[] = $action;
+            }
             continue;
         }
         $target = null;
@@ -460,25 +495,39 @@ function wanderer_plan(array $model, array $mapping, array $tw) {
             : ['op' => 'create', 'kind' => $kind, 'key' => $obj['key'], 'obj' => $obj];
     }
 
-    // Gone from Wanderer: remove what the sync created or adopted, unless something else adopted it just now
+    // Gone from Wanderer: remove what the sync created or adopted (unless something else adopted it just now), but only
+    // once it was missing from two snapshots in a row, and never on a snapshot that looks broken (see WANDERER_HOLD_*)
+    $first = [];
+    $second = [];
     foreach ($leaving as $mk => $row) {
         $still = !empty($row['dismissed']) ? false : $exists($row);
         if ($still) {
             $ids = $row['ids'];
-            if ($row['kind'] === 'hole' || $row['kind'] === 'whsig') {
-                $h = $tw['holes'][(int) $ids[0]];
-                if (isset($claimedHole[(int) $h['id']])) $still = false;
-            } elseif ($row['kind'] === 'sig') {
-                if (isset($claimedSig[(int) $ids[0]])) $still = false;
-            } elseif ($row['kind'] === 'structure') {
-                if (isset($claimedStructure[(int) $ids[0]])) $still = false;
-            }
+            $taken = false;
+            if ($row['kind'] === 'hole' || $row['kind'] === 'whsig') $taken = isset($claimedHole[(int) $ids[0]]);
+            elseif ($row['kind'] === 'sig') $taken = isset($claimedSig[(int) $ids[0]]);
+            elseif ($row['kind'] === 'structure') $taken = isset($claimedStructure[(int) $ids[0]]);
+            if ($taken) { $actions[] = ['op' => 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row]; continue; }
         }
-        $actions[] = ['op' => $still ? 'delete' : 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row];
+        $op = $still ? 'delete' : 'forget';
+        if ((int) ($row['missing'] ?? 0) < 1) $first[] = ['op' => 'miss', 'then' => $op, 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row];
+        else $second[] = ['op' => $op, 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row];
+    }
+    $kept = count(array_filter($mapping, function ($r) { return empty($r['dismissed']); }));
+    $newRemovals = count(array_filter($first, function ($a) { return $a['then'] === 'delete'; }));
+    // no signatures at all while signatures the sync keeps would go: as suspicious as a big share
+    $sigsGone = (int) ($model['stats']['signatures'] ?? 1) === 0 && array_filter($first, function ($a) { return $a['then'] === 'delete' && in_array($a['kind'], ['sig', 'whsig'], true); });
+    if ($mapping && (int) ($model['stats']['systems'] ?? 0) === 0) {
+        return [['op' => 'hold', 'kind' => 'map', 'key' => 'empty', 'count' => count($first) + count($second)]];   // nothing else either
+    } elseif ((($newRemovals >= WANDERER_HOLD_MIN && $newRemovals > WANDERER_HOLD_SHARE * $kept) || $sigsGone) && empty($opts['force'])) {
+        $actions[] = ['op' => 'hold', 'kind' => 'map', 'key' => 'share', 'count' => $newRemovals];
+        foreach ($second as $a) $actions[] = $a;
+    } else {
+        foreach (array_merge($first, $second) as $a) $actions[] = $a;
     }
     // Deletes last: a signature that becomes part of a hole is taken over (adopt) before its old mapping is looked at
     usort($actions, function ($x, $y) {
-        $order = ['forget' => 0, 'dismiss' => 0, 'adopt' => 1, 'update' => 2, 'create' => 3, 'delete' => 4];
+        $order = ['forget' => 0, 'dismiss' => 0, 'seen' => 0, 'miss' => 0, 'hold' => 0, 'adopt' => 1, 'update' => 2, 'create' => 3, 'delete' => 4];
         return $order[$x['op']] - $order[$y['op']];
     });
     return $actions;

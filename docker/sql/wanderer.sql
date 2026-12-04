@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS `fork_wanderer_objects` (
       `origin` varchar(8) NOT NULL DEFAULT 'created',
       `quiet` tinyint(1) NOT NULL DEFAULT 0,
       `dismissed` tinyint(1) NOT NULL DEFAULT 0,
+      `missing` tinyint unsigned NOT NULL DEFAULT 0,
       `state` text NOT NULL,
       `updatedAt` datetime NOT NULL,
       PRIMARY KEY (`maskID`, `kind`, `wandererKey`)

@@ -159,7 +159,55 @@ $f2['signatures'][] = ['id' => 'new-relic', 'solar_system_id' => 31002238, 'eve_
 $m2 = wanderer_model($s2, $g2, $t2, 'Otherworld Chain');
 $plan = wanderer_plan($m2, $mapping, $tw2);
 $got = array_map(function ($a) { return $a['op'] . ':' . $a['kind'] . ':' . $a['key'] . (isset($a['fields']) ? ':' . implode(',', $a['fields']) : ''); }, $plan);
-check('changes', $got, ['update:hole:c0000000-0000-4000-8000-000000000001:life,eol', 'create:sig:new-relic', 'delete:hole:c0000000-0000-4000-8000-000000000002']);
+check('changes (gone once: only missed)', $got, ['miss:hole:c0000000-0000-4000-8000-000000000002', 'update:hole:c0000000-0000-4000-8000-000000000001:life,eol', 'create:sig:new-relic']);
+$mappingMissed = $mapping;
+$mappingMissed['hole:c0000000-0000-4000-8000-000000000002']['missing'] = 1;
+$got = array_map(function ($a) { return $a['op'] . ':' . $a['key']; }, wanderer_plan($m2, $mappingMissed, $tw2));
+check('gone twice in a row: deleted', in_array('delete:c0000000-0000-4000-8000-000000000002', $got, true), true);
+$got = array_map(function ($a) { return $a['op'] . ':' . $a['key']; }, wanderer_plan($m, $mappingMissed, $tw2));
+check('back again: seen, nothing removed', $got, ['seen:c0000000-0000-4000-8000-000000000002']);
+
+// Broken answers never remove anything: no systems at all (Wanderer answers [] on its own database errors)
+$none = wanderer_model(['data' => ['systems' => [], 'connections' => []]], ['data' => []], ['data' => []], 'Otherworld Chain');
+$plan = wanderer_plan($none, $mappingMissed, $tw2);
+check('no systems: hold, nothing removed or missed', array_map(function ($a) { return $a['op'] . ':' . $a['key']; }, $plan), ['hold:empty']);
+check('no systems: even with Sync now', array_map(function ($a) { return $a['op']; }, wanderer_plan($none, $mappingMissed, $tw2, ['force' => true])), ['hold']);
+// No signatures while systems are fine: the signature objects are held
+$nosigs = wanderer_model($sys, ['data' => []], $structs, 'Otherworld Chain');
+$ops = array_map(function ($a) { return $a['op']; }, wanderer_plan($nosigs, $mapping, $tw2));
+check('no signatures: hold', [in_array('hold', $ops, true), in_array('miss', $ops, true), in_array('delete', $ops, true)], [true, false, false]);
+check('no signatures, Sync now: missed (removed next time)', in_array('miss', array_map(function ($a) { return $a['op']; }, wanderer_plan($nosigs, $mapping, $tw2, ['force' => true])), true), true);
+// A big share gone at once (here 6 extra synced sites Wanderer no longer has): held unless Sync now
+$big = $mapping;
+$twBig = $tw2;
+for ($i = 0; $i < 6; $i++) {
+    $twBig['sigs'][700 + $i] = ['id' => 700 + $i, 'signatureID' => 'big' . (100 + $i), 'systemID' => 31002238, 'type' => 'data'];
+    $big['sig:gone-' . $i] = ['kind' => 'sig', 'key' => 'gone-' . $i, 'ids' => [700 + $i], 'origin' => 'created', 'quiet' => false, 'dismissed' => false, 'missing' => 0,
+        'state' => ['sig' => 'big' . (100 + $i), 'type' => 'data', 'name' => null, 'lifeLength' => WANDERER_SITE_LIFE]];
+}
+$plan = wanderer_plan($m, $big, $twBig);
+check('big share: hold', array_map(function ($a) { return $a['op'] . ':' . $a['key'] . ':' . ($a['count'] ?? ''); }, $plan), ['hold:share:6']);
+check('big share, Sync now: missed', array_count_values(array_map(function ($a) { return $a['op']; }, wanderer_plan($m, $big, $twBig, ['force' => true]))), ['miss' => 6]);
+$bigMissed = $big;
+foreach ($bigMissed as $k => &$row) if (strpos($k, 'sig:gone-') === 0) $row['missing'] = 1;
+unset($row);
+check('big share confirmed: deleted next run', array_count_values(array_map(function ($a) { return $a['op']; }, wanderer_plan($m, $bigMissed, $twBig))), ['delete' => 6]);
+
+// A synced hole side gets a signature ID a scout already scanned there as a plain signature: that one is taken over
+$f7 = $f;
+$f7['signatures'][] = ['id' => 'far-side', 'solar_system_id' => 30002537, 'eve_id' => 'ZZZ-999', 'name' => null, 'type' => 'K162', 'linked_system_id' => 31000376,
+    'kind' => 'Cosmic Signature', 'group' => 'Wormhole', 'custom_info' => null, 'deleted' => false, 'inserted_at' => gmdate('Y-m-d\TH:i:s\Z')];
+[$s7, $g7, $t7] = snapshot($f7);
+$tw7 = $tw2;
+$tw7['sigs'][900] = ['id' => 900, 'signatureID' => 'zzz999', 'systemID' => 30002537, 'type' => 'unknown'];
+$upd = array_values(array_filter(wanderer_plan(wanderer_model($s7, $g7, $t7, 'Otherworld Chain'), $mapping, $tw7), function ($a) { return $a['op'] === 'update'; }));
+check('far side: plain sig absorbed', [count($upd), $upd[0]['key'] ?? null, $upd[0]['absorb'] ?? null], [1, 'c0000000-0000-4000-8000-000000000002', ['b' => 900]]);
+
+// Thera is a real system
+$f8 = $f;
+$f8['signatures'][6]['custom_info'] = '{"k162Type":"thera"}';
+[$s8, $g8, $t8] = snapshot($f8);
+check('whsig to Thera', wanderer_model($s8, $g8, $t8)['whsigs']['51000000-0000-4000-8000-000000000007']['state']['dest'], 31000005);
 
 // Someone deleted a synced signature in Tripwire: dismissed once, then left alone (not created again)
 $tw3 = $tw2;
@@ -174,7 +222,9 @@ $f4 = $f;
 foreach ($f4['signatures'] as &$sg) if ($sg['id'] === $siteKey) $sg['deleted'] = true;
 unset($sg);
 [$s4, $g4, $t4] = snapshot($f4);
-check('dismissed and gone from Wanderer: forgotten', array_map(function ($a) { return $a['op']; }, wanderer_plan(wanderer_model($s4, $g4, $t4, 'Otherworld Chain'), $mapping3, $tw3)), ['forget']);
+check('dismissed and gone from Wanderer: missed once', array_map(function ($a) { return $a['op']; }, wanderer_plan(wanderer_model($s4, $g4, $t4, 'Otherworld Chain'), $mapping3, $tw3)), ['miss']);
+$mapping3['sig:' . $siteKey]['missing'] = 1;
+check('dismissed and gone twice: forgotten', array_map(function ($a) { return $a['op']; }, wanderer_plan(wanderer_model($s4, $g4, $t4, 'Otherworld Chain'), $mapping3, $tw3)), ['forget']);
 
 // A user edited the synced note: the sync leaves it (dismiss), never deletes it
 $tw5 = $tw2;
@@ -249,6 +299,11 @@ check('sse events', array_map(function ($e) { return [$e['event'], $e['id'], $e[
 check('sse rest kept', $buf, 'event: conn');
 $buf .= "ection_removed\ndata: x\ndata: y\n\n";
 check('sse multi-line data', wanderer_sse_parse($buf)[0]['data'] ?? null, "x\ny");
+$buf = "event: a\r\ndata: 1\r";   // \r\n split between two chunks: no early end of the frame
+check('sse split CRLF: nothing yet', wanderer_sse_parse($buf), []);
+$buf .= "\nid: 01JWSPLIT00\r\n\r\n";
+check('sse split CRLF: one whole event', array_map(function ($e) { return [$e['event'], $e['id'], $e['data']]; }, wanderer_sse_parse($buf)), [['a', '01JWSPLIT00', '1']]);
+check('sse not available', wanderer_sse_refusal(403, '{"error":"Server-Sent Events not available","code":"SSE_NOT_AVAILABLE"}')['retry'], WANDERER_SSE_UNAVAILABLE);
 check('sse 402', wanderer_sse_refusal(402, '{"code":"SUBSCRIPTION_REQUIRED"}')['unavailable'], true);
 check('sse disabled for map', wanderer_sse_refusal(403, '{"error":"x","code":"SSE_DISABLED_FOR_MAP","status":403}')['status'], 'Live updates are turned off for this map in Wanderer');
 check('sse old server', wanderer_sse_refusal(404, 'Not Found')['unavailable'], true);

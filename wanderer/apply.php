@@ -24,14 +24,14 @@ function wanderer_as_sync(PDO $db, $maskID, callable $fn) {
 
 /** Mapping rows of a mask: "kind:key" => [kind, key, ids, origin, quiet, state, dismissed] */
 function wanderer_mapping(PDO $db, $maskID) {
-    $stmt = $db->prepare('SELECT kind, wandererKey, ids, origin, quiet, dismissed, state FROM fork_wanderer_objects WHERE maskID = ?');
+    $stmt = $db->prepare('SELECT kind, wandererKey, ids, origin, quiet, dismissed, missing, state FROM fork_wanderer_objects WHERE maskID = ?');
     $stmt->execute([(string) $maskID]);
     $out = [];
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
         $state = json_decode((string) $r['state'], true);
         $out[$r['kind'] . ':' . $r['wandererKey']] = ['kind' => $r['kind'], 'key' => $r['wandererKey'],
             'ids' => array_map('intval', array_filter(explode(',', (string) $r['ids']), 'strlen')), 'origin' => $r['origin'],
-            'quiet' => (bool) $r['quiet'], 'dismissed' => (bool) $r['dismissed'], 'state' => is_array($state) ? $state : null];
+            'quiet' => (bool) $r['quiet'], 'dismissed' => (bool) $r['dismissed'], 'missing' => (int) $r['missing'], 'state' => is_array($state) ? $state : null];
     }
     return $out;
 }
@@ -69,7 +69,7 @@ function wanderer_tw_state(PDO $db, $maskID, array $mapping) {
 function wanderer_save_mapping(PDO $db, $maskID, $kind, $key, array $ids, $origin, $quiet, array $state, $dismissed = false) {
     $db->prepare('INSERT INTO fork_wanderer_objects (maskID, kind, wandererKey, ids, origin, quiet, dismissed, state, updatedAt)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP())
-            ON DUPLICATE KEY UPDATE ids = VALUES(ids), origin = VALUES(origin), quiet = VALUES(quiet), dismissed = VALUES(dismissed), state = VALUES(state), updatedAt = VALUES(updatedAt)')
+            ON DUPLICATE KEY UPDATE ids = VALUES(ids), origin = VALUES(origin), quiet = VALUES(quiet), dismissed = VALUES(dismissed), state = VALUES(state), missing = 0, updatedAt = VALUES(updatedAt)')
         ->execute([(string) $maskID, $kind, (string) $key, implode(',', array_map('intval', $ids)), $origin, $quiet ? 1 : 0, $dismissed ? 1 : 0, json_encode($state)]);
 }
 
@@ -125,8 +125,10 @@ function wanderer_write_hole(PDO $db, $w, $sideA, $sideB, array $st, array $fiel
     if (isset($f['sigA']) && $st['sigA'] !== null && (!$fillOnly || wanderer_blank_sig($sideA->signatureID))) $sideA->signatureID = $st['sigA'];
     if (isset($f['sigB']) && $st['sigB'] !== null && (!$fillOnly || wanderer_blank_sig($sideB->signatureID))) $sideB->signatureID = $st['sigB'];
     if ($b !== null && (int) $sideB->systemID < 30000000) $sideB->systemID = (int) $b;
-    // A type Wanderer doesn't know (any more) leaves Tripwire's as it is
-    if ((isset($f['type']) || isset($f['parent'])) && $st['type'] !== null && (!$fillOnly || (wanderer_blank_type($w->type) && !wanderer_blank_type($st['type'])))) {
+    // A type Wanderer doesn't know (any more) leaves Tripwire's as it is, also a size-only one over a real type (Wanderer
+    // lost the signatures that carried it, e.g. an answer without signatures)
+    if ((isset($f['type']) || isset($f['parent'])) && $st['type'] !== null && !(wanderer_blank_type($st['type']) && !wanderer_blank_type($w->type))
+        && (!$fillOnly || wanderer_blank_type($w->type))) {
         $w->type = $st['type'];
         if ($st['parent'] !== null) $w->parent = ($st['parent'] === 'initial') === $aIsInitial ? 'initial' : 'secondary';
     }
@@ -184,7 +186,8 @@ function wanderer_sig_to_hole(PDO $db, $sig, $otherSystem, $otherSig, array $st,
  * ['created' => n, 'adopted' => n, 'updated' => n, 'removed' => n, 'kept' => n, 'errors' => n, 'byKind' => [...]].
  */
 function wanderer_apply(PDO $db, $maskID, array $actions, $quiet = false, $mapName = '') {
-    $counts = ['created' => 0, 'adopted' => 0, 'updated' => 0, 'removed' => 0, 'dismissed' => 0, 'errors' => 0, 'byKind' => []];
+    $counts = ['created' => 0, 'adopted' => 0, 'updated' => 0, 'removed' => 0, 'dismissed' => 0, 'errors' => 0, 'missing' => 0, 'held' => null, 'byKind' => []];
+    foreach ($actions as $a) if ($a['op'] === 'hold') $counts['held'] = ['why' => $a['key'], 'count' => (int) $a['count']];
     $bump = function ($op, $kind) use (&$counts) {
         $counts[$op]++;
         $counts['byKind'][$kind][$op] = ($counts['byKind'][$kind][$op] ?? 0) + 1;
@@ -194,6 +197,7 @@ function wanderer_apply(PDO $db, $maskID, array $actions, $quiet = false, $mapNa
             try {
                 $r = wanderer_apply_one($db, $maskID, $a, $quiet);
                 if ($r === 'removed' || $r === 'created' || $r === 'adopted' || $r === 'updated' || $r === 'dismissed') $bump($r, $a['kind']);
+                elseif ($r === 'missing') $counts['missing']++;
             } catch (Throwable $e) {
                 $counts['errors']++;
                 wanderer_log('mask ' . $maskID . ': ' . $a['op'] . ' ' . $a['kind'] . ' ' . $a['key'] . ' failed: ' . $e->getMessage());
@@ -210,6 +214,15 @@ function wanderer_apply_one(PDO $db, $maskID, array $a, $quiet) {
     $obj = $a['obj'] ?? null;
     $st = $obj['state'] ?? null;
     switch ($a['op']) {
+        case 'hold':
+            return 'skipped';
+        case 'seen':
+            $db->prepare('UPDATE fork_wanderer_objects SET missing = 0 WHERE maskID = ? AND kind = ? AND wandererKey = ?')->execute([(string) $maskID, $kind, (string) $key]);
+            return 'seen';
+        case 'miss':
+            // first snapshot without it: removed only if the next one lacks it too
+            $db->prepare('UPDATE fork_wanderer_objects SET missing = missing + 1 WHERE maskID = ? AND kind = ? AND wandererKey = ?')->execute([(string) $maskID, $kind, (string) $key]);
+            return 'missing';
         case 'forget':
             wanderer_forget_mapping($db, $maskID, $kind, $key);
             return 'forgotten';
@@ -243,7 +256,7 @@ function wanderer_apply_one(PDO $db, $maskID, array $a, $quiet) {
             return 'adopted';
         case 'update':
             $row = $a['row'];
-            $ids = wanderer_update_object($db, $maskID, $row, $obj, $a['fields']);
+            $ids = wanderer_update_object($db, $maskID, $row, $obj, $a['fields'], $a['absorb'] ?? []);
             wanderer_save_mapping($db, $maskID, $kind, $key, $ids ?: $row['ids'], $row['origin'], $row['quiet'], $st);
             return 'updated';
     }
@@ -334,7 +347,7 @@ function wanderer_adopt_object(PDO $db, $maskID, $kind, array $obj, array $targe
 }
 
 /** A Wanderer object changed: writes the fields that changed in Wanderer since the last sync */
-function wanderer_update_object(PDO $db, $maskID, array $row, array $obj, array $fields) {
+function wanderer_update_object(PDO $db, $maskID, array $row, array $obj, array $fields, array $absorb = []) {
     $st = $obj['state'];
     $ids = $row['ids'];
     if ($row['kind'] === 'hole' || $row['kind'] === 'whsig') {
@@ -342,6 +355,12 @@ function wanderer_update_object(PDO $db, $maskID, array $row, array $obj, array 
         $sideA = wanderer_sig_fetch($db, $ids[1] ?? 0);
         $sideB = wanderer_sig_fetch($db, $ids[2] ?? 0);
         if (!$w || !$sideA || !$sideB) return null;
+        foreach ($absorb as $side => $plainID) {
+            $old = $side === 'a' ? $sideA : $sideB;
+            $new = wanderer_take_side($db, $w, $old, $plainID);
+            if ($new === null) continue;
+            if ($side === 'a') { $sideA = $new; $ids[1] = (int) $new->id; } else { $sideB = $new; $ids[2] = (int) $new->id; }
+        }
         if ($row['kind'] === 'whsig') {
             $map = ['sig' => 'sigA'];
             $fields = array_map(function ($f) use ($map) { return $map[$f] ?? $f; }, $fields);
@@ -368,6 +387,22 @@ function wanderer_update_object(PDO $db, $maskID, array $row, array $obj, array 
     }
     if ($row['kind'] === 'structure') return wanderer_structure_write($db, $maskID, (int) $ids[0], $obj, false, $fields);
     return $ids;
+}
+
+/** A user's plain signature (same ID, same system) becomes the hole's side $old: the wormhole points at it, it takes the
+ *  side's life times (both sides of a hole share them), and the old side row goes. Returns the new side, or null. */
+function wanderer_take_side(PDO $db, $w, $old, $plainID) {
+    $plain = wanderer_sig_fetch($db, $plainID);
+    if (!$plain || (int) $plain->systemID !== (int) $old->systemID || (string) $plain->maskID !== (string) $old->maskID) return null;
+    $col = (int) $w->initialID === (int) $old->id ? 'initialID' : 'secondaryID';
+    $db->prepare("UPDATE wormholes SET $col = ? WHERE id = ? AND maskID = ?")->execute([(int) $plain->id, (int) $w->id, (string) $w->maskID]);
+    $w->$col = (int) $plain->id;
+    $plain->type = 'wormhole';
+    $plain->lifeTime = $old->lifeTime;
+    $plain->lifeLength = $old->lifeLength;
+    $plain->lifeLeft = $old->lifeLeft;
+    removeSignature($old, $db);
+    return $plain;
 }
 
 /** Gone from Wanderer */

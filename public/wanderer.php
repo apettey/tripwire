@@ -54,6 +54,17 @@ session_write_close();
 $actor = array('id' => $characterID, 'name' => $characterName);
 $method = $_SERVER['REQUEST_METHOD'];
 
+/** The mask's sync lock (the one wanderer_sync_mask holds while it runs): true when this request got it */
+function wanderer_lock(PDO $db, $mask, $wait) {
+	$lock = $db->prepare('SELECT GET_LOCK(CONCAT(LEFT(DATABASE(), 40), ".", ?), ?)');
+	$lock->execute(array('wanderer.' . $mask, (int) $wait));
+	return (int) $lock->fetchColumn() === 1;
+}
+
+function wanderer_unlock(PDO $db, $mask) {
+	$db->prepare('SELECT RELEASE_LOCK(CONCAT(LEFT(DATABASE(), 40), ".", ?))')->execute(array('wanderer.' . $mask));
+}
+
 function wanderer_answer(PDO $db, $mask, $csrf, $extra = array()) {
 	$row = wanderer_map_row($db, $mask);
 	echo json_encode($extra + array(
@@ -125,8 +136,13 @@ try {
 		$live = !isset($input['live']) || !empty($input['live']) ? 1 : 0;
 		$sealed = wanderer_seal($newToken);
 		$hint = wanderer_token_hint($newToken);
-		if ($row && !$sameMap) {
-			// another map: what the old one imported stays (Tripwire data now) but is no longer the sync's
+		// A new link or another map: no run may be writing mappings meanwhile (it would leave rows of the old map behind,
+		// later taken for the sync's own). What the old map imported stays (Tripwire data now) but is no longer the sync's.
+		// (on an error the lock goes with the request's database connection)
+		$locked = false;
+		if (!$sameMap) {
+			if (!wanderer_lock($mysql, $mask, 10)) wanderer_fail(409, 'A sync is running: try again in a few seconds');
+			$locked = true;
 			$mysql->prepare('DELETE FROM fork_wanderer_objects WHERE maskID = ?')->execute(array($mask));
 		}
 		$mysql->prepare('INSERT INTO fork_wanderer_maps (maskID, baseUrl, mapSlug, token, tokenHint, intervalMin, enabled, live, createdBy, updatedBy, updatedAt, nextRunAt, requestedAt)
@@ -135,6 +151,7 @@ try {
 				intervalMin = VALUES(intervalMin), enabled = VALUES(enabled), live = VALUES(live), updatedBy = VALUES(updatedBy), updatedAt = VALUES(updatedAt),
 				failures = 0, lastError = \'\', nextRunAt = NULL, requestedAt = VALUES(requestedAt)' . ($sameMap ? '' : ', mapName = \'\', firstImportAt = NULL, lastEventID = \'\', lastCounts = NULL, mode = \'polling\', sseStatus = \'\''))
 			->execute(array($mask, $check['base'], $slug, $sealed, $hint, $interval, $enabled, $live, mb_substr($characterName, 0, 100), mb_substr($characterName, 0, 100), $enabled));
+		if ($locked) wanderer_unlock($mysql, $mask);
 		maskadmin_audit($mysql, $mask, $actor, 'wanderer', 0, '', ($row ? ($sameMap ? 'changed the link to ' : 'linked another map: ') : 'linked ') . preg_replace('~^https://~', '', $check['base']) . '/' . $slug
 			. ($enabled ? '' : ', paused'));
 		wanderer_answer($mysql, $mask, $csrf, array('saved' => true));
@@ -153,19 +170,19 @@ try {
 	if ($mode === 'disconnect') {
 		if (!$row) wanderer_fail(404, 'No Wanderer map is linked');
 		$remove = !empty($input['remove']);
-		// stop the worker first (it re-reads the links every 2 s and takes the mask's lock while it runs)
-		$mysql->prepare('UPDATE fork_wanderer_maps SET enabled = 0 WHERE maskID = ?')->execute(array($mask));
-		$lock = $mysql->prepare('SELECT GET_LOCK(CONCAT(LEFT(DATABASE(), 40), ".", ?), 20)');
-		$lock->execute(array('wanderer.' . $mask));
+		// the mask's lock first: a run in progress finishes before anything is removed, and none starts meanwhile (a run
+		// re-reads the link under the lock, so it won't write for a link that is gone)
+		if (!wanderer_lock($mysql, $mask, 15)) wanderer_fail(409, 'A sync is running: try again in a few seconds');
 		$removed = 0;
 		try {
+			$mysql->prepare('UPDATE fork_wanderer_maps SET enabled = 0 WHERE maskID = ?')->execute(array($mask));
 			if ($remove) $removed = wanderer_remove_created($mysql, $mask);
 			$mysql->prepare('DELETE FROM fork_wanderer_objects WHERE maskID = ?')->execute(array($mask));
 			$mysql->prepare('DELETE FROM fork_wanderer_maps WHERE maskID = ?')->execute(array($mask));
 			// the browsers drop the "W" marks with the next signature update: make there be one
 			$mysql->prepare('UPDATE signatures SET modifiedTime = NOW() WHERE maskID = ? ORDER BY modifiedTime DESC LIMIT 1')->execute(array($mask));
 		} finally {
-			$mysql->prepare('SELECT RELEASE_LOCK(CONCAT(LEFT(DATABASE(), 40), ".", ?))')->execute(array('wanderer.' . $mask));
+			wanderer_unlock($mysql, $mask);
 		}
 		maskadmin_audit($mysql, $mask, $actor, 'wanderer', 0, '', 'unlinked ' . $row['mapSlug'] . ($remove ? ', removed ' . $removed . ' synced object(s)' : ', kept the imported data'));
 		wanderer_answer($mysql, $mask, $csrf, array('disconnected' => true, 'removed' => $removed));

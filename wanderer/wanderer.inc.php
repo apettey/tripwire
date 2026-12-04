@@ -51,6 +51,7 @@ const WANDERER_DDL = [
       `origin` varchar(8) NOT NULL DEFAULT 'created',
       `quiet` tinyint(1) NOT NULL DEFAULT 0,
       `dismissed` tinyint(1) NOT NULL DEFAULT 0,
+      `missing` tinyint unsigned NOT NULL DEFAULT 0,
       `state` text NOT NULL,
       `updatedAt` datetime NOT NULL,
       PRIMARY KEY (`maskID`, `kind`, `wandererKey`)
@@ -62,6 +63,8 @@ const WANDERER_DEFAULT_URL = 'https://wanderer.ltd';
 const WANDERER_ACTOR = 'Wanderer sync';   // author name of every synced change (character id 0, as Tripwire's own clean-ups)
 const WANDERER_LIVE_RECONCILE = 900;      // with the event stream up, a full snapshot at least this often (s)
 const WANDERER_DEBOUNCE = 5;              // an event triggers a snapshot this many seconds later (more events: still one)
+const WANDERER_EVENT_GAP = 30;             // event snapshots of a mask at most this often (s)
+const WANDERER_RUN_BUDGET = 25;            // a run skips its optional requests after this long (s); each request has a 10 s timeout
 const WANDERER_MAX_BACKOFF = 1800;        // failing maps are retried at most this far apart (s)
 
 /** Setting from config.php / the environment ('' when unset) */
@@ -109,6 +112,10 @@ function wanderer_ensure_schema(PDO $db) {
     static $done = false;
     if ($done) return;
     foreach (WANDERER_DDL as $ddl) $db->exec($ddl);
+    // added after the first version: snapshots in a row an object was missing from (removal needs two)
+    if (!$db->query("SHOW COLUMNS FROM fork_wanderer_objects LIKE 'missing'")->fetch()) {
+        $db->exec('ALTER TABLE fork_wanderer_objects ADD COLUMN `missing` tinyint unsigned NOT NULL DEFAULT 0 AFTER `dismissed`');
+    }
     $done = true;
 }
 

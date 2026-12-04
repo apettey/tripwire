@@ -47,13 +47,17 @@ function linkRow(PDO $db, $mask) { return q($db, 'SELECT * FROM fork_wanderer_ma
 // The fake map, served through the transport hook
 $F = fixture();
 $apiStatus = 200;
+$broken = '';   // '' | 'badsigs' ({} for signatures) | 'nosystems' | 'nosigs' ([] for signatures)
 wanderer_resolver(function ($host) { return ['203.0.113.20']; });
-wanderer_transport(function ($url, $headers, $pin) use (&$F, &$apiStatus) {
+wanderer_transport(function ($url, $headers, $pin) use (&$F, &$apiStatus, &$broken) {
     if (!in_array('Authorization: Bearer ' . $F['token'], $headers, true)) return [401, '{"error":"Unauthorized (invalid token for map)"}', null];
     if ($apiStatus !== 200) return [$apiStatus, $apiStatus === 401 ? 'Unauthorized (map subscription not active)' : '{}', null];
     $visible = array_values(array_filter($F['systems'], function ($s) { return $s['visible']; }));
     $on = array_column($visible, 'solar_system_id');
     $path = parse_url($url, PHP_URL_PATH);
+    if ($broken === 'nosystems' && substr($path, -8) === '/systems') return [200, '{"data":{"systems":[],"connections":[]}}', null];
+    if ($broken === 'badsigs' && substr($path, -11) === '/signatures') return [200, '{}', null];
+    if ($broken === 'nosigs' && substr($path, -11) === '/signatures') return [200, '{"data":[]}', null];
     if (substr($path, -8) === '/systems') return [200, json_encode(['data' => ['systems' => $visible, 'connections' => $F['connections']]]), null];
     if (substr($path, -11) === '/signatures') return [200, json_encode(['data' => array_values(array_filter($F['signatures'], function ($s) use ($on) { return !$s['deleted'] && in_array($s['solar_system_id'], $on, true); }))]), null];
     if (substr($path, -11) === '/structures') return [200, json_encode(['data' => $F['structures']]), null];
@@ -144,7 +148,9 @@ try {
     $F['signatures'][] = ['id' => 'new-relic', 'solar_system_id' => 31002238, 'eve_id' => 'REL-555', 'name' => 'Ruined Sansha Temple', 'type' => null, 'linked_system_id' => null,
         'kind' => 'Cosmic Signature', 'group' => 'Relic Site', 'custom_info' => null, 'deleted' => false, 'inserted_at' => gmdate('Y-m-d\TH:i:s\Z')];
     $r = wanderer_sync_mask($db, linkRow($db, $mask), 'event');
-    check('changes run', [$r['counts']['created'], $r['counts']['updated'], $r['counts']['removed']], [1, 1, 1]);
+    check('changes run (hole 2 missed once, kept)', [$r['counts']['created'], $r['counts']['updated'], $r['counts']['removed'], $r['counts']['missing'], sig($db, $mask, 'low111') !== null], [1, 1, 0, 1, true]);
+    $r = wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
+    check('next run: hole 2 removed', [$r['counts']['removed'], $r['counts']['missing']], [1, 0]);
     check('hole 1 now EOL', holeOf($db, (int) $abc['id'])['life'], 'critical');
     check('EOL life left about 1 h', abs(strtotime(sig($db, $mask, 'abc123')['lifeLeft']) - (time() + 3600)) < 120, true);
     check('relic added', [sig($db, $mask, 'rel555')['type'] ?? null, sig($db, $mask, 'rel555')['name'] ?? null], ['relic', 'Ruined Sansha Temple']);
@@ -163,6 +169,52 @@ try {
     $db->prepare('UPDATE signatures SET name = "My own name" WHERE id = ?')->execute([(int) sig($db, $mask, 'rel555')['id']]);
     wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
     check('user edit kept', sig($db, $mask, 'rel555')['name'], 'My own name');
+
+    // ---- broken answers never remove anything ----
+    $countAll = function () use ($db, $mask) { return (int) q($db, 'SELECT COUNT(*) n FROM signatures WHERE maskID = ?', [$mask])[0]['n']; };
+    $all = $countAll();
+    $broken = 'badsigs';
+    $r = wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
+    check('signatures not a list: failed run', [$r['ok'], linkRow($db, $mask)['lastError'], $countAll()], [false, 'Signatures: the answer has no signature list', $all]);
+    $broken = 'nosystems';
+    for ($i = 0; $i < 2; $i++) $r = wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
+    check('no systems twice: nothing removed', [$r['ok'], $r['counts']['removed'], $r['counts']['missing'], $countAll(), strpos(linkRow($db, $mask)['lastError'], 'Wanderer returned no systems') === 0], [true, 0, 0, $all, true]);
+    $broken = 'nosigs';
+    for ($i = 0; $i < 2; $i++) $r = wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
+    check('no signatures twice: nothing removed', [$r['counts']['removed'], $r['counts']['missing'], $countAll(), strpos(linkRow($db, $mask)['lastError'], 'Wanderer returned much less') === 0], [0, 0, $all, true]);
+    check('hole types kept without signatures', holeOf($db, (int) $abc['id'])['type'], 'D383');
+    $broken = '';
+    $r = wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
+    check('good answer again: all there, no problem', [$r['counts']['removed'], $countAll(), linkRow($db, $mask)['lastError'], holeOf($db, (int) $abc['id'])['type']], [0, $all, '', 'D383']);
+
+    // ---- "Sync now" survives a busy mask; a run never writes for a link that changed ----
+    $db->prepare('UPDATE fork_wanderer_maps SET requestedAt = UTC_TIMESTAMP() WHERE maskID = ?')->execute([$mask]);
+    $other = connect();
+    $other->query("SELECT GET_LOCK(CONCAT(LEFT(DATABASE(), 40), '.wanderer.$mask'), 0)");
+    $r = wanderer_sync_mask($db, linkRow($db, $mask), 'requested');
+    check('busy: Sync now kept', [$r['ok'], !empty($r['busy']), linkRow($db, $mask)['requestedAt'] !== null], [false, true, true]);
+    $other->query("SELECT RELEASE_LOCK(CONCAT(LEFT(DATABASE(), 40), '.wanderer.$mask'))");
+    $r = wanderer_sync_mask($db, linkRow($db, $mask), 'requested');
+    check('runs: Sync now done', [$r['ok'], linkRow($db, $mask)['requestedAt']], [true, null]);
+    $stale = linkRow($db, $mask);
+    $db->prepare('UPDATE fork_wanderer_maps SET mapSlug = "another-map" WHERE maskID = ?')->execute([$mask]);
+    $before = q($db, 'SELECT COUNT(*) n, MAX(updatedAt) t FROM fork_wanderer_objects WHERE maskID = ?', [$mask])[0];
+    $r = wanderer_sync_mask($db, $stale, 'interval');
+    check('link changed meanwhile: no run', [$r['ok'], !empty($r['busy']), q($db, 'SELECT COUNT(*) n, MAX(updatedAt) t FROM fork_wanderer_objects WHERE maskID = ?', [$mask])[0]], [false, true, $before]);
+    $db->prepare('UPDATE fork_wanderer_maps SET mapSlug = "otherworld-chain" WHERE maskID = ?')->execute([$mask]);
+
+    // ---- a scout's plain signature becomes the far side of a synced hole (no second row with that ID) ----
+    $ins->execute(['zzz999', 31000007, 'unknown', null, $mask]);
+    $scouted = (int) $db->lastInsertId();
+    foreach ($F['signatures'] as &$sg) if ($sg['eve_id'] === 'DEF-456') $sg['linked_system_id'] = 31000007;
+    unset($sg);
+    $F['signatures'][] = ['id' => 'far-def', 'solar_system_id' => 31000007, 'eve_id' => 'ZZZ-999', 'name' => null, 'type' => 'K162', 'linked_system_id' => 31002238,
+        'kind' => 'Cosmic Signature', 'group' => 'Wormhole', 'custom_info' => null, 'deleted' => false, 'inserted_at' => gmdate('Y-m-d\TH:i:s\Z')];
+    $r = wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
+    $bareNow = q($db, 'SELECT * FROM wormholes WHERE id = ?', [$bareHole])[0];
+    check('plain sig absorbed as the far side', [$r['counts']['errors'], count(q($db, 'SELECT id FROM signatures WHERE maskID = ? AND signatureID = "zzz999"', [$mask])),
+        in_array($scouted, [(int) $bareNow['initialID'], (int) $bareNow['secondaryID']], true), q($db, 'SELECT id FROM signatures WHERE id = ?', [$bareB]), sig($db, $mask, 'zzz999')['type']],
+        [0, 1, true, [], 'wormhole']);
 
     // ---- failures: plain words, backoff, other data untouched ----
     $apiStatus = 401;
