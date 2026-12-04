@@ -1,6 +1,16 @@
 {
   "features": [
     {
+      "pr": 201,
+      "date": "2026-12-04",
+      "title": "Region tag on every wormhole system",
+      "description": "Every wormhole system on the chain map now shows its region after its name, for example R04 or R10, so you can see which holes share a region. Home's region keeps its coloured tag; other regions get a grey one. Hover a tag to light up every system of that region and see its name.\n\nTurn it off in Settings > Map Markers > WH regions.",
+      "images": [
+        { "src": "whats-new/img/pr-201-wormhole-regions.png", "caption": "Grey R10, R04 and R22 tags next to home's teal R09 group" },
+        { "src": "whats-new/img/pr-201-wormhole-regions-settings.png", "caption": "Settings > Map Markers > WH regions" }
+      ]
+    },
+    {
       "pr": 198,
       "date": "2026-12-04",
       "title": "Favourites: jump markers name the hole",

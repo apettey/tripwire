@@ -84,7 +84,7 @@
     { "id": "homeRegion", "title": "Home region marker", "section": "markers", "prs": [111], "settingsKey": "homeRegion",
       "stage": "core", "audience": "all", "kind": "passive", "commands": [], "panels": [], "use": [],
       "exposed": "#chainMap .home-region-mark:not(.home-region-other) .home-region-sr" },
-    { "id": "wormholeRegion", "title": "Wormhole region tags", "section": "markers", "prs": [], "settingsKey": "wormholeRegion",
+    { "id": "wormholeRegion", "title": "Wormhole region tags", "section": "markers", "prs": [201], "settingsKey": "wormholeRegion",
       "stage": "core", "audience": "all", "kind": "passive", "commands": [], "panels": [], "use": [], "exposed": "#chainMap .home-region-other .home-region-sr",
       "success": "kept on by >=80% of active users at day 28; turned off by <15%" },
 
