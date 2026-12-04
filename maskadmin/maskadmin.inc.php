@@ -73,7 +73,7 @@ const MASKADMIN_DEFAULTS_MAX_KEYS = 40;
 // with a `key`). The browser has the same list (maskDefaults.ALLOWED); a mocha test keeps both equal to the keys the rows use.
 const MASKADMIN_DEFAULTS_ALLOW = ['autoMass', 'chainAlerts', 'chainKillFeed', 'commandPalette', 'desktopNotify', 'environmentTags', 'favouritesCompact', 'favouritesRouteStrip', 'fightNow', 'fleetMass', 'highsecRegion', 'holeNaming', 'homeRegion', 'intelScans', 'jumpReturn', 'jumpSigPrompt',
     'killReporting', 'killTags', 'lifeStates', 'lootBuyers', 'mapLegend', 'mapTargets', 'pastePreview', 'preserveMass', 'rageRolling', 'holeRollStats', 'regionMap', 'returnSigPaste', 'rollPlan', 'rolling', 'rollingCalc', 'routeHoleFilters', 'sigAge', 'sigInline', 'sigAnomalies', 'sigExpiry', 'siteValues', 'campaignTags', 'sizeTags', 'skyhooksPanel', 'smartNotes',
-    'soundMute', 'stagingScan', 'structures', 'systemKillFeed', 'systemResidents', 'systemThreat', 'theraRoute', 'watchlist'];
+    'soundMute', 'stagingScan', 'structures', 'systemKillFeed', 'systemResidents', 'systemThreat', 'theraRoute', 'watchlist', 'wormholeRegion'];
 
 function maskadmin_ensure_schema(PDO $db) {
     foreach (MASKADMIN_DDL as $ddl) $db->exec($ddl);

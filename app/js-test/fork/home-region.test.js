@@ -188,8 +188,8 @@ describe('Home region tag', () => {
 		it('tags home and same-region nodes, not other regions, unknown systems or destinations', () => {
 			const r = homeRegion.decorate(build(), HOME, appData.systems, appData.regions, 'amber');
 			assert.deepEqual(tagged(r), [1, 2, 4, 7]);
-			assert.ok(f(r, 1).indexOf("home-region-c-amber home-region-home' data-tooltip='C-R00009 · home&amp;#39;s region · 3 systems on the chain'>R09") >= 0, f(r, 1));
-			assert.ok(f(r, 2).indexOf("home-region-c-amber' data-tooltip='C-R00009 · same region as home · 3 systems on the chain'>R09") >= 0, f(r, 2));
+			assert.ok(f(r, 1).indexOf("home-region-c-amber home-region-home' data-tooltip='C-R00009 · home&amp;#39;s region · 3 systems on the chain' data-region='11000009'>R09") >= 0, f(r, 1));
+			assert.ok(f(r, 2).indexOf("home-region-c-amber' data-tooltip='C-R00009 · same region as home · 3 systems on the chain' data-region='11000009'>R09") >= 0, f(r, 2));
 			assert.ok(f(r, 7).indexOf('home-region-home') >= 0);
 		});
 		it('home alone: tag without a count', () => {
@@ -240,10 +240,122 @@ describe('Home region tag', () => {
 			global.options.homeRegion = { color: 'pink' };
 			assert.ok(fake.nodes().map.rows[1].c[0].f.indexOf('home-region-c-pink') >= 0);
 			global.options.chain.active = 1;
+			assert.ok(fake.nodes().map.rows[1].c[0].f.indexOf('home-region-other') >= 0, 'no home: neutral tag');
+			global.options.wormholeRegion = { enabled: false };
 			assert.ok(!has(fake.nodes(), 1));
 			global.options.chain.active = 0;
 			global.options.homeRegion = { enabled: false, color: 'pink' };
 			assert.ok(!has(fake.nodes(), 0) && !has(fake.nodes(), 1));
+			global.options.wormholeRegion = { enabled: true };
+			const r = fake.nodes();
+			assert.ok(r.map.rows[0].c[0].f.indexOf('home-region-other') >= 0 && r.map.rows[1].c[0].f.indexOf('home-region-other') >= 0, 'home off: neutral tags');
+			assert.ok(r.map.rows[0].c[0].f.indexOf('home-region-c-') < 0 && r.map.rows[0].c[0].f.indexOf('home-region-home') < 0);
+		});
+	});
+	describe('wormhole regions (every J-space system)', () => {
+		const R04_A = 31000355;	// J164417, C2, region 11000004
+		const R04_B = 31000356;	// J125227, same region
+		const R22 = 31001765;	// J122728, C4
+		const nodeHtml = id => "<div data-nodeid='" + id + "' class='node '><h4 class='nodeSystem'>" + id + "</h4><h4 class='nodeType'>X</h4></div>";
+		const row = (v, parent, systemID, extra) => Object.assign({ c: [{ v: v, systemID: systemID, f: nodeHtml(systemID) }, { v: parent }] }, extra || {});
+		const build = () => ({ map: { rows: [
+			row(1, null, HOME),
+			row(2, 1, SAME_A),
+			row(3, 1, OTHER),
+			row(4, 3, R04_A),
+			row(5, 4, R04_B),
+			row(6, 4, R22),
+			row(7, 6, JITA),
+			row(8, 6, '2|1234'),
+			row(9, 5, R04_A),	// same system twice: counted once
+			row('dest-1', 4, R22, { destination: true }),
+			row(10, 4, R22, { destination: true }),
+			{ c: [{ v: 11, systemID: R22 }, { v: 1 }] }	// no markup
+		] } });
+		const f = (r, v) => r.map.rows.filter(x => x.c[0].v === v)[0].c[0].f;
+		const tags = (r, cls) => r.map.rows.filter(x => typeof x.c[0].f === 'string' && x.c[0].f.indexOf(cls) >= 0).map(x => x.c[0].v);
+		const count = (html, cls) => html.split(cls).length - 1;
+
+		it('uses real static data for the fixtures', () => {
+			assert.equal(appData.systems[R04_A].regionID, 11000004);
+			assert.equal(appData.systems[R04_B].regionID, 11000004);
+			assert.equal(appData.systems[R22].regionID, 11000022);
+			assert.equal(appData.systems[OTHER].regionID, 11000010);
+		});
+
+		it('wormholeEnabled: on without options or key, off only when explicitly false', () => {
+			assert.equal(homeRegion.wormholeEnabled(undefined), true);
+			assert.equal(homeRegion.wormholeEnabled({}), true);
+			assert.equal(homeRegion.wormholeEnabled({ wormholeRegion: {} }), true);
+			assert.equal(homeRegion.wormholeEnabled({ homeRegion: { enabled: false } }), true);
+			assert.equal(homeRegion.wormholeEnabled({ wormholeRegion: { enabled: false } }), false);
+		});
+
+		it('wormholeRegionID: J-space only', () => {
+			assert.equal(homeRegion.wormholeRegionID(R22, appData.systems), 11000022);
+			assert.equal(homeRegion.wormholeRegionID(JITA, appData.systems), null);
+			assert.equal(homeRegion.wormholeRegionID('2|1234', appData.systems), null);
+			assert.equal(homeRegion.wormholeRegionID(5, { 5: { class: 3 } }), null);
+			assert.equal(homeRegion.wormholeRegionID(null, appData.systems), null);
+		});
+
+		it('otherTooltip: wording, count only above one, code without a name', () => {
+			assert.equal(homeRegion.otherTooltip('A-R00004', 'R04', 2), 'A-R00004 · wormhole region · 2 systems on the chain');
+			assert.equal(homeRegion.otherTooltip('A-R00004', 'R04', 1), 'A-R00004 · wormhole region');
+			assert.equal(homeRegion.otherTooltip('', 'R22', 0), 'R22 · wormhole region');
+		});
+
+		it('neutral tag: grey class, no palette colour, data-region', () => {
+			const m = homeRegion.markerHtml('R04', 't', 'pink', false, 11000004, true);
+			assert.equal(m, "<span class='home-region-mark home-region-other' data-tooltip='t' data-region='11000004'>R04<span class='home-region-sr'>, t</span></span>");
+			assert.ok(homeRegion.markerHtml('R04', 't', 'teal', false, "1' onmouseover='x", true).indexOf('data-region') < 0);
+		});
+
+		it('home group unchanged, every other wormhole system neutral, k-space, unknown and destinations untouched', () => {
+			const r = homeRegion.decorate(build(), HOME, appData.systems, appData.regions, 'amber', true);
+			assert.deepEqual(tags(r, 'home-region-c-amber'), [1, 2]);
+			assert.deepEqual(tags(r, 'home-region-other'), [3, 4, 5, 6, 9]);
+			assert.ok(f(r, 1).indexOf("home-region-c-amber home-region-home' data-tooltip='C-R00009 · home&amp;#39;s region · 2 systems on the chain' data-region='11000009'>R09") >= 0, f(r, 1));
+			assert.ok(f(r, 2).indexOf("home-region-c-amber' data-tooltip='C-R00009 · same region as home · 2 systems on the chain'") >= 0, f(r, 2));
+			assert.ok(f(r, 4).indexOf("home-region-other' data-tooltip='" + appData.regions[11000004].name + " · wormhole region · 2 systems on the chain' data-region='11000004'>R04") >= 0, f(r, 4));
+			assert.ok(f(r, 6).indexOf("data-tooltip='" + appData.regions[11000022].name + " · wormhole region' data-region='11000022'>R22") >= 0, f(r, 6));
+			assert.ok(f(r, 3).indexOf("data-region='11000010'>R10") >= 0, f(r, 3));
+			r.map.rows.forEach(x => { if (typeof x.c[0].f === 'string') { assert.ok(count(x.c[0].f, "class='home-region-mark ") <= 1, x.c[0].f); } });
+			assert.equal(f(r, 'dest-1'), nodeHtml(R22));
+			assert.equal(f(r, 10), nodeHtml(R22));
+			assert.equal(f(r, 7), nodeHtml(JITA));
+			assert.equal(f(r, 8), nodeHtml('2|1234'));
+		});
+
+		it('option off: exactly the home-region tags', () => {
+			const off = homeRegion.decorate(build(), HOME, appData.systems, appData.regions, 'amber', false);
+			const undef = homeRegion.decorate(build(), HOME, appData.systems, appData.regions, 'amber');
+			assert.deepEqual(off, undef);
+			assert.deepEqual(tags(off, 'home-region-mark'), [1, 2]);
+			assert.deepEqual(tags(off, 'home-region-other'), []);
+		});
+
+		it('no home (home region off, all-systems tab, k-space home): every wormhole system neutral', () => {
+			[null, JITA, 999].forEach(home => {
+				const r = homeRegion.decorate(build(), home, appData.systems, appData.regions, 'amber', true);
+				assert.deepEqual(tags(r, 'home-region-other'), [1, 2, 3, 4, 5, 6, 9], String(home));
+				assert.deepEqual(tags(r, 'home-region-c-'), [], String(home));
+				assert.ok(f(r, 1).indexOf(" · wormhole region · 2 systems on the chain' data-region='11000009'>R09") >= 0, f(r, 1));
+			});
+		});
+
+		it('escapes region names twice in the tooltip, once in the screen reader text', () => {
+			const regions = { 11000022: { name: "<b>'R'</b>" } };
+			const r = homeRegion.decorate(build(), null, appData.systems, regions, 'teal', true);
+			assert.ok(f(r, 6).indexOf("data-tooltip='&amp;lt;b&amp;gt;&amp;#39;R&amp;#39;&amp;lt;/b&amp;gt; · wormhole region'") >= 0, f(r, 6));
+			assert.ok(f(r, 6).indexOf("<span class='home-region-sr'>, &lt;b&gt;&#39;R&#39;&lt;/b&gt; · wormhole region</span>") >= 0, f(r, 6));
+			assert.ok(f(r, 4).indexOf("data-tooltip='R04 · wormhole region · 2 systems on the chain'") >= 0, f(r, 4));
+		});
+
+		it('regionSelector: digits only', () => {
+			assert.equal(homeRegion.regionSelector(11000004), "#chainMap .home-region-mark[data-region='11000004']");
+			assert.equal(homeRegion.regionSelector('11000004'), "#chainMap .home-region-mark[data-region='11000004']");
+			[undefined, null, '', "1'] , *", 'abc'].forEach(v => assert.equal(homeRegion.regionSelector(v), null, String(v)));
 		});
 	});
 });
