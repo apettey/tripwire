@@ -5,6 +5,7 @@ Every change to this fork gets an entry here. See [AGENTS.md](../AGENTS.md) for 
 
 | Date | Feature | Summary |
 | --- | --- | --- |
+| 2026-12-04 | [Expanded README](2026-12-04-readme-expansion/README.md) | Root README explains the fork: features, Docker setup, configuration, privacy, development, layout, contributing, releases, bare metal, and who to contact now that the fork is maintained separately from upstream |
 | 2026-12-04 | [Favourites: jump markers name the hole](2026-12-04-favourites-strip-hole-name/README.md) | Wormhole jump markers on Favourites rows name the system by the chain map's hole name first ("A (J160650)"), not only its J-code |
 | 2026-12-03 | [Favourites: routes start at the selected system](2026-12-03-favourites-route-from-selected-system/README.md) | Favourites panel routes start at the system selected on the chain map instead of the tracked character (fallback when nothing is selected); Set destination in game still routes from the character |
 | 2026-12-03 | [Watchlist filters: Ping Discord and Play sound ticks](2026-12-03-watchlist-filter-discord-sound/README.md) | Per-filter "Ping Discord" and "Play sound" ticks in the watchlist filter editor (both on by default, mask-wide): off keeps the filter out of the Discord "Watchlist match" type (turning it back on re-baselines silently) or stops its new matches playing the sound; rows show "no Discord" / "no sound" |
