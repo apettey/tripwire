@@ -77,8 +77,9 @@ function wanderer_sync_mask(PDO $db, array $row, $reason = 'interval') {
             return ['ok' => false, 'error' => 'the link changed', 'busy' => true];
         }
         $row = $fresh;
-        // "Sync now" is done once a run really starts (one that found the mask busy leaves it asked for)
-        if ($row['requestedAt'] !== null) $db->prepare('UPDATE fork_wanderer_maps SET requestedAt = NULL WHERE maskID = ?')->execute([$mask]);
+        // "Sync now" / an approved removal are done once a run really starts (one that found the mask busy leaves them)
+        $approve = (int) ($row['removeHeld'] ?? 0);
+        if ($row['requestedAt'] !== null || $approve) $db->prepare('UPDATE fork_wanderer_maps SET requestedAt = NULL, removeHeld = NULL WHERE maskID = ?')->execute([$mask]);
         $token = wanderer_unseal($row['token']);
         if ($token === null || $token === '') {
             return wanderer_record_failure($db, $row, 0, 'The saved token can\'t be read (the server\'s secret key changed): enter the token again');
@@ -94,7 +95,8 @@ function wanderer_sync_mask(PDO $db, array $row, $reason = 'interval') {
             foreach ($mapping as $k => $m) if ($m['kind'] === 'structure') { $model['structures'][$m['key']] = ['key' => $m['key'], 'systemID' => 0, 'state' => $m['state'] ?? []]; }
         }
         $tw = wanderer_tw_state($db, $mask, $mapping);
-        $actions = wanderer_plan($model, $mapping, $tw, ['force' => $reason === 'requested']);
+        // Save and Sync now never approve held removals: only Mask Admin's "Remove them now" (removeHeld) does
+        $actions = wanderer_plan($model, $mapping, $tw, ['approve' => $approve]);
         $quiet = $row['firstImportAt'] === null;
         $counts = wanderer_apply($db, $mask, $actions, $quiet, $name);
         $counts['systems'] = $model['stats']['systems'];
@@ -115,7 +117,7 @@ function wanderer_sync_mask(PDO $db, array $row, $reason = 'interval') {
         $next = time() + 60 * (int) $row['intervalMin'];
         $db->prepare('UPDATE fork_wanderer_maps SET mapName = ?, lastRunAt = UTC_TIMESTAMP(), lastSuccessAt = UTC_TIMESTAMP(), lastError = ?, failures = 0,
                 lastCounts = ?, nextRunAt = ?, firstImportAt = COALESCE(firstImportAt, UTC_TIMESTAMP()), homeSystemID = ?, unconnected = ? WHERE maskID = ?')
-            ->execute([$name, $counts['errors'] ? $counts['errors'] . ' change(s) could not be written; see the server log' : wanderer_held_text($counts['held']), json_encode($stored), wanderer_utc($next),
+            ->execute([$name, $counts['errors'] ? $counts['errors'] . ' change(s) could not be written; see the server log' : (($counts['held']['why'] ?? '') === 'empty' ? wanderer_held_text($counts['held']) : ''), json_encode($stored), wanderer_utc($next),
                 (int) $model['stats']['homeSystemID'], (int) $model['stats']['unconnected'], $mask]);
         return ['ok' => true, 'counts' => $counts];
     } catch (Throwable $e) {
@@ -130,7 +132,8 @@ function wanderer_sync_mask(PDO $db, array $row, $reason = 'interval') {
 function wanderer_held_text($held) {
     if (!$held) return '';
     if ($held['why'] === 'empty') return 'Wanderer returned no systems; not removing anything (if the map really is empty, disconnect it)';
-    return 'Wanderer returned much less than last time (' . (int) $held['count'] . ' objects missing); not removing anything. If that is right, press Sync now';
+    return (int) $held['count'] . ' objects are no longer on the Wanderer map; kept for now, removed on their own after '
+        . WANDERER_HOLD_RUNS . ' syncs and ' . (WANDERER_HOLD_SECONDS / 60) . ' minutes' . (!empty($held['releaseAt']) ? ' (from ' . substr($held['releaseAt'], 11, 5) . ' EVE)' : '');
 }
 
 function wanderer_record_failure(PDO $db, array $row, $status, $error) {

@@ -116,9 +116,12 @@ feature lives only in Mask Admin, so it is easy to miss.
 - "Last changes" is the last run that changed something (runs that find nothing new leave it), with its time.
 - Removal safety (Wanderer answers an empty list with 200 on its own database errors): every answer must have
   Wanderer's shape, or the run fails; something gone from Wanderer is removed only when two successful snapshots in a
-  row lack it; a snapshot with no systems removes and creates nothing, and one that would newly drop at least 5
-  objects and more than 30% of what the sync keeps (or every synced signature) removes nothing and says so in the
-  status ("Wanderer returned much less than last time"); Sync now confirms such a removal.
+  row lack it; a snapshot with no systems removes and creates nothing, ever. Removals of at least 5 objects and more
+  than 30% of what the sync keeps (or every synced signature while the answer has none) are held: Mask Admin shows
+  "Held back: N objects ... removed on their own once they stay missing for 3 syncs and 15 minutes" with a
+  "Remove them now..." button (confirm "Remove N objects that are no longer on the Wanderer map?"), which removes
+  them in the next run (within seconds). Held objects keep being counted, so a real collapse or signatures wiped
+  after downtime go on their own after 3 snapshots spanning 15 minutes. Save and Sync now never approve a hold.
 - The worker: 10 s per request, a run skips structures after 25 s, at most 20 s of runs before the event streams are
   read again (they are also read between requests); event snapshots at most every 30 s per map, a dropped stream asks
   for one at most once per interval, and its reconnect backoff only starts over once it stayed up a minute.

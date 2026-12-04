@@ -66,6 +66,17 @@ const wandererSync = {
 		}).join("; ");
 	},
 
+	/** Removals the last run held back that an admin may approve ({count, releaseAt}), or null ("no systems" is never approvable) */
+	heldOf: function(link) {
+		const h = link && link.enabled && link.counts && link.counts.held;
+		return h && h.why !== "empty" && h.count > 0 ? { count: h.count, releaseAt: h.releaseAt || null } : null;
+	},
+
+	/** The confirm question of "Remove them now" */
+	heldQuestion: function(count) {
+		return "Remove " + count + " object" + (count === 1 ? "" : "s") + " that " + (count === 1 ? "is" : "are") + " no longer on the Wanderer map?";
+	},
+
 	/** The status rows: [[label, html], ...] */
 	statusRows: function(data, now, systemName) {
 		const w = wandererSync;
@@ -94,6 +105,12 @@ const wandererSync = {
 		if (link.homeSystemID) {
 			const name = systemName ? systemName(link.homeSystemID) : "";
 			rows.push(["Home in Wanderer", w.escape(name || String(link.homeSystemID)) + " <span class='ws-dim'>(not imported: in Tripwire, home is the system of your chain tab)</span>"]);
+		}
+		const held = w.heldOf(link);
+		if (held) {
+			rows.push(["Held back", w.escape(held.count + " object" + (held.count === 1 ? " is" : "s are") + " no longer on the Wanderer map, more than usually goes at once (or Wanderer had a hiccup), so they are kept for now and removed on their own once they stay missing for 3 syncs and 15 minutes")
+				+ (held.releaseAt ? " <span class='ws-dim'>(" + w.escape(w.ago(held.releaseAt, now)) + " at the earliest)</span>" : "")
+				+ ". <button type='button' class='ws-remove-held' data-count='" + held.count + "'>Remove them now...</button>"]);
 		}
 		if (link.lastError) { rows.push(["Problem", "<span class='ws-bad'>" + w.escape(link.lastError) + "</span>" + (link.lastErrorAt ? " <span class='ws-dim'>(" + w.escape(w.ago(link.lastErrorAt, now)) + ")</span>" : "")]); }
 		if (link.enabled && link.nextRunAt && link.mode !== "live") { rows.push(["Next run", w.escape(w.ago(link.nextRunAt, now))]); }
@@ -246,6 +263,15 @@ const wandererSync = {
 				w.renderStatus();
 				w.result("A sync starts within seconds.");
 				if (typeof forkUsage !== "undefined") { forkUsage.track("wandererSync", "synced_now"); }
+			});
+		});
+		$doc.on("click", sel + " .ws-remove-held", function() {
+			const count = parseInt($(this).attr("data-count"), 10);
+			if (!(count > 0) || !window.confirm(w.heldQuestion(count))) { return; }
+			w.run({ mode: "remove-held", count: count }, "Asking for the removal...", function(data) {
+				w.data = data;
+				w.renderStatus();
+				w.result("They are removed within seconds.");
 			});
 		});
 		$doc.on("click", sel + " .ws-disconnect", function() {

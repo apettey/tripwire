@@ -181,11 +181,34 @@ try {
     check('no systems twice: nothing removed', [$r['ok'], $r['counts']['removed'], $r['counts']['missing'], $countAll(), strpos(linkRow($db, $mask)['lastError'], 'Wanderer returned no systems') === 0], [true, 0, 0, $all, true]);
     $broken = 'nosigs';
     for ($i = 0; $i < 2; $i++) $r = wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
-    check('no signatures twice: nothing removed', [$r['counts']['removed'], $r['counts']['missing'], $countAll(), strpos(linkRow($db, $mask)['lastError'], 'Wanderer returned much less') === 0], [0, 0, $all, true]);
+    $stored = json_decode(linkRow($db, $mask)['lastCounts'], true);
+    check('no signatures twice: held (and counted), nothing removed', [$r['counts']['removed'], $r['counts']['missing'] > 0, $countAll(), $stored['held']['why'] ?? null, ($stored['held']['count'] ?? 0) > 0, linkRow($db, $mask)['lastError']],
+        [0, true, $all, 'sigs', true, '']);
+    check('held text says when', strpos(wanderer_held_text($stored['held']), 'removed on their own after 3 syncs and 15 minutes (from ') !== false, true);
+    $r = wanderer_sync_mask($db, linkRow($db, $mask), 'requested');
+    check('Sync now never approves a hold', [$r['counts']['removed'], $countAll(), isset($r['counts']['held'])], [0, $all, true]);
+    $db->prepare('UPDATE fork_wanderer_maps SET removeHeld = ?, requestedAt = UTC_TIMESTAMP() WHERE maskID = ?')->execute([(int) $r['counts']['held']['count'] - 1, $mask]);
+    $r = wanderer_sync_mask($db, linkRow($db, $mask), 'requested');
+    check('approval for fewer than are held: still held, approval used up', [$r['counts']['removed'], $countAll(), linkRow($db, $mask)['removeHeld'], linkRow($db, $mask)['requestedAt']], [0, $all, null, null]);
     check('hole types kept without signatures', holeOf($db, (int) $abc['id'])['type'], 'D383');
     $broken = '';
     $r = wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
     check('good answer again: all there, no problem', [$r['counts']['removed'], $countAll(), linkRow($db, $mask)['lastError'], holeOf($db, (int) $abc['id'])['type']], [0, $all, '', 'D383']);
+
+    // ---- a wormhole signature's class changes in Wanderer: the far side follows (to Thera and back), unless a user changed it ----
+    $setK162 = function ($type) use (&$F) { foreach ($F['signatures'] as &$sg) if ($sg['eve_id'] === 'MNO-345') $sg['custom_info'] = json_encode(['k162Type' => $type, 'time_status' => 1]); };
+    $farOf = function () use ($db, $mask) { $h = holeOf($db, (int) sig($db, $mask, 'mno345')['id']); return (int) q($db, 'SELECT systemID FROM signatures WHERE id = ?', [(int) $h['secondaryID']])[0]['systemID']; };
+    $setK162('thera');
+    wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
+    check('far side: Thera', $farOf(), 31000005);
+    $setK162('c3');
+    wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
+    check('far side: from Thera to a C3', $farOf(), 5);
+    $h = holeOf($db, (int) sig($db, $mask, 'mno345')['id']);
+    $db->prepare('UPDATE signatures SET systemID = 30000142 WHERE id = ?')->execute([(int) $h['secondaryID']]);   // a scout went through: Jita
+    $setK162('ls');
+    wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
+    check("far side a user set stays", $farOf(), 30000142);
 
     // ---- "Sync now" survives a busy mask; a run never writes for a link that changed ----
     $db->prepare('UPDATE fork_wanderer_maps SET requestedAt = UTC_TIMESTAMP() WHERE maskID = ?')->execute([$mask]);
@@ -235,6 +258,24 @@ try {
     check('adopted stay', [q($db, 'SELECT id FROM wormholes WHERE id = ?', [$bareHole]) !== [], q($db, 'SELECT id FROM signatures WHERE id = ?', [$handSite]) !== []], [true, true]);
     check('native stays', sig($db, $mask, 'qqq111') !== null, true);
     check('notes removed', (int) q($db, 'SELECT COUNT(*) n FROM comments WHERE maskID = ?', [$mask])[0]['n'], 0);
+
+    // ---- an admin's approval removes held objects in the same run ----
+    $broken = 'nosigs';
+    $r = wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
+    $heldCount = (int) ($r['counts']['held']['count'] ?? 0);
+    check('held again (the adopted site)', [$heldCount > 0, q($db, 'SELECT id FROM signatures WHERE id = ?', [$handSite]) !== []], [true, true]);
+    $db->prepare('UPDATE fork_wanderer_maps SET removeHeld = ?, requestedAt = UTC_TIMESTAMP() WHERE maskID = ?')->execute([$heldCount, $mask]);
+    $r = wanderer_sync_mask($db, linkRow($db, $mask), 'requested');
+    check('approved: removed now', [$r['counts']['removed'], q($db, 'SELECT id FROM signatures WHERE id = ?', [$handSite]), $r['counts']['held'], linkRow($db, $mask)['removeHeld']], [$heldCount, [], null, null]);
+    $broken = '';
+
+    // ---- adding the newer columns twice (two processes at once) is harmless ----
+    $db->exec('ALTER TABLE fork_wanderer_maps DROP COLUMN removeHeld');
+    $db2 = connect();
+    $db2->exec('ALTER TABLE fork_wanderer_maps ADD COLUMN `removeHeld` int DEFAULT NULL AFTER `failures`');   // the "other process"
+    $ok = true;
+    try { wanderer_add_columns($db, true); } catch (Throwable $e) { $ok = $e->getMessage(); }
+    check('duplicate column ignored', $ok, true);
 } catch (Throwable $e) {
     $failures++;
     fwrite(STDERR, 'ERROR ' . get_class($e) . ': ' . $e->getMessage() . ' at ' . $e->getFile() . ':' . $e->getLine() . "\n");

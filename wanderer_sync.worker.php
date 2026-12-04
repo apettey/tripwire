@@ -148,7 +148,7 @@ function ws_run() {
                     else {
                         $c = $result['counts'];
                         if ($c['created'] || $c['updated'] || $c['removed'] || $c['adopted'] || $c['missing'] || $c['held'] || $reason !== 'interval') {
-                            ws_log("mask $m ($reason): created {$c['created']}, adopted {$c['adopted']}, updated {$c['updated']}, removed {$c['removed']}" . ($c['missing'] ? ", {$c['missing']} missing (removed if still gone next time)" : '')
+                            ws_log("mask $m ($reason): created {$c['created']}, adopted {$c['adopted']}, updated {$c['updated']}, removed {$c['removed']}" . ($c['missing'] && !$c['held'] ? ", {$c['missing']} missing (removed if still gone next time)" : '')
                                 . ($c['held'] ? ', removals held: ' . wanderer_held_text($c['held']) : '') . ($c['errors'] ? ", {$c['errors']} errors" : ''));
                         }
                         if (!empty($live[$m])) $db->prepare('UPDATE fork_wanderer_maps SET nextRunAt = ? WHERE maskID = ?')->execute([wanderer_utc(time() + WANDERER_LIVE_RECONCILE), $m]);

@@ -32,6 +32,7 @@ const WANDERER_DDL = [
       `lastError` varchar(255) NOT NULL DEFAULT '',
       `lastErrorAt` datetime DEFAULT NULL,
       `failures` smallint unsigned NOT NULL DEFAULT 0,
+      `removeHeld` int DEFAULT NULL,
       `lastCounts` text,
       `nextRunAt` datetime DEFAULT NULL,
       `requestedAt` datetime DEFAULT NULL,
@@ -52,10 +53,18 @@ const WANDERER_DDL = [
       `quiet` tinyint(1) NOT NULL DEFAULT 0,
       `dismissed` tinyint(1) NOT NULL DEFAULT 0,
       `missing` tinyint unsigned NOT NULL DEFAULT 0,
+      `missingSince` datetime DEFAULT NULL,
       `state` text NOT NULL,
       `updatedAt` datetime NOT NULL,
       PRIMARY KEY (`maskID`, `kind`, `wandererKey`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
+];
+
+// Columns added after the first version (tables made by it get them here)
+const WANDERER_COLUMNS = [
+    ['fork_wanderer_objects', 'missing', '`missing` tinyint unsigned NOT NULL DEFAULT 0 AFTER `dismissed`'],     // snapshots in a row it was missing from
+    ['fork_wanderer_objects', 'missingSince', '`missingSince` datetime DEFAULT NULL AFTER `missing`'],
+    ['fork_wanderer_maps', 'removeHeld', '`removeHeld` int DEFAULT NULL AFTER `failures`'],                    // a mask admin approved removing that many held objects
 ];
 
 const WANDERER_INTERVALS = [1, 2, 5, 10, 15];
@@ -112,11 +121,21 @@ function wanderer_ensure_schema(PDO $db) {
     static $done = false;
     if ($done) return;
     foreach (WANDERER_DDL as $ddl) $db->exec($ddl);
-    // added after the first version: snapshots in a row an object was missing from (removal needs two)
-    if (!$db->query("SHOW COLUMNS FROM fork_wanderer_objects LIKE 'missing'")->fetch()) {
-        $db->exec('ALTER TABLE fork_wanderer_objects ADD COLUMN `missing` tinyint unsigned NOT NULL DEFAULT 0 AFTER `dismissed`');
-    }
+    wanderer_add_columns($db);
     $done = true;
+}
+
+/** Adds WANDERER_COLUMNS a table lacks. Two processes may both see a column missing: the second's "duplicate column"
+ *  (MySQL 1060) is fine. $assumeMissing: skip the check (tests: that race). */
+function wanderer_add_columns(PDO $db, $assumeMissing = false) {
+    foreach (WANDERER_COLUMNS as [$table, $column, $ddl]) {
+        if (!$assumeMissing && $db->query("SHOW COLUMNS FROM `$table` LIKE '$column'")->fetch()) continue;
+        try {
+            $db->exec("ALTER TABLE `$table` ADD COLUMN $ddl");
+        } catch (PDOException $e) {
+            if ((int) ($e->errorInfo[1] ?? 0) !== 1060) throw $e;
+        }
+    }
 }
 
 // ---- Token at rest ----

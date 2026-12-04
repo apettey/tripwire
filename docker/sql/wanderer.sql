@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS `fork_wanderer_maps` (
       `lastError` varchar(255) NOT NULL DEFAULT '',
       `lastErrorAt` datetime DEFAULT NULL,
       `failures` smallint unsigned NOT NULL DEFAULT 0,
+      `removeHeld` int DEFAULT NULL,
       `lastCounts` text,
       `nextRunAt` datetime DEFAULT NULL,
       `requestedAt` datetime DEFAULT NULL,
@@ -44,6 +45,7 @@ CREATE TABLE IF NOT EXISTS `fork_wanderer_objects` (
       `quiet` tinyint(1) NOT NULL DEFAULT 0,
       `dismissed` tinyint(1) NOT NULL DEFAULT 0,
       `missing` tinyint unsigned NOT NULL DEFAULT 0,
+      `missingSince` datetime DEFAULT NULL,
       `state` text NOT NULL,
       `updatedAt` datetime NOT NULL,
       PRIMARY KEY (`maskID`, `kind`, `wandererKey`)

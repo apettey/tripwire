@@ -38,11 +38,16 @@ const WANDERER_STATUS = [1 => 'Friendly', 2 => 'Warning', 3 => 'Target (primary)
 const WANDERER_DEST_GENERIC = ['ns' => 0, 'ls' => 1, 'hs' => 2, 'c1' => 3, 'c2' => 4, 'c3' => 5, 'c4' => 6, 'c5' => 7, 'c6' => 8,
     'c13' => 9, 'pochven' => 10, 'thera' => 31000005];
 const WANDERER_UNKNOWN_GENERIC = 11;   // "Unknown"
-// Removal safety: an object gone from Wanderer is removed only when it is missing from two successful snapshots in a
-// row, and a snapshot that would newly miss at least WANDERER_HOLD_MIN objects and more than WANDERER_HOLD_SHARE of
-// what the sync keeps (or that has no systems at all) removes nothing: Wanderer answers [] on its own database errors.
+// Removal safety (Wanderer answers [] on its own database errors): an object gone from Wanderer is removed only when it
+// is missing from two successful snapshots in a row. When the removals look like a broken answer (at least
+// WANDERER_HOLD_MIN objects and more than WANDERER_HOLD_SHARE of what the sync keeps, or every synced signature with no
+// signatures in the answer) they are held: still counted, and removed once the same objects were missing from
+// WANDERER_HOLD_RUNS snapshots in a row spanning WANDERER_HOLD_SECONDS (a chain that really collapsed, signatures wiped
+// after downtime), or at once when a mask admin approves them. A snapshot with no systems at all removes nothing, ever.
 const WANDERER_HOLD_MIN = 5;
 const WANDERER_HOLD_SHARE = 0.3;
+const WANDERER_HOLD_RUNS = 3;
+const WANDERER_HOLD_SECONDS = 900;
 // structure status -> fork_structures.state, and the timer it has
 const WANDERER_STRUCTURE_STATE = ['powered' => 'online', 'anchoring' => 'anchoring', 'unanchoring' => 'unanchoring',
     'low power' => 'low_power', 'abandoned' => 'abandoned', 'reinforced' => 'reinforced'];
@@ -342,8 +347,11 @@ function wanderer_blank_type($type) {
  * Returns a list of actions: ['op' => create|adopt|update|delete|dismiss|forget|miss|seen|hold, 'kind', 'key', 'obj' (model
  * object), 'row' (mapping), 'fields' (changed state fields), 'target' (adopted Tripwire object: ['hole' => id] / ['sig' => id]
  * ...), 'absorb' (update: side => id of an unclaimed plain signature with the new ID, taken over as that side)].
- * Mapping rows carry 'missing' (snapshots in a row the object was absent from). $opts['force']: "Sync now" (the admin
- * confirms a big removal: the share rule is skipped, never the "no systems at all" rule).
+ * Mapping rows carry 'missing' (snapshots in a row the object was absent from) and 'missingSince' (unix, the first of
+ * them). $opts['approve']: a mask admin approved removing up to that many held objects (Mask Admin > Wanderer > Remove
+ * them now): held removals go now when there are no more than that. $opts['now']: unix time (tests).
+ * A 'hold' action: ['op' => 'hold', 'key' => 'empty' | 'share' | 'sigs', 'count' => objects held, 'releaseAt' => unix
+ * time they go on their own (null for 'empty')].
  */
 function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []) {
     $actions = [];
@@ -496,9 +504,9 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
     }
 
     // Gone from Wanderer: remove what the sync created or adopted (unless something else adopted it just now), but only
-    // once it was missing from two snapshots in a row, and never on a snapshot that looks broken (see WANDERER_HOLD_*)
-    $first = [];
-    $second = [];
+    // once it was missing from two snapshots in a row; removals that look like a broken answer are held (WANDERER_HOLD_*)
+    $now = (int) ($opts['now'] ?? time());
+    $pending = [];
     foreach ($leaving as $mk => $row) {
         $still = !empty($row['dismissed']) ? false : $exists($row);
         if ($still) {
@@ -509,21 +517,33 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
             elseif ($row['kind'] === 'structure') $taken = isset($claimedStructure[(int) $ids[0]]);
             if ($taken) { $actions[] = ['op' => 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row]; continue; }
         }
-        $op = $still ? 'delete' : 'forget';
-        if ((int) ($row['missing'] ?? 0) < 1) $first[] = ['op' => 'miss', 'then' => $op, 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row];
-        else $second[] = ['op' => $op, 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row];
+        $pending[] = ['then' => $still ? 'delete' : 'forget', 'row' => $row, 'missing' => (int) ($row['missing'] ?? 0),
+            'since' => (int) ($row['missingSince'] ?? 0) ?: $now];
     }
-    $kept = count(array_filter($mapping, function ($r) { return empty($r['dismissed']); }));
-    $newRemovals = count(array_filter($first, function ($a) { return $a['then'] === 'delete'; }));
-    // no signatures at all while signatures the sync keeps would go: as suspicious as a big share
-    $sigsGone = (int) ($model['stats']['signatures'] ?? 1) === 0 && array_filter($first, function ($a) { return $a['then'] === 'delete' && in_array($a['kind'], ['sig', 'whsig'], true); });
     if ($mapping && (int) ($model['stats']['systems'] ?? 0) === 0) {
-        return [['op' => 'hold', 'kind' => 'map', 'key' => 'empty', 'count' => count($first) + count($second)]];   // nothing else either
-    } elseif ((($newRemovals >= WANDERER_HOLD_MIN && $newRemovals > WANDERER_HOLD_SHARE * $kept) || $sigsGone) && empty($opts['force'])) {
-        $actions[] = ['op' => 'hold', 'kind' => 'map', 'key' => 'share', 'count' => $newRemovals];
-        foreach ($second as $a) $actions[] = $a;
+        return [['op' => 'hold', 'kind' => 'map', 'key' => 'empty', 'count' => count($pending), 'releaseAt' => null]];   // nothing else either
+    }
+    $act = function ($p, $op) { return ['op' => $op, 'then' => $p['then'], 'kind' => $p['row']['kind'], 'key' => $p['row']['key'], 'row' => $p['row']]; };
+    $kept = count(array_filter($mapping, function ($r) { return empty($r['dismissed']); }));
+    $deletes = array_values(array_filter($pending, function ($p) { return $p['then'] === 'delete'; }));
+    // no signatures at all while signatures the sync keeps would go: as suspicious as a big share
+    $sigsGone = (int) ($model['stats']['signatures'] ?? 1) === 0
+        && array_filter($deletes, function ($p) { return in_array($p['row']['kind'], ['sig', 'whsig'], true); });
+    $big = count($deletes) >= WANDERER_HOLD_MIN && count($deletes) > WANDERER_HOLD_SHARE * $kept;
+    if (($big || $sigsGone) && !(!empty($opts['approve']) && count($deletes) <= (int) $opts['approve'])) {
+        $held = 0;
+        $releaseAt = 0;
+        foreach ($pending as $p) {
+            // held, but still counted: the same objects missing long enough is a real change (WANDERER_HOLD_RUNS / _SECONDS)
+            if ($p['missing'] + 1 >= WANDERER_HOLD_RUNS && $p['since'] <= $now - WANDERER_HOLD_SECONDS) { $actions[] = $act($p, $p['then']); continue; }
+            $actions[] = $act($p, 'miss');
+            if ($p['then'] === 'delete') { $held++; $releaseAt = max($releaseAt, $p['since'] + WANDERER_HOLD_SECONDS); }
+        }
+        if ($held) $actions[] = ['op' => 'hold', 'kind' => 'map', 'key' => $big ? 'share' : 'sigs', 'count' => $held, 'releaseAt' => $releaseAt];
+    } elseif (!empty($opts['approve']) && ($big || $sigsGone)) {
+        foreach ($pending as $p) $actions[] = $act($p, $p['then']);   // approved by a mask admin: now
     } else {
-        foreach (array_merge($first, $second) as $a) $actions[] = $a;
+        foreach ($pending as $p) $actions[] = $act($p, $p['missing'] < 1 ? 'miss' : $p['then']);
     }
     // Deletes last: a signature that becomes part of a hole is taken over (adopt) before its old mapping is looked at
     usort($actions, function ($x, $y) {

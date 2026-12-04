@@ -52,6 +52,20 @@ describe('wanderer-sync (Mask Admin > Wanderer)', () => {
 		assert.deepStrictEqual(rowsOf({ link: null }), []);
 	});
 
+	it('offers to remove held objects only while removals are held, with their number', () => {
+		const counts = Object.assign({}, link().counts, { held: { why: 'sigs', count: 12, releaseAt: '2026-12-04T22:52:00Z' } });
+		const held = row(rowsOf({ link: link({ counts: counts }), serverEnabled: true }), 'Held back');
+		assert.ok(held.startsWith('12 objects are no longer on the Wanderer map'));
+		assert.ok(held.indexOf('in 12 min at the earliest') > 0);
+		assert.ok(held.indexOf("class='ws-remove-held' data-count='12'") > 0);
+		assert.strictEqual(row(rowsOf({ link: link(), serverEnabled: true }), 'Held back'), null, 'nothing held');
+		const empty = Object.assign({}, link().counts, { held: { why: 'empty', count: 9, releaseAt: null } });
+		assert.strictEqual(row(rowsOf({ link: link({ counts: empty }), serverEnabled: true }), 'Held back'), null, '"no systems" is never approvable');
+		assert.strictEqual(row(rowsOf({ link: link({ counts: counts, enabled: false }), serverEnabled: true }), 'Held back'), null, 'paused');
+		assert.strictEqual(wandererSync.heldQuestion(12), 'Remove 12 objects that are no longer on the Wanderer map?');
+		assert.strictEqual(wandererSync.heldQuestion(1), 'Remove 1 object that is no longer on the Wanderer map?');
+	});
+
 	it('escapes what Wanderer sends', () => {
 		const rows = rowsOf({ link: link({ mapName: '<img src=x onerror=alert(1)>' }), serverEnabled: true });
 		assert.ok(row(rows, 'Map').indexOf('<img') < 0);

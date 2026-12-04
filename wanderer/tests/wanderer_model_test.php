@@ -171,27 +171,53 @@ check('back again: seen, nothing removed', $got, ['seen:c0000000-0000-4000-8000-
 $none = wanderer_model(['data' => ['systems' => [], 'connections' => []]], ['data' => []], ['data' => []], 'Otherworld Chain');
 $plan = wanderer_plan($none, $mappingMissed, $tw2);
 check('no systems: hold, nothing removed or missed', array_map(function ($a) { return $a['op'] . ':' . $a['key']; }, $plan), ['hold:empty']);
-check('no systems: even with Sync now', array_map(function ($a) { return $a['op']; }, wanderer_plan($none, $mappingMissed, $tw2, ['force' => true])), ['hold']);
-// No signatures while systems are fine: the signature objects are held
+check('no systems: even when approved', array_map(function ($a) { return $a['op']; }, wanderer_plan($none, $mappingMissed, $tw2, ['approve' => 999])), ['hold']);
+
+/** Runs the plan $runs times, $gap seconds apart from $t0, carrying the missing counters as apply.php does; returns each run's ops */
+function simulate(array $model, array $mapping, array $tw, array $times, array $opts = []) {
+    $out = [];
+    foreach ($times as $t) {
+        $plan = wanderer_plan($model, $mapping, $tw, $opts + ['now' => $t]);
+        foreach ($plan as $a) {
+            $mk = $a['kind'] . ':' . $a['key'];
+            if ($a['op'] === 'miss') { if (!$mapping[$mk]['missing']) $mapping[$mk]['missingSince'] = $t; $mapping[$mk]['missing']++; }
+            elseif ($a['op'] === 'delete' || $a['op'] === 'forget') unset($mapping[$mk]);
+            elseif ($a['op'] === 'update') $mapping[$mk]['state'] = $a['obj']['state'];
+        }
+        $ops = array_count_values(array_map(function ($a) { return $a['op'] . ($a['op'] === 'hold' ? ':' . $a['key'] . ':' . $a['count'] : ''); }, $plan));
+        unset($ops['update']);
+        ksort($ops);
+        $out[] = $ops;
+    }
+    return $out;
+}
+foreach ($mapping as &$row) { $row['missing'] = 0; $row['missingSince'] = null; }
+unset($row);
+$t0 = 1764800000;
+
+// All signatures wiped after downtime (systems and holes fine, signature list empty): held at first, still counted,
+// removed once missing from 3 snapshots spanning 15 minutes
 $nosigs = wanderer_model($sys, ['data' => []], $structs, 'Otherworld Chain');
-$ops = array_map(function ($a) { return $a['op']; }, wanderer_plan($nosigs, $mapping, $tw2));
-check('no signatures: hold', [in_array('hold', $ops, true), in_array('miss', $ops, true), in_array('delete', $ops, true)], [true, false, false]);
-check('no signatures, Sync now: missed (removed next time)', in_array('miss', array_map(function ($a) { return $a['op']; }, wanderer_plan($nosigs, $mapping, $tw2, ['force' => true])), true), true);
-// A big share gone at once (here 6 extra synced sites Wanderer no longer has): held unless Sync now
+check('signatures wiped: held, then removed after 3 snapshots and 15 min', simulate($nosigs, $mapping, $tw2, [$t0, $t0 + 300, $t0 + 600, $t0 + 960]),
+    [['hold:sigs:3' => 1, 'miss' => 3], ['hold:sigs:3' => 1, 'miss' => 3], ['hold:sigs:3' => 1, 'miss' => 3], ['delete' => 3]]);
+check('signatures wiped: 3 snapshots are not enough before 15 min', simulate($nosigs, $mapping, $tw2, [$t0, $t0 + 60, $t0 + 120, $t0 + 180])[3], ['hold:sigs:3' => 1, 'miss' => 3]);
+check('signatures wiped: 15 min with fewer snapshots is not enough either', simulate($nosigs, $mapping, $tw2, [$t0, $t0 + 960])[1], ['hold:sigs:3' => 1, 'miss' => 3]);
+$held = array_values(array_filter(wanderer_plan($nosigs, $mapping, $tw2, ['now' => $t0]), function ($a) { return $a['op'] === 'hold'; }))[0];
+check('hold says when they go on their own', $held['releaseAt'], $t0 + WANDERER_HOLD_SECONDS);
+check('approved by an admin: removed in the same run', simulate($nosigs, $mapping, $tw2, [$t0], ['approve' => 3])[0], ['delete' => 3]);
+check('approval for fewer than are missing: still held', simulate($nosigs, $mapping, $tw2, [$t0], ['approve' => 2])[0], ['hold:sigs:3' => 1, 'miss' => 3]);
+// A big share gone at once (here 6 extra synced sites Wanderer no longer has): the same rule
 $big = $mapping;
 $twBig = $tw2;
 for ($i = 0; $i < 6; $i++) {
     $twBig['sigs'][700 + $i] = ['id' => 700 + $i, 'signatureID' => 'big' . (100 + $i), 'systemID' => 31002238, 'type' => 'data'];
     $big['sig:gone-' . $i] = ['kind' => 'sig', 'key' => 'gone-' . $i, 'ids' => [700 + $i], 'origin' => 'created', 'quiet' => false, 'dismissed' => false, 'missing' => 0,
-        'state' => ['sig' => 'big' . (100 + $i), 'type' => 'data', 'name' => null, 'lifeLength' => WANDERER_SITE_LIFE]];
+        'missingSince' => null, 'state' => ['sig' => 'big' . (100 + $i), 'type' => 'data', 'name' => null, 'lifeLength' => WANDERER_SITE_LIFE]];
 }
-$plan = wanderer_plan($m, $big, $twBig);
-check('big share: hold', array_map(function ($a) { return $a['op'] . ':' . $a['key'] . ':' . ($a['count'] ?? ''); }, $plan), ['hold:share:6']);
-check('big share, Sync now: missed', array_count_values(array_map(function ($a) { return $a['op']; }, wanderer_plan($m, $big, $twBig, ['force' => true]))), ['miss' => 6]);
-$bigMissed = $big;
-foreach ($bigMissed as $k => &$row) if (strpos($k, 'sig:gone-') === 0) $row['missing'] = 1;
-unset($row);
-check('big share confirmed: deleted next run', array_count_values(array_map(function ($a) { return $a['op']; }, wanderer_plan($m, $bigMissed, $twBig))), ['delete' => 6]);
+check('big share: held 3 snapshots, then removed', simulate($m, $big, $twBig, [$t0, $t0 + 120, $t0 + 900, $t0 + 1020]),
+    [['hold:share:6' => 1, 'miss' => 6], ['hold:share:6' => 1, 'miss' => 6], ['delete' => 6], []]);
+check('big share approved: removed now', simulate($m, $big, $twBig, [$t0], ['approve' => 6])[0], ['delete' => 6]);
+check('a small removal is not held (two-step only)', simulate($m, array_slice($big, 0, count($big) - 4, true), $twBig, [$t0, $t0 + 120]), [['miss' => 2], ['delete' => 2]]);
 
 // A synced hole side gets a signature ID a scout already scanned there as a plain signature: that one is taken over
 $f7 = $f;

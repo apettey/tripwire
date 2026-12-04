@@ -11,7 +11,8 @@
 //				GET  ?mode=get                 -> {link, csrf, intervals, defaults, serverEnabled}
 //				POST JSON {mode, ...}          -> save {baseUrl, mapSlug, token?, intervalMin, enabled, live},
 //				                                  test {baseUrl, mapSlug, token?} (the only request that calls Wanderer;
-//				                                  read-only), sync-now, disconnect {remove: bool}
+//				                                  read-only), sync-now, remove-held {count} (approve held removals),
+//				                                  disconnect {remove: bool}
 //				POSTs need the X-CSRF-Token header (token from mode=get, per session), X-Requested-With:
 //				XMLHttpRequest, Content-Type: application/json and, if the browser sends Origin, this host.
 //***********************************************************
@@ -163,6 +164,22 @@ try {
 		if (!(int) $row['enabled']) wanderer_fail(409, 'The sync is paused: turn it on first');
 		if (!wanderer_enabled()) wanderer_fail(409, 'The Wanderer sync is turned off on this server');
 		wanderer_request_run($mysql, $mask);
+		wanderer_answer($mysql, $mask, $csrf, array('requested' => true));
+		exit();
+	}
+
+	if ($mode === 'remove-held') {
+		// Mask Admin's "Remove them now" on held removals (wanderer_plan): approves removing up to the number the admin saw;
+		// the next run (within seconds) removes them, unless more went missing meanwhile (then it asks again)
+		if (!$row) wanderer_fail(404, 'No Wanderer map is linked');
+		if (!(int) $row['enabled'] || !wanderer_enabled()) wanderer_fail(409, 'The sync is paused or off: turn it on first');
+		$counts = json_decode((string) $row['lastCounts'], true);
+		$held = is_array($counts) && isset($counts['held']) && is_array($counts['held']) ? $counts['held'] : null;
+		if (!$held || $held['why'] === 'empty' || (int) $held['count'] < 1) wanderer_fail(409, 'Nothing is held for removal any more');
+		$count = isset($input['count']) ? (int) $input['count'] : 0;
+		if ($count !== (int) $held['count']) wanderer_fail(409, 'The number of held objects changed: check it again');
+		$mysql->prepare('UPDATE fork_wanderer_maps SET removeHeld = ?, requestedAt = UTC_TIMESTAMP() WHERE maskID = ?')->execute(array($count, $mask));
+		maskadmin_audit($mysql, $mask, $actor, 'wanderer', 0, '', 'approved removing ' . $count . ' object(s) no longer on the Wanderer map');
 		wanderer_answer($mysql, $mask, $csrf, array('requested' => true));
 		exit();
 	}

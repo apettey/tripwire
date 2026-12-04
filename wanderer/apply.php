@@ -24,14 +24,15 @@ function wanderer_as_sync(PDO $db, $maskID, callable $fn) {
 
 /** Mapping rows of a mask: "kind:key" => [kind, key, ids, origin, quiet, state, dismissed] */
 function wanderer_mapping(PDO $db, $maskID) {
-    $stmt = $db->prepare('SELECT kind, wandererKey, ids, origin, quiet, dismissed, missing, state FROM fork_wanderer_objects WHERE maskID = ?');
+    $stmt = $db->prepare('SELECT kind, wandererKey, ids, origin, quiet, dismissed, missing, missingSince, state FROM fork_wanderer_objects WHERE maskID = ?');
     $stmt->execute([(string) $maskID]);
     $out = [];
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
         $state = json_decode((string) $r['state'], true);
         $out[$r['kind'] . ':' . $r['wandererKey']] = ['kind' => $r['kind'], 'key' => $r['wandererKey'],
             'ids' => array_map('intval', array_filter(explode(',', (string) $r['ids']), 'strlen')), 'origin' => $r['origin'],
-            'quiet' => (bool) $r['quiet'], 'dismissed' => (bool) $r['dismissed'], 'missing' => (int) $r['missing'], 'state' => is_array($state) ? $state : null];
+            'quiet' => (bool) $r['quiet'], 'dismissed' => (bool) $r['dismissed'], 'missing' => (int) $r['missing'],
+            'missingSince' => $r['missingSince'] ? strtotime($r['missingSince'] . ' UTC') : null, 'state' => is_array($state) ? $state : null];
     }
     return $out;
 }
@@ -69,7 +70,7 @@ function wanderer_tw_state(PDO $db, $maskID, array $mapping) {
 function wanderer_save_mapping(PDO $db, $maskID, $kind, $key, array $ids, $origin, $quiet, array $state, $dismissed = false) {
     $db->prepare('INSERT INTO fork_wanderer_objects (maskID, kind, wandererKey, ids, origin, quiet, dismissed, state, updatedAt)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP())
-            ON DUPLICATE KEY UPDATE ids = VALUES(ids), origin = VALUES(origin), quiet = VALUES(quiet), dismissed = VALUES(dismissed), state = VALUES(state), missing = 0, updatedAt = VALUES(updatedAt)')
+            ON DUPLICATE KEY UPDATE ids = VALUES(ids), origin = VALUES(origin), quiet = VALUES(quiet), dismissed = VALUES(dismissed), state = VALUES(state), missing = 0, missingSince = NULL, updatedAt = VALUES(updatedAt)')
         ->execute([(string) $maskID, $kind, (string) $key, implode(',', array_map('intval', $ids)), $origin, $quiet ? 1 : 0, $dismissed ? 1 : 0, json_encode($state)]);
 }
 
@@ -187,7 +188,8 @@ function wanderer_sig_to_hole(PDO $db, $sig, $otherSystem, $otherSig, array $st,
  */
 function wanderer_apply(PDO $db, $maskID, array $actions, $quiet = false, $mapName = '') {
     $counts = ['created' => 0, 'adopted' => 0, 'updated' => 0, 'removed' => 0, 'dismissed' => 0, 'errors' => 0, 'missing' => 0, 'held' => null, 'byKind' => []];
-    foreach ($actions as $a) if ($a['op'] === 'hold') $counts['held'] = ['why' => $a['key'], 'count' => (int) $a['count']];
+    foreach ($actions as $a) if ($a['op'] === 'hold') $counts['held'] = ['why' => $a['key'], 'count' => (int) $a['count'],
+        'releaseAt' => $a['releaseAt'] ? gmdate('Y-m-d\TH:i:s\Z', $a['releaseAt']) : null];
     $bump = function ($op, $kind) use (&$counts) {
         $counts[$op]++;
         $counts['byKind'][$kind][$op] = ($counts['byKind'][$kind][$op] ?? 0) + 1;
@@ -217,11 +219,11 @@ function wanderer_apply_one(PDO $db, $maskID, array $a, $quiet) {
         case 'hold':
             return 'skipped';
         case 'seen':
-            $db->prepare('UPDATE fork_wanderer_objects SET missing = 0 WHERE maskID = ? AND kind = ? AND wandererKey = ?')->execute([(string) $maskID, $kind, (string) $key]);
+            $db->prepare('UPDATE fork_wanderer_objects SET missing = 0, missingSince = NULL WHERE maskID = ? AND kind = ? AND wandererKey = ?')->execute([(string) $maskID, $kind, (string) $key]);
             return 'seen';
         case 'miss':
             // first snapshot without it: removed only if the next one lacks it too
-            $db->prepare('UPDATE fork_wanderer_objects SET missing = missing + 1 WHERE maskID = ? AND kind = ? AND wandererKey = ?')->execute([(string) $maskID, $kind, (string) $key]);
+            $db->prepare('UPDATE fork_wanderer_objects SET missingSince = IF(missing = 0, UTC_TIMESTAMP(), missingSince), missing = LEAST(missing + 1, 250) WHERE maskID = ? AND kind = ? AND wandererKey = ?')->execute([(string) $maskID, $kind, (string) $key]);
             return 'missing';
         case 'forget':
             wanderer_forget_mapping($db, $maskID, $kind, $key);
@@ -364,7 +366,8 @@ function wanderer_update_object(PDO $db, $maskID, array $row, array $obj, array 
         if ($row['kind'] === 'whsig') {
             $map = ['sig' => 'sigA'];
             $fields = array_map(function ($f) use ($map) { return $map[$f] ?? $f; }, $fields);
-            if (in_array('dest', $fields, true) && (int) $sideB->systemID < 30000000) $sideB->systemID = (int) $st['dest'];
+            // the far side follows Wanderer's class (or Thera) unless a user set it to something else meanwhile
+            if (in_array('dest', $fields, true) && isset($row['state']['dest']) && (int) $sideB->systemID === (int) $row['state']['dest']) $sideB->systemID = (int) $st['dest'];
             $st = $st + ['sigA' => $st['sig'], 'sigB' => null];
         }
         wanderer_write_hole($db, $w, $sideA, $sideB, $st, $fields, false);
