@@ -82,7 +82,11 @@
     { "id": "stagingScan", "title": "Staging scan in null-sec", "section": "markers", "prs": [105], "settingsKey": "stagingScan",
       "stage": "intermediate", "audience": "all", "kind": "active", "commands": [], "panels": [], "use": ["opened"], "exposed": "#staging-scan-toggle" },
     { "id": "homeRegion", "title": "Home region marker", "section": "markers", "prs": [111], "settingsKey": "homeRegion",
-      "stage": "core", "audience": "all", "kind": "passive", "commands": [], "panels": [], "use": [], "exposed": ".home-region-sr" },
+      "stage": "core", "audience": "all", "kind": "passive", "commands": [], "panels": [], "use": [],
+      "exposed": "#chainMap .home-region-mark:not(.home-region-other) .home-region-sr" },
+    { "id": "wormholeRegion", "title": "Wormhole region tags", "section": "markers", "prs": [201], "settingsKey": "wormholeRegion",
+      "stage": "core", "audience": "all", "kind": "passive", "commands": [], "panels": [], "use": [], "exposed": "#chainMap .home-region-other .home-region-sr",
+      "success": "kept on by >=80% of active users at day 28; turned off by <15%" },
 
     { "id": "jumpReturn", "title": "Return bookmark after a jump", "section": "jumps", "prs": [8, 42], "settingsKey": "jumpReturn",
       "stage": "core", "audience": "all", "kind": "active", "commands": [], "panels": [], "use": ["copied"], "exposed": ".jump-return-text" },

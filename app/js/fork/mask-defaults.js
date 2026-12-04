@@ -16,7 +16,7 @@ const maskDefaults = {
 	// the keys the forkSettings.register() calls use, so a new setting with a key has to be added to both.
 	ALLOWED: ["autoMass", "chainAlerts", "chainKillFeed", "commandPalette", "desktopNotify", "environmentTags", "favouritesCompact", "favouritesRouteStrip", "fightNow", "fleetMass", "highsecRegion", "holeNaming", "homeRegion", "intelScans", "jumpReturn", "jumpSigPrompt",
 		"killReporting", "killTags", "lifeStates", "lootBuyers", "mapLegend", "mapTargets", "pastePreview", "preserveMass", "rageRolling", "holeRollStats", "regionMap", "returnSigPaste", "rollPlan", "rolling", "rollingCalc", "routeHoleFilters", "sigAge", "sigInline", "sigAnomalies", "sigExpiry", "siteValues", "campaignTags", "sizeTags", "skyhooksPanel", "smartNotes",
-		"soundMute", "stagingScan", "structures", "systemKillFeed", "systemResidents", "systemThreat", "theraRoute", "watchlist"],
+		"soundMute", "stagingScan", "structures", "systemKillFeed", "systemResidents", "systemThreat", "theraRoute", "watchlist", "wormholeRegion"],
 
 	defaults: {},	// the active mask's defaults {optionsKey: value}
 	updatedBy: "",

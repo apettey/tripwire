@@ -196,6 +196,15 @@ const mapLegendEntries = [
 		}
 	},
 	{
+		id: "wormholeRegion", group: "systemMarks", order: 32, title: "Wormhole region",
+		text: "Grey region tag on every other wormhole system, so you can see which holes share a region. Hover it to highlight that region.",
+		settingId: "wormholeRegion-enabled",
+		sample: function() {
+			const tag = typeof homeRegion !== "undefined" ? homeRegion.markerHtml("R04", "B-R00004", "", false, null, true) : "";
+			return forkLegend.node({ nameHtml: "J164417" + tag, label: "<span class='wh class-2'>C2</span>" });
+		}
+	},
+	{
 		id: "environmentA0", group: "systemMarks", order: 40, title: "A0 sun",
 		text: "A0 (blue) sun in a k-space system, good for ratting and mining with the right ships.",
 		settingId: "environmentTags-enabled",

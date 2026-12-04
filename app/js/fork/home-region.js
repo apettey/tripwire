@@ -4,6 +4,9 @@ const homeRegion = {
 	// the region and highlights the whole group. Settings: options.homeRegion = { enabled, color } (missing = on, teal);
 	// mask admins can make it a mask default (mask-defaults.js). Keep `const homeRegion` on the first line: the test
 	// helper only turns the first `const` into a global.
+	// Wormhole regions (same file, same chain.nodes pass, so a node never gets two tags): every other J-space system on
+	// the map gets a neutral grey tag with its own region code. Hovering any tag highlights the tags of its region.
+	// Settings: options.wormholeRegion = { enabled } (missing = on).
 
 	/** Colours a tag can have: key -> name. The key is only ever used through color(), which checks it against this
 	list, so a stored value never reaches the markup or CSS as such. Styles: home-region.css (.home-region-c-<key>). */
@@ -13,6 +16,11 @@ const homeRegion = {
 	/** Whether the feature is on in the given user options (on unless explicitly false) */
 	enabled: function(opts) {
 		return !(opts && opts.homeRegion && opts.homeRegion.enabled === false);
+	},
+
+	/** Whether every wormhole system gets its region tag (on unless explicitly false) */
+	wormholeEnabled: function(opts) {
+		return !(opts && opts.wormholeRegion && opts.wormholeRegion.enabled === false);
 	},
 
 	/** Whether a value is one of the palette's keys */
@@ -77,20 +85,30 @@ const homeRegion = {
 			(count > 1 ? " · " + count + " systems on the chain" : "");
 	},
 
+	/** Tooltip of a neutral tag (a region other than home's): "B-R00004 · wormhole region · 2 systems on the chain" */
+	otherTooltip: function(regionName, code, count) {
+		return (regionName || code) + " · wormhole region" + (count > 1 ? " · " + count + " systems on the chain" : "");
+	},
+
 	escape: function(text) {
 		return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 			.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 	},
 
 	CLASS: 'home-region-mark',
+	OTHER_CLASS: 'home-region-other',
 
 	/** The tag. The tooltip goes in data-tooltip for Tripwire's jBox tooltips, which show it as HTML, so it is
-	escaped twice (once for the attribute, once for the tooltip). Screen readers get the same text, hidden. */
-	markerHtml: function(code, tip, color, isHome) {
+	escaped twice (once for the attribute, once for the tooltip). Screen readers get the same text, hidden.
+	regionID (optional, digits only) goes in data-region for the hover highlight; other = the neutral tag of a region
+	other than home's (grey, no palette colour). */
+	markerHtml: function(code, tip, color, isHome, regionID, other) {
 		const esc = homeRegion.escape;
 		const key = homeRegion.isColor(color) ? color : homeRegion.DEFAULT_COLOR;
-		return "<span class='" + homeRegion.CLASS + " home-region-c-" + key + (isHome ? " home-region-home" : "") +
-			"' data-tooltip='" + esc(esc(tip)) + "'>" + esc(code) + "<span class='home-region-sr'>, " + esc(tip) + "</span></span>";
+		const cls = other ? homeRegion.OTHER_CLASS : "home-region-c-" + key + (isHome ? " home-region-home" : "");
+		const region = /^\d+$/.test(String(regionID)) ? " data-region='" + String(regionID) + "'" : "";
+		return "<span class='" + homeRegion.CLASS + " " + cls + "' data-tooltip='" + esc(esc(tip)) + "'" + region + ">" +
+			esc(code) + "<span class='home-region-sr'>, " + esc(tip) + "</span></span>";
 	},
 
 	/** Add the tag at the end of a chain node's name line (h4.nodeSystem, after the name or its link).
@@ -106,32 +124,47 @@ const homeRegion = {
 		return html.substring(0, end) + marker + html.substring(end);
 	},
 
-	/** Decorate the result of chain.nodes() in place: tag home and every node in home's region.
+	/** The region of a wormhole system (isWormhole and a J-space region, 11000001-11000999), or null. Abyssal
+	(ADR01-05, VR-01-05) and Pochven-like GPMR-01 systems have a class but no "-R0000N" region: no tag ("R?") for them. */
+	wormholeRegionID: function(systemID, systems) {
+		if (!systems || systemID === null || systemID === undefined) { return null; }
+		const system = systems[systemID];
+		const id = system ? Number(system.regionID) : NaN;
+		return homeRegion.isWormhole(system) && id > 11000000 && id < 11001000 ? system.regionID : null;
+	},
+
+	/** Decorate the result of chain.nodes() in place: tag home and every node in home's region; with `all`, also
+	every other wormhole system with a neutral tag of its own region.
 	@param result { map: { rows } } from chain.nodes
-	@param homeID home system id (homeSystemID) or null
+	@param homeID home system id (homeSystemID) or null (no home group: with `all`, every tag is neutral)
 	@param systems appData.systems
 	@param regions appData.regions ({ regionID: { name } })
-	@param color palette key (color()) */
-	decorate: function(result, homeID, systems, regions, color) {
+	@param color palette key (color())
+	@param all tag every wormhole system (options.wormholeRegion) */
+	decorate: function(result, homeID, systems, regions, color, all) {
 		if (!result || !result.map || !Array.isArray(result.map.rows)) { return result; }
 		const regionID = homeRegion.homeRegionID(homeID, systems);
-		if (!regionID) { return result; }
-		const region = regions && regions[regionID];
-		const name = region && region.name ? String(region.name) : '';
-		const code = homeRegion.regionCode(name, regionID);
-		const rows = result.map.rows.filter(function(row) {
+		if (!regionID && !all) { return result; }
+		const tags = [];	// [row, region id, in home's group]
+		result.map.rows.forEach(function(row) {
 			const node = row && row.c && row.c[0];
-			if (!node || typeof node.f !== 'string' || row.destination || String(node.v).indexOf('dest-') === 0) { return false; }
-			return homeRegion.inRegion(node.systemID, regionID, systems);
+			if (!node || typeof node.f !== 'string' || row.destination || String(node.v).indexOf('dest-') === 0) { return; }
+			if (regionID && homeRegion.inRegion(node.systemID, regionID, systems)) { tags.push([row, regionID, true]); return; }
+			const other = all ? homeRegion.wormholeRegionID(node.systemID, systems) : null;
+			if (other) { tags.push([row, other, false]); }
 		});
-		const distinct = {};
-		rows.forEach(function(row) { distinct[String(row.c[0].systemID)] = true; });
-		const count = Object.keys(distinct).length;
-		rows.forEach(function(row) {
+		const distinct = {};	// region id -> { system id: true }
+		tags.forEach(function(t) { (distinct[t[1]] = distinct[t[1]] || {})[String(t[0].c[0].systemID)] = true; });
+		tags.forEach(function(t) {
 			try {
-				const node = row.c[0];
-				const isHome = String(node.systemID) === String(homeID);
-				const html = homeRegion.insertMarker(node.f, homeRegion.markerHtml(code, homeRegion.tooltip(name, code, isHome, count), color, isHome));
+				const node = t[0].c[0];
+				const region = regions && regions[t[1]];
+				const name = region && region.name ? String(region.name) : '';
+				const code = homeRegion.regionCode(name, t[1]);
+				const count = Object.keys(distinct[t[1]]).length;
+				const isHome = t[2] && String(node.systemID) === String(homeID);
+				const tip = t[2] ? homeRegion.tooltip(name, code, isHome, count) : homeRegion.otherTooltip(name, code, count);
+				const html = homeRegion.insertMarker(node.f, homeRegion.markerHtml(code, tip, color, isHome, t[1], !t[2]));
 				if (html) { node.f = html; }
 			} catch (e) {
 				if (typeof console !== 'undefined') { console.warn('home-region: could not tag chain node', e); }
@@ -158,8 +191,10 @@ const homeRegion = {
 		const wrapped = function() {
 			const result = previous.apply(this, arguments);
 			const opts = typeof options !== 'undefined' ? options : undefined;
-			if (!homeRegion.enabled(opts)) { return result; }
-			return homeRegion.decorate(result, homeRegion.homeSystemID(opts), homeRegion.systems(), homeRegion.regions(), homeRegion.color(opts));
+			const home = homeRegion.enabled(opts), all = homeRegion.wormholeEnabled(opts);
+			if (!home && !all) { return result; }
+			return homeRegion.decorate(result, home ? homeRegion.homeSystemID(opts) : null, homeRegion.systems(), homeRegion.regions(),
+				homeRegion.color(opts), all);
 		};
 		Object.keys(previous).forEach(function(k) { wrapped[k] = previous[k]; });
 		chainObj.nodes = wrapped;
@@ -167,8 +202,25 @@ const homeRegion = {
 
 	// ---- browser: tooltips, group highlight, Settings row ----
 
-	HOVER_CLASS: 'home-region-hover',
+	LIT_CLASS: 'home-region-lit',		// on the tags of the hovered tag's region
 	tipEls: null,
+
+	/** Selector for the tags of one region (data-region), or null for anything that is not a region id */
+	regionSelector: function(regionID) {
+		const id = String(regionID === null || regionID === undefined ? '' : regionID);
+		return /^\d+$/.test(id) ? "#chainMap ." + homeRegion.CLASS + "[data-region='" + id + "']" : null;
+	},
+
+	/** Light up the tags of a tag's region (only the tag itself when it has no region) */
+	highlight: function(el) {
+		homeRegion.clearHighlight();
+		const selector = homeRegion.regionSelector($(el).attr("data-region"));
+		(selector ? $(selector) : $(el)).addClass(homeRegion.LIT_CLASS);
+	},
+
+	clearHighlight: function() {
+		$("#chainMap ." + homeRegion.LIT_CLASS).removeClass(homeRegion.LIT_CLASS);
+	},
 
 	/** jBox keeps every element it is attached to: detach the old tags and attach the new ones after each draw */
 	attachTips: function() {
@@ -186,7 +238,7 @@ const homeRegion = {
 		const wrapped = function() {
 			const result = previous.apply(this, arguments);
 			try {
-				$("#chainMap").removeClass(homeRegion.HOVER_CLASS);
+				homeRegion.clearHighlight();
 				homeRegion.attachTips();
 				setTimeout(homeRegion.attachTips, 400);	// renderers that place nodes a moment later
 			} catch (e) { console.warn('home-region: tooltips', e); }
@@ -216,9 +268,10 @@ if (typeof window !== "undefined" && typeof jQuery !== "undefined" && jQuery.fn 
 	$(function() {
 		if (typeof chain !== "undefined") { homeRegion.install(chain); homeRegion.installDraw(chain); }
 
-		// Group highlight while the pointer is over any tag (delegated: survives redraws without new handlers)
+		// Region highlight while the pointer is over a tag: every tag of that region lights up (delegated: survives
+		// redraws without new handlers)
 		$(document).on("mouseenter", "#chainMap ." + homeRegion.CLASS, function() {
-			$("#chainMap").addClass(homeRegion.HOVER_CLASS);
+			homeRegion.highlight(this);
 			// Collapsing a node (double-click) redraws the nodes without chain.draw: give a new tag its tooltip now
 			if (typeof Tooltips !== 'undefined' && Tooltips.attach && $(this).is("[data-tooltip]") && !(homeRegion.tipEls && homeRegion.tipEls.is(this))) {
 				Tooltips.attach($(this));
@@ -226,10 +279,10 @@ if (typeof window !== "undefined" && typeof jQuery !== "undefined" && jQuery.fn 
 				$(this).trigger("mouseenter.jBox-attach-" + Tooltips.id);	// jBox's own handler missed this hover: open it now
 			}
 		});
-		$(document).on("mouseleave", "#chainMap ." + homeRegion.CLASS, function() { $("#chainMap").removeClass(homeRegion.HOVER_CLASS); });
+		$(document).on("mouseleave", "#chainMap ." + homeRegion.CLASS, homeRegion.clearHighlight);
 		$(document).on("change", "#homeRegion-color", homeRegion.showSample);
 		// A double-click (collapse/expand) can remove the tag under the pointer without a mouseleave
-		$(document).on("dblclick", "#chainMap", function() { $("#chainMap").removeClass(homeRegion.HOVER_CLASS); });
+		$(document).on("dblclick", "#chainMap", homeRegion.clearHighlight);
 
 		// Settings > Map Markers. Takes effect on Save (upstream Save runs options.apply() -> chain.redraw(), then
 		// options.save(), which persists options.homeRegion); Close discards it; Reset deletes the key (= on, teal).
@@ -246,6 +299,14 @@ if (typeof window !== "undefined" && typeof jQuery !== "undefined" && jQuery.fn 
 				const value = $("#homeRegion-color").val();
 				o.homeRegion = { enabled: $("#homeRegion-enabled").prop("checked"), color: homeRegion.isColor(value) ? value : homeRegion.DEFAULT_COLOR };
 			}
+		});
+
+		// Settings > Map Markers, right after Home region: every wormhole system's region tag. Reset deletes the key (= on).
+		forkSettings.register({
+			section: "markers", order: 23, id: "wormholeRegion-enabled", type: "checkbox", key: "wormholeRegion",
+			label: "WH regions:", text: "Tag every wormhole system with its region (R04)", keywords: "region tag wormhole j-space",
+			get: function(o) { return homeRegion.wormholeEnabled(o); },
+			set: function(o, on) { o.wormholeRegion = { enabled: on }; }
 		});
 	});
 }
