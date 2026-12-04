@@ -67,6 +67,8 @@ check('life left: 0 (Wanderer default) is 24h', $left(0, $T), 24 * 3600);
 check('life left: counts from when it was set', $left(5, $T - 6 * 3600), 18 * 3600);
 check('life left: never under the keep-alive while Wanderer has it', $left(1, $T - 7200), WANDERER_KEEP_PUSH);
 check('life left: just over the keep-alive stays', $left(1, $T - 1800), 1800);
+check('life left: a stable status is kept out of the automatic EOL (under 4 h 20 min -> 5 h 30 min)', $left(5, $T - 21 * 3600), WANDERER_KEEP_PUSH_STABLE);
+check('life left: a fresh 4.5 h status stays 4.5 h', $left(3, $T), 16200);
 check('life left: a set time in the future counts from now', $left(2, $T + 9999), 4 * 3600);
 check('mass', [wanderer_mass(0), wanderer_mass(1), wanderer_mass(2)], ['stable', 'destab', 'critical']);
 check('type on A', wanderer_hole_type('H296', 'K162', null, 2), ['H296', 'initial']);
@@ -286,6 +288,38 @@ $tw5 = $tw2;
 $noteID = $mapping['note:31002238']['ids'][0];
 $tw5['notes'][$noteID]['own'] = false;
 check('edited note dismissed', array_map(function ($a) { return $a['op'] . ':' . $a['key']; }, wanderer_plan($m, $mapping, $tw5)), ['dismiss:31002238']);
+
+// Gone from Tripwire, still in Wanderer: removed by Tripwire's clean-up (back, quietly) or by a user (dismissed)?
+$opsOf = function ($plan) { return array_map(function ($a) { return $a['op'] . ':' . $a['key'] . (!empty($a['quiet']) ? ':quiet' : ''); }, $plan); };
+$soon = $mapping;
+$soon['sig:' . $siteKey]['expiresAt'] = time() + 3600;
+$gone = $mapping;
+$gone['sig:' . $siteKey]['expiresAt'] = time() - 60;
+$siteObj = $m['sigs'][$siteKey];
+$byUser = ['wh' => [], 'sig' => [$siteObj['systemID'] . ':' . strtolower($siteObj['state']['sig']) => true]];
+$noneByUser = ['wh' => [], 'sig' => []];
+check('audit log off, before its expiry: a user deleted it', $opsOf(wanderer_plan($m, $soon, $tw3 + ['userDeleted' => null])), ['dismiss:' . $siteKey]);
+check('audit log off, past its expiry: back, quietly', $opsOf(wanderer_plan($m, $gone, $tw3 + ['userDeleted' => null])), ['create:' . $siteKey . ':quiet']);
+check('audit log, no user delete: cleaned up, back before its expiry too', $opsOf(wanderer_plan($m, $soon, $tw3 + ['userDeleted' => $noneByUser])), ['create:' . $siteKey . ':quiet']);
+check('audit log, a user deleted it: dismissed even past its expiry', $opsOf(wanderer_plan($m, $gone, $tw3 + ['userDeleted' => $byUser])), ['dismiss:' . $siteKey]);
+check('no expiry recorded (never expires): dismissed', $opsOf(wanderer_plan($m, $mapping, $tw3 + ['userDeleted' => $noneByUser])), ['dismiss:' . $siteKey]);
+// cleaned up while pilots mapped the hole again (a bare automapper hole between the same systems): adopted, not duplicated
+$hk = 'c0000000-0000-4000-8000-000000000001';
+$hObj = $m['holes'][$hk];
+$tw10 = $tw2;
+unset($tw10['holes'][$mapping['hole:' . $hk]['ids'][0]], $tw10['sigs'][$mapping['hole:' . $hk]['ids'][1]], $tw10['sigs'][$mapping['hole:' . $hk]['ids'][2]]);
+$tw10['holes'][900] = ['id' => 900, 'initialID' => 901, 'secondaryID' => 902, 'type' => null, 'parent' => null, 'life' => 'stable', 'mass' => 'stable'];
+$tw10['sigs'][901] = ['id' => 901, 'signatureID' => null, 'systemID' => $hObj['a'], 'type' => 'wormhole'];
+$tw10['sigs'][902] = ['id' => 902, 'signatureID' => null, 'systemID' => $hObj['b'], 'type' => 'wormhole'];
+$mapping10 = $mapping;
+$mapping10['hole:' . $hk]['expiresAt'] = time() - 60;
+$mapping10['hole:' . $hk]['origin'] = 'adopted';
+$back = array_values(array_filter(wanderer_plan($m, $mapping10, $tw10 + ['userDeleted' => null]), function ($a) use ($hk) { return $a['key'] === $hk; }));
+check('cleaned up, mapped again meanwhile: adopted, quietly, origin kept', array_map(function ($a) { return [$a['op'], $a['target'] ?? null, $a['quiet'] ?? false, $a['origin'] ?? null]; }, $back),
+    [['adopt', ['hole' => 900], true, 'adopted']]);
+unset($tw10['holes'][900], $tw10['sigs'][901], $tw10['sigs'][902]);
+$back = array_values(array_filter(wanderer_plan($m, $mapping10, $tw10 + ['userDeleted' => null]), function ($a) use ($hk) { return $a['key'] === $hk; }));
+check('cleaned up, nothing to adopt: created, quietly, origin kept', array_map(function ($a) { return [$a['op'], $a['quiet'] ?? false, $a['origin'] ?? null]; }, $back), [['create', true, 'adopted']]);
 
 // A site that turns into a hole's signature: adopted by the hole, the old site mapping forgotten (no delete)
 $f6 = $f;

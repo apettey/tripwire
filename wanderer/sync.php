@@ -95,7 +95,7 @@ function wanderer_sync_mask(PDO $db, array $row, $reason = 'interval') {
             // not read this time: leave the structures as they are (an empty list would remove them)
             foreach ($mapping as $k => $m) if ($m['kind'] === 'structure') { $model['structures'][$m['key']] = ['key' => $m['key'], 'systemID' => 0, 'state' => $m['state'] ?? []]; }
         }
-        $tw = wanderer_tw_state($db, $mask, $mapping);
+        $tw = wanderer_tw_state($db, $mask, $mapping, $row['lastSuccessAt'] ? strtotime($row['lastSuccessAt'] . ' UTC') : null);
         // Save and Sync now never approve held removals: only Mask Admin's "Remove them now" (removeHeld) does
         $actions = wanderer_plan($model, $mapping, $tw, ['approve' => $approve]);
         $quiet = $row['firstImportAt'] === null;

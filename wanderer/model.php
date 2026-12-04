@@ -38,6 +38,11 @@ const WANDERER_SITE_LIFE = 604800;  // sites: 7 days, the fork's site default (s
 // open browser reload the mask's signatures), and Tripwire's clean-up needs a Wanderer outage of over 2 hours
 const WANDERER_KEEP_ALIVE = 1800;
 const WANDERER_KEEP_PUSH = 7200;
+// A hole that is stable in Wanderer and in Tripwire is kept further out: Tripwire's wormholeCritical event marks a stable
+// hole critical (EOL) once lifeLeft is under 4 h. Under 4 h 20 min (so runs up to 20 min apart never let it get there)
+// it goes to 5 h 30 min (rewritten about every 70 minutes)
+const WANDERER_KEEP_ALIVE_STABLE = 15600;
+const WANDERER_KEEP_PUSH_STABLE = 19800;
 const WANDERER_HOLE_LIFE = 86400;   // a wormhole signature without a connection
 // ship_size_type: 0 frigate, 1 medium, 2 large (Wanderer's default, so it says nothing), 3 freighter, 4 capital
 const WANDERER_SIZE_DUMMY = [0 => 'SML', 1 => 'MED', 4 => 'XLG'];
@@ -183,14 +188,39 @@ function wanderer_time_status($timeStatus) {
 
 /**
  * Tripwire's lifeLeft ('Y-m-d H:i:s', PHP time like signatures.php) for a Wanderer time_status set at $from (unix): the
- * status's hours from then; under WANDERER_KEEP_ALIVE from now (Wanderer still has the hole) it is WANDERER_KEEP_PUSH, as
- * wanderer_keep_alive would make it on the next run (so that run doesn't rewrite it).
+ * status's hours from then; under the keep-alive threshold from now (Wanderer still has the hole) it is the keep-alive
+ * push, as wanderer_keep_alive would make it on the next run (so that run doesn't rewrite it). A stable status (4.5 h and
+ * up) uses the stable pair, so Tripwire doesn't mark the hole EOL.
  */
 function wanderer_hole_left($timeStatus, $from, $now = null) {
     $now = $now ?? time();
     $from = min((int) ($from ?: $now), $now);
-    $left = $from + (int) round(WANDERER_STATUS_HOURS[wanderer_time_status($timeStatus)] * 3600);
-    return date('Y-m-d H:i:s', $left < $now + WANDERER_KEEP_ALIVE ? $now + WANDERER_KEEP_PUSH : $left);
+    $left = $from + (int) round(wanderer_status_hours($timeStatus) * 3600);
+    [$keep, $push] = wanderer_keep_pair(wanderer_life($timeStatus)[0] !== 'critical');
+    return date('Y-m-d H:i:s', $left < $now + $keep ? $now + $push : $left);
+}
+
+/** [keep-alive threshold, push] in seconds from now: $stable for a hole stable in Wanderer and in Tripwire */
+function wanderer_keep_pair($stable) {
+    return $stable ? [WANDERER_KEEP_ALIVE_STABLE, WANDERER_KEEP_PUSH_STABLE] : [WANDERER_KEEP_ALIVE, WANDERER_KEEP_PUSH];
+}
+
+/**
+ * Gone from Tripwire while Wanderer still has it: did Tripwire's own clean-up (signatureClean / wormholeClean, MySQL
+ * events that write no audit entry) remove it, rather than a user? Only something that expires (expiresAt known) can be
+ * cleaned up. $tw['userDeleted']: deletes by users from the audit log since the last successful run (['wh' => [wormhole
+ * id => true], 'sig' => ["system:sig id" => true]]), null when the audit log is off: then it is "past the expiry the sync
+ * last left it with".
+ */
+function wanderer_cleaned_up(array $row, array $obj, array $tw, $now) {
+    if (!in_array($row['kind'], ['hole', 'whsig', 'sig'], true) || empty($row['expiresAt'])) return false;
+    $deleted = $tw['userDeleted'] ?? null;
+    if ($deleted === null) return (int) $row['expiresAt'] <= $now;
+    if ($row['kind'] === 'sig') {
+        $sig = $obj['state']['sig'] ?? null;
+        return $sig === null || !isset($deleted['sig'][(int) $obj['systemID'] . ':' . strtolower($sig)]);
+    }
+    return !isset($deleted['wh'][(int) ($row['ids'][0] ?? 0)]);
 }
 
 /** Life of a hole from Wanderer's time_status: [life, eol ('1h' / '4h' / null), lifeLength] */
@@ -388,7 +418,8 @@ function wanderer_blank_type($type) {
  * object), 'row' (mapping), 'fields' (changed state fields), 'target' (adopted Tripwire object: ['hole' => id] / ['sig' => id]
  * ...), 'absorb' (update: side => id of an unclaimed plain signature with the new ID, taken over as that side)].
  * Mapping rows carry 'missing' (snapshots in a row the object was absent from) and 'missingSince' (unix, the first of
- * them). $opts['approve']: a mask admin approved removing up to that many held objects (Mask Admin > Wanderer > Remove
+ * them). A mapped object Tripwire's clean-up removed (wanderer_cleaned_up) is looked for and adopted or created again
+ * like a new one, with 'quiet' => true (and the mapping's 'origin' when created). $opts['approve']: a mask admin approved removing up to that many held objects (Mask Admin > Wanderer > Remove
  * them now): held removals go now when there are no more than that. $opts['now']: unix time (tests).
  * A 'hold' action: ['op' => 'hold', 'key' => 'empty' | 'share' | 'sigs', 'count' => objects held, 'releaseAt' => unix
  * time they go on their own (null for 'empty')].
@@ -468,19 +499,22 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
 
     foreach ($desired as $mk => [$kind, $obj]) {
         $row = $mapping[$mk] ?? null;
+        $back = null;   // the mapping of an object Tripwire's clean-up removed: found or created again, quietly
         if ($row) {
             if ((int) ($row['missing'] ?? 0) > 0) $actions[] = ['op' => 'seen', 'kind' => $kind, 'key' => $obj['key'], 'row' => $row];
             if (!empty($row['dismissed'])) continue;
             if (!$exists($row)) {
-                // gone from Tripwire. Past the time Tripwire's own clean-up removes it (the expiry the sync last left it
-                // with): it expired there (a Wanderer outage), so it comes back, quietly. Before that: a user deleted it.
-                if (in_array($kind, ['hole', 'whsig', 'sig'], true) && !empty($row['expiresAt']) && (int) $row['expiresAt'] <= $now) {
-                    $actions[] = ['op' => 'create', 'kind' => $kind, 'key' => $obj['key'], 'obj' => $obj, 'quiet' => true, 'row' => $row];
-                } else {
+                // gone from Tripwire: removed by Tripwire's own clean-up (a Wanderer outage) -> back, quietly, through the
+                // same search as a new object (pilots may have mapped it again meanwhile); removed by a user -> left gone
+                if (!wanderer_cleaned_up($row, $obj, $tw, $now)) {
                     $actions[] = ['op' => 'dismiss', 'kind' => $kind, 'key' => $obj['key'], 'row' => $row, 'obj' => $obj];
+                    continue;
                 }
-                continue;
+                $back = $row;
+                $row = null;
             }
+        }
+        if ($row) {
             $fields = wanderer_changed($row['state'], $obj['state']);
             if ($fields) {
                 $action = ['op' => 'update', 'kind' => $kind, 'key' => $obj['key'], 'row' => $row, 'obj' => $obj, 'fields' => $fields];
@@ -549,8 +583,10 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
                     || (isset($target['structure']) && in_array((int) $target['structure'], $lids, true))) { $target['origin'] = $lrow['origin']; break; }
             }
         }
-        $actions[] = $target ? ['op' => 'adopt', 'kind' => $kind, 'key' => $obj['key'], 'obj' => $obj, 'target' => $target]
+        $action = $target ? ['op' => 'adopt', 'kind' => $kind, 'key' => $obj['key'], 'obj' => $obj, 'target' => $target]
             : ['op' => 'create', 'kind' => $kind, 'key' => $obj['key'], 'obj' => $obj];
+        if ($back) { $action['quiet'] = true; $action['origin'] = $back['origin']; }
+        $actions[] = $action;
     }
 
     // Gone from Wanderer: remove what the sync created or adopted (unless something else adopted it just now), but only
