@@ -142,7 +142,7 @@
       "stage": "intermediate", "audience": "all", "kind": "active", "commands": ["destinations.open", "destinations.add"], "panels": [], "use": ["opened"] },
     { "id": "favouritesPanel", "try": "panel.favourites", "title": "Favourites panel", "section": "routes", "prs": [17, 161, 197], "settingsKey": "favoritesPanel",
       "stage": "core", "audience": "all", "kind": "active", "commands": ["favourites.add", "panel.favourites"], "panels": ["favouritesWidget"], "use": ["added"] },
-    { "id": "favouritesRouteStrip", "title": "Favourites: route as jump markers", "section": "routes", "prs": [40], "settingsKey": "favouritesRouteStrip",
+    { "id": "favouritesRouteStrip", "title": "Favourites: route as jump markers", "section": "routes", "prs": [40, 198], "settingsKey": "favouritesRouteStrip",
       "stage": "intermediate", "audience": "all", "kind": "passive", "commands": [], "panels": [], "use": [], "exposed": ".fav-strip" },
     { "id": "setRouteInGame", "title": "Set route in game", "section": "routes", "prs": [25, 101], "settingsKey": null,
       "stage": "intermediate", "audience": "all", "kind": "active", "commands": [], "panels": [], "use": ["sent"] },

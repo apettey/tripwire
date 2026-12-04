@@ -1,6 +1,15 @@
 {
   "features": [
     {
+      "pr": 198,
+      "date": "2026-12-04",
+      "title": "Favourites: jump markers name the hole",
+      "description": "Hover a wormhole jump on a Favourites route and it now names the system the way your chain map does, for example \"ABC (J160650)\" instead of just the J-code, so you can find each hole on the map. Holes without a name still show the J-code, and so does every hole when Settings > Chain Map keeps signature names off the map.",
+      "images": [
+        { "src": "whats-new/img/pr-198-favourites-marker-hole-name.png", "caption": "The Amarr route's first wormhole jump: hole A (J160650), as on the map" }
+      ]
+    },
+    {
       "pr": 197,
       "date": "2026-12-03",
       "title": "Favourites: routes from the selected system",

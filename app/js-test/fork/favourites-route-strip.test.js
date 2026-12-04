@@ -87,6 +87,23 @@ describe('Favourites route strip', () => {
 		it('No wormhole', () => assert.equal(rs.holeLabel(null, 1, 2, 1), ''));
 	});
 
+	describe('lineNodeName (the hole name the chain map shows)', () => {
+		// Dodixie (top) -> J160650 reached by sig "A" -> Ashab reached by sig " ABC "; a calculated favourite node
+		const rows = [
+			{ c: [{ v: 1, systemID: 30002659 }], pathHome: [] },
+			{ c: [{ v: 2, systemID: 31000880 }], pathHome: [{ name: 'A' }] },
+			{ c: [{ v: 3, systemID: 30003491 }], pathHome: [{ name: 'A' }, { name: ' ABC ' }] },
+			{ c: [{ v: 4, systemID: 30003491 }], pathHome: [{ name: 'A' }, { name: '' }] },
+			{ c: [{ v: 5, systemID: 30002187 }], pathHome: [{ name: 'A' }, { name: 'X', path: [1] }] }
+		];
+		it('Going out: the name of the node you arrive at', () => assert.equal(rs.lineNodeName(rows, [3, 2, [], 7], 30003491), 'ABC'));
+		it('Going back: the name of the node you arrive at', () => assert.equal(rs.lineNodeName(rows, [2, 1, [], 6], '31000880'), 'A'));
+		it('Top of the chain has no hole name', () => assert.equal(rs.lineNodeName(rows, [2, 1, [], 6], 30002659), ''));
+		it('Hole without a name', () => assert.equal(rs.lineNodeName(rows, [4, 2, [], 8], 30003491), ''));
+		it('Calculated route node: not a hole name', () => assert.equal(rs.lineNodeName(rows, [5, 3, [], undefined], 30002187), ''));
+		it('No line', () => assert.equal(rs.lineNodeName(rows, undefined, 30003491), ''));
+	});
+
 	describe('steps', () => {
 		const paths = {
 			[HEK + '>' + JITA]: [HEK, AMAMAKE, PERIMETER, JITA],
@@ -189,6 +206,14 @@ describe('Favourites route strip', () => {
 			assert.equal(u[0].systemKind, 'unknown');
 		});
 		it('No steps', () => assert.deepEqual(rs.markers(null, lookup, regionName), []));
+		it('Named hole: the chain map\'s name first, the J-code after it', () => {
+			const n = rs.markers([steps[1]], lookup, regionName, () => ({ label: 'H296', name: 'ABC' }));
+			assert.equal(n[0].title, 'Jump 1 of 1: Wormhole H296 → ABC (J100001) C5 · A-R00001');
+		});
+		it('Name equal to the system name: not repeated', () => {
+			const n = rs.markers([steps[1]], lookup, regionName, () => ({ label: 'H296', name: 'J100001' }));
+			assert.equal(n[0].title, 'Jump 1 of 1: Wormhole H296 → J100001 C5 · A-R00001');
+		});
 		it('Thera and Turnur hops: circles in the hub colour', () => {
 			assert.deepEqual([m[2].colour, m[2].systemKind], ['#ffc800', 'hub-thera']);
 			assert.deepEqual([m[3].colour, m[3].systemKind], ['#FF4DFF', 'hub-turnur']);
