@@ -183,7 +183,7 @@ try {
     $clean();
     check('Tripwire clean-up ran, the hole is still in Wanderer: still on the map', [sig($db, $mask, 'abc123') !== null, holeOf($db, (int) sig($db, $mask, 'abc123')['id']) !== null, sig($db, $mask, 'rel555') !== null], [true, true, true]);
     check('a Tripwire-native hole expires as always', [sig($db, $mask, 'nat111'), q($db, 'SELECT id FROM signatures WHERE id = ?', [$natB])], [null, []]);
-    check('kept alive: 30 min ahead, both sides alike', [abs($leftOf('abc123') - WANDERER_KEEP_ALIVE) < 120, sig($db, $mask, 'abc123')['lifeLeft'] === sig($db, $mask, 'xyz789')['lifeLeft']], [true, true]);
+    check('kept alive: 2 h ahead, both sides alike', [abs($leftOf('abc123') - WANDERER_KEEP_PUSH) < 120, sig($db, $mask, 'abc123')['lifeLeft'] === sig($db, $mask, 'xyz789')['lifeLeft']], [true, true]);
 
     // ---- a synced site deleted in Tripwire stays deleted ----
     $db->prepare('DELETE FROM signatures WHERE id = ?')->execute([(int) sig($db, $mask, 'jkl012')['id']]);
@@ -265,6 +265,68 @@ try {
     check('plain sig absorbed as the far side', [$r['counts']['errors'], count(q($db, 'SELECT id FROM signatures WHERE maskID = ? AND signatureID = "zzz999"', [$mask])),
         in_array($scouted, [(int) $bareNow['initialID'], (int) $bareNow['secondaryID']], true), q($db, 'SELECT id FROM signatures WHERE id = ?', [$bareB]), sig($db, $mask, 'zzz999')['type']],
         [0, 1, true, [], 'wormhole']);
+
+    // ---- keep-alive doesn't rewrite on every run (each write reloads every browser's signature list) ----
+    $snapRows = function () use ($db, $mask) { return q($db, 'SELECT id, lifeLeft, modifiedTime FROM signatures WHERE maskID = ? ORDER BY id', [$mask]); };
+    wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
+    $before = $snapRows();
+    sleep(1);
+    $r = wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
+    check('second run: nothing rewritten', [$r['counts']['keptAlive'], $r['counts']['updated'], $snapRows() === $before], [0, 0, true]);
+
+    // ---- life left: a reset in Wanderer extends it; a step-down or an adoption never outlives Tripwire's ----
+    $hole1 = function () use ($db, $mask) { return holeOf($db, (int) sig($db, $mask, 'abc123')['id']); };
+    $setConn = function ($id, $ts) use (&$F) { foreach ($F['connections'] as &$cn) if ($cn['id'] === $id) $cn['time_status'] = $ts; };
+    $setConn('c0000000-0000-4000-8000-000000000001', 5);   // EOL (Wanderer's) -> reset to 24h in Wanderer
+    wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
+    check('reset to 24h in Wanderer: extended', [$hole1()['life'], abs($leftOf('abc123') - 24 * 3600) < 120], ['stable', true]);
+    $db->prepare('UPDATE wormholes SET life = "critical" WHERE id = ?')->execute([(int) $hole1()['id']]);   // a pilot marks it EOL
+    $db->prepare('UPDATE signatures SET lifeLeft = NOW() + INTERVAL 1 HOUR WHERE id IN (?, ?)')->execute([(int) $hole1()['initialID'], (int) $hole1()['secondaryID']]);
+    $setConn('c0000000-0000-4000-8000-000000000001', 4);   // Wanderer's own step-down 24h -> 16h
+    $r = wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
+    check("pilot's EOL survives Wanderer's step-down", [$r['counts']['updated'], $hole1()['life'], $leftOf('abc123') <= 3600 + 60], [1, 'critical', true]);
+    $setConn('c0000000-0000-4000-8000-000000000001', 6);   // even a status increase: Tripwire critical, Wanderer never said so
+    wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
+    check("pilot's EOL survives a status increase too", [$hole1()['life'], $leftOf('abc123') <= 3600 + 60], ['critical', true]);
+    // adopting a hole a pilot already marked EOL (Wanderer says 24h): keeps its hour
+    $ins->execute([null, 31000376, 'wormhole', null, $mask]);
+    $eolA = (int) $db->lastInsertId();
+    $ins->execute([null, 30002537, 'wormhole', null, $mask]);
+    $eolB = (int) $db->lastInsertId();
+    $db->prepare('UPDATE signatures SET lifeLeft = NOW() + INTERVAL 50 MINUTE WHERE id IN (?, ?)')->execute([$eolA, $eolB]);
+    $db->prepare('INSERT INTO wormholes (initialID, secondaryID, type, parent, life, mass, maskID) VALUES (?, ?, NULL, "initial", "critical", "stable", ?)')->execute([$eolA, $eolB, $mask]);
+    $eolHole = (int) $db->lastInsertId();
+    $F['connections'][] = ['id' => 'c-adopt-eol', 'map_id' => $F['map']['id'], 'solar_system_source' => 31000376, 'solar_system_target' => 30002537, 'mass_status' => 0, 'time_status' => 5,
+        'ship_size_type' => 2, 'type' => 0, 'wormhole_type' => null, 'locked' => false, 'inserted_at' => gmdate('Y-m-d\TH:i:s\Z'), 'updated_at' => gmdate('Y-m-d\TH:i:s\Z')];
+    $r = wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
+    $eolLeft = strtotime(q($db, 'SELECT lifeLeft FROM signatures WHERE id = ?', [$eolA])[0]['lifeLeft']) - time();
+    check('adopted EOL hole keeps its life', [$r['counts']['adopted'], q($db, 'SELECT life FROM wormholes WHERE id = ?', [$eolHole])[0]['life'], $eolLeft <= 50 * 60 + 60], [1, 'critical', true]);
+
+    // ---- gone from Tripwire: expired there (Wanderer outage) comes back quietly; a user's delete stays ----
+    $mk = q($db, 'SELECT wandererKey, expiresAt FROM fork_wanderer_objects WHERE maskID = ? AND kind = "hole" AND wandererKey = "c0000000-0000-4000-8000-000000000001"', [$mask])[0];
+    check('expiry remembered', $mk['expiresAt'] !== null && (int) $mk['expiresAt'] > time(), true);
+    $db->prepare('UPDATE fork_wanderer_objects SET expiresAt = UNIX_TIMESTAMP() - 60 WHERE maskID = ? AND wandererKey = ?')->execute([$mask, $mk['wandererKey']]);
+    $old = $hole1();
+    $db->prepare('DELETE FROM signatures WHERE id IN (?, ?)')->execute([(int) $old['initialID'], (int) $old['secondaryID']]);   // Tripwire's clean-up
+    $db->prepare('DELETE FROM wormholes WHERE id = ?')->execute([(int) $old['id']]);
+    $r = wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
+    $new = $hole1();
+    $quietNew = (int) q($db, 'SELECT COUNT(*) n FROM discord_sent WHERE maskID = ? AND kind = "chole" AND ref = ?', [$mask, 'wh:' . (int) ($new['id'] ?? 0)])[0]['n'];
+    check('expired in Tripwire, still in Wanderer: back, quietly', [$r['counts']['created'], $r['counts']['dismissed'], $new !== null, $quietNew, ((array) wanderer_marks($db, $mask)['s'])[(int) sig($db, $mask, 'abc123')['id']] ?? null], [1, 0, true, 1, 3]);
+    $site = sig($db, $mask, 'rel555');
+    $db->prepare('DELETE FROM signatures WHERE id = ?')->execute([(int) $site['id']]);   // a user deletes it (its expiry is days away)
+    $r = wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
+    check("a user's delete stays (dismissed)", [$r['counts']['dismissed'], $r['counts']['created'], sig($db, $mask, 'rel555')], [1, 0, null]);
+
+    // ---- an approval survives a failed run ----
+    $db->prepare('UPDATE fork_wanderer_maps SET removeHeld = 5 WHERE maskID = ?')->execute([$mask]);
+    $apiStatus = 500;
+    wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
+    check('failed run keeps the approval', (int) linkRow($db, $mask)['removeHeld'], 5);
+    $apiStatus = 200;
+    wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
+    check('successful run uses it up', linkRow($db, $mask)['removeHeld'], null);
+    $db->prepare('UPDATE fork_wanderer_maps SET failures = 0 WHERE maskID = ?')->execute([$mask]);
 
     // ---- failures: plain words, backoff, other data untouched ----
     $apiStatus = 401;

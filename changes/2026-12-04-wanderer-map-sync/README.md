@@ -118,13 +118,19 @@ feature lives only in Mask Admin, so it is easy to miss.
   becomes 24 h at once. start_time isn't in the API and `updated_at` moves with any edit of the connection, so the
   life left is: on first sight, the status's hours from `updated_at` (or `inserted_at`); after a change of
   `time_status` the sync sees, the status's hours from then (EOL: 1 h, so the countdown shows under 1 h). The age is
-  the connection's `inserted_at`.
-- Tripwire's clean-up (`wormholeClean` / `signatureClean`) never removes what Wanderer still lists: every successful
-  run pushes `lifeLeft` of synced and adopted holes and signatures that are still on the Wanderer map to at least 30
-  min ahead (a hole Wanderer keeps EOL longer than an hour shows under 30 min, not expired). Chosen over re-creating
-  holes Tripwire removed: the clean-up is a MySQL event that leaves no trace telling it from a user's delete, and
-  re-creating would give new rows, new-hole alerts again and lose users' edits. While Wanderer can't be read, Tripwire's
-  own expiry applies. When Wanderer removes or expires a connection, it goes through the two-step removal; many at
+  the connection's `inserted_at`. Only a status that goes up (reset by hand in Wanderer) can give a hole more life;
+  Wanderer's own step-downs and adopting a hole only ever shorten it, so a pilot's shorter real expiry (EOL marked in
+  Tripwire) stays, and a hole that is critical in Tripwire while Wanderer never said so is never extended.
+- Tripwire's clean-up (`wormholeClean` / `signatureClean`) never removes what Wanderer still lists: a successful run
+  that finds `lifeLeft` of a synced or adopted hole or signature still on the Wanderer map under 30 min ahead pushes it
+  to 2 h ahead (a hole Wanderer keeps EOL longer than an hour shows between 30 min and 2 h, not expired). The
+  hysteresis matters: each write makes every open browser reload the mask's signatures, so a row is rewritten about
+  every 90 minutes, not on every run (tested: a second run changes nothing). While Wanderer can't be read,
+  Tripwire's own expiry applies.
+- Gone from Tripwire but still in Wanderer: the sync remembers when Tripwire's clean-up would remove each synced
+  object (`fork_wanderer_objects.expiresAt`: `lifeLeft`, plus 10% of the life for holes). Gone after that time (an
+  outage over 2 h let the clean-up run) -> re-created quietly (no new-hole alerts, marked as a quiet import); gone
+  before it -> a user deleted it, and it stays dismissed. When Wanderer removes or expires a connection, it goes through the two-step removal; many at
   once (downtime) are held and go after 3 snapshots over 15 min (tested; with live updates the 15-minute full check
   provides them).
 - "Last changes" is the last run that changed something (runs that find nothing new leave it), with its time.
@@ -135,7 +141,8 @@ feature lives only in Mask Admin, so it is easy to miss.
   "Held back: N objects ... removed on their own once they stay missing for 3 syncs and 15 minutes" with a
   "Remove them now..." button (confirm "Remove N objects that are no longer on the Wanderer map?"), which removes
   them in the next run (within seconds). Held objects keep being counted, so a real collapse or signatures wiped
-  after downtime go on their own after 3 snapshots spanning 15 minutes. Save and Sync now never approve a hold.
+  after downtime go on their own after 3 snapshots spanning 15 minutes. Save and Sync now never approve a hold. An
+  approval is used up only by a successful run; a failed one keeps it for the next.
 - The worker: 10 s per request, a run skips structures after 25 s, at most 20 s of runs before the event streams are
   read again (they are also read between requests); event snapshots at most every 30 s per map, a dropped stream asks
   for one at most once per interval, and its reconnect backoff only starts over once it stayed up a minute.

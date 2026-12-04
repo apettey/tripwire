@@ -32,9 +32,12 @@ const WANDERER_LIFE_LENGTH = [0 => 86400, 1 => 86400, 2 => 86400, 3 => 16200, 4 
 // Wanderer's default, which its clean-up turns into 24h (from then) right away. start_time is internal (not in the API).
 const WANDERER_STATUS_HOURS = [1 => 1, 2 => 4, 3 => 4.5, 4 => 16, 5 => 24, 6 => 48];
 const WANDERER_SITE_LIFE = 604800;  // sites: 7 days, the fork's site default (sig-expiry.js)
-// What the sync keeps listed in Wanderer is never left to expire in Tripwire: each run pushes lifeLeft to at least this far
-// ahead (Tripwire's clean-up removes holes 10% of their life after lifeLeft, sites at lifeLeft; runs are <= 15 min apart)
+// What the sync keeps listed in Wanderer is never left to expire in Tripwire: a run that finds lifeLeft closer than
+// WANDERER_KEEP_ALIVE pushes it to WANDERER_KEEP_PUSH ahead (Tripwire's clean-up removes holes 10% of their life after
+// lifeLeft, sites at lifeLeft), so a row is rewritten about every 90 minutes, not on every run (each write makes every
+// open browser reload the mask's signatures), and Tripwire's clean-up needs a Wanderer outage of over 2 hours
 const WANDERER_KEEP_ALIVE = 1800;
+const WANDERER_KEEP_PUSH = 7200;
 const WANDERER_HOLE_LIFE = 86400;   // a wormhole signature without a connection
 // ship_size_type: 0 frigate, 1 medium, 2 large (Wanderer's default, so it says nothing), 3 freighter, 4 capital
 const WANDERER_SIZE_DUMMY = [0 => 'SML', 1 => 'MED', 4 => 'XLG'];
@@ -167,6 +170,11 @@ function wanderer_note_html(array $f, $mapName) {
     return implode('', $lines);
 }
 
+/** Hours of life left a time_status stands for */
+function wanderer_status_hours($timeStatus) {
+    return WANDERER_STATUS_HOURS[wanderer_time_status($timeStatus)];
+}
+
 /** time_status as Wanderer acts on it: 0 (its default) is 24h */
 function wanderer_time_status($timeStatus) {
     $ts = (int) $timeStatus;
@@ -175,12 +183,14 @@ function wanderer_time_status($timeStatus) {
 
 /**
  * Tripwire's lifeLeft ('Y-m-d H:i:s', PHP time like signatures.php) for a Wanderer time_status set at $from (unix): the
- * status's hours from then, but never under WANDERER_KEEP_ALIVE from now (Wanderer still has the hole).
+ * status's hours from then; under WANDERER_KEEP_ALIVE from now (Wanderer still has the hole) it is WANDERER_KEEP_PUSH, as
+ * wanderer_keep_alive would make it on the next run (so that run doesn't rewrite it).
  */
 function wanderer_hole_left($timeStatus, $from, $now = null) {
     $now = $now ?? time();
     $from = min((int) ($from ?: $now), $now);
-    return date('Y-m-d H:i:s', max($from + (int) round(WANDERER_STATUS_HOURS[wanderer_time_status($timeStatus)] * 3600), $now + WANDERER_KEEP_ALIVE));
+    $left = $from + (int) round(WANDERER_STATUS_HOURS[wanderer_time_status($timeStatus)] * 3600);
+    return date('Y-m-d H:i:s', $left < $now + WANDERER_KEEP_ALIVE ? $now + WANDERER_KEEP_PUSH : $left);
 }
 
 /** Life of a hole from Wanderer's time_status: [life, eol ('1h' / '4h' / null), lifeLength] */
@@ -384,6 +394,7 @@ function wanderer_blank_type($type) {
  * time they go on their own (null for 'empty')].
  */
 function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []) {
+    $now = (int) ($opts['now'] ?? time());
     $actions = [];
     $kinds = ['holes' => 'hole', 'whsigs' => 'whsig', 'sigs' => 'sig', 'notes' => 'note', 'structures' => 'structure'];
     $desired = [];
@@ -460,7 +471,16 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
         if ($row) {
             if ((int) ($row['missing'] ?? 0) > 0) $actions[] = ['op' => 'seen', 'kind' => $kind, 'key' => $obj['key'], 'row' => $row];
             if (!empty($row['dismissed'])) continue;
-            if (!$exists($row)) { $actions[] = ['op' => 'dismiss', 'kind' => $kind, 'key' => $obj['key'], 'row' => $row, 'obj' => $obj]; continue; }
+            if (!$exists($row)) {
+                // gone from Tripwire. Past the time Tripwire's own clean-up removes it (the expiry the sync last left it
+                // with): it expired there (a Wanderer outage), so it comes back, quietly. Before that: a user deleted it.
+                if (in_array($kind, ['hole', 'whsig', 'sig'], true) && !empty($row['expiresAt']) && (int) $row['expiresAt'] <= $now) {
+                    $actions[] = ['op' => 'create', 'kind' => $kind, 'key' => $obj['key'], 'obj' => $obj, 'quiet' => true, 'row' => $row];
+                } else {
+                    $actions[] = ['op' => 'dismiss', 'kind' => $kind, 'key' => $obj['key'], 'row' => $row, 'obj' => $obj];
+                }
+                continue;
+            }
             $fields = wanderer_changed($row['state'], $obj['state']);
             if ($fields) {
                 $action = ['op' => 'update', 'kind' => $kind, 'key' => $obj['key'], 'row' => $row, 'obj' => $obj, 'fields' => $fields];
@@ -535,7 +555,6 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
 
     // Gone from Wanderer: remove what the sync created or adopted (unless something else adopted it just now), but only
     // once it was missing from two snapshots in a row; removals that look like a broken answer are held (WANDERER_HOLD_*)
-    $now = (int) ($opts['now'] ?? time());
     $pending = [];
     foreach ($leaving as $mk => $row) {
         $still = !empty($row['dismissed']) ? false : $exists($row);

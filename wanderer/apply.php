@@ -24,7 +24,7 @@ function wanderer_as_sync(PDO $db, $maskID, callable $fn) {
 
 /** Mapping rows of a mask: "kind:key" => [kind, key, ids, origin, quiet, state, dismissed] */
 function wanderer_mapping(PDO $db, $maskID) {
-    $stmt = $db->prepare('SELECT kind, wandererKey, ids, origin, quiet, dismissed, missing, missingSince, state FROM fork_wanderer_objects WHERE maskID = ?');
+    $stmt = $db->prepare('SELECT kind, wandererKey, ids, origin, quiet, dismissed, missing, missingSince, expiresAt, state FROM fork_wanderer_objects WHERE maskID = ?');
     $stmt->execute([(string) $maskID]);
     $out = [];
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
@@ -32,7 +32,7 @@ function wanderer_mapping(PDO $db, $maskID) {
         $out[$r['kind'] . ':' . $r['wandererKey']] = ['kind' => $r['kind'], 'key' => $r['wandererKey'],
             'ids' => array_map('intval', array_filter(explode(',', (string) $r['ids']), 'strlen')), 'origin' => $r['origin'],
             'quiet' => (bool) $r['quiet'], 'dismissed' => (bool) $r['dismissed'], 'missing' => (int) $r['missing'],
-            'missingSince' => $r['missingSince'] ? strtotime($r['missingSince'] . ' UTC') : null, 'state' => is_array($state) ? $state : null];
+            'missingSince' => $r['missingSince'] ? strtotime($r['missingSince'] . ' UTC') : null, 'expiresAt' => $r['expiresAt'] === null ? null : (int) $r['expiresAt'], 'state' => is_array($state) ? $state : null];
     }
     return $out;
 }
@@ -108,10 +108,13 @@ function wanderer_add_hole(PDO $db, $a, $b, $sigA, $sigB, array $st, $lifeTime, 
 /** Writes a hole's state onto Tripwire's rows. $sideA / $sideB: the signature rows in Wanderer's A / B system; $fields: the
  *  state fields to write (all of them for a new link, the changed ones later); $fillOnly: adoption (only blanks, and only
  *  a worse life / mass). $b: B's system (a far side not known yet is set to it). Always saves both signatures, so every
- *  browser on the mask picks the change (and the mark) up. The life left always follows Wanderer (adoption too):
- *  $statusFrom is when the time_status was set (unix). */
-function wanderer_write_hole(PDO $db, $w, $sideA, $sideB, array $st, array $fields, $fillOnly, $b = null, $statusFrom = null) {
+ *  browser on the mask picks the change (and the mark) up. The life left follows Wanderer: $statusFrom is when the
+ *  time_status was set (unix). $mayExtend: Wanderer's status went up (a reset by hand there): only then may the life left
+ *  grow; a step-down (24h -> 16h ...) or an adoption never gives a hole more life than Tripwire has (a pilot's EOL stays). */
+function wanderer_write_hole(PDO $db, $w, $sideA, $sideB, array $st, array $fields, $fillOnly, $b = null, $statusFrom = null, $mayExtend = true) {
     $aIsInitial = (int) $w->initialID === (int) $sideA->id;
+    // before any write: setting lifeLength makes the signature recompute lifeLeft from lifeTime
+    $current = $sideA->lifeLeft ? strtotime($sideA->lifeLeft) : false;
     $f = array_flip($fields);
     $sev = ['stable' => 0, 'destab' => 1, 'critical' => 2];
     if (isset($f['sigA']) && $st['sigA'] !== null && (!$fillOnly || wanderer_blank_sig($sideA->signatureID))) $sideA->signatureID = $st['sigA'];
@@ -128,6 +131,8 @@ function wanderer_write_hole(PDO $db, $w, $sideA, $sideB, array $st, array $fiel
     if ((isset($f['life']) || isset($f['eol'])) && (!$fillOnly || ($st['life'] === 'critical' && $w->life !== 'critical'))) $w->life = $st['life'];
     if (isset($f['timeStatus']) || isset($f['life']) || isset($f['eol'])) {
         $left = wanderer_hole_left($st['timeStatus'] ?? 0, $statusFrom ?? time());
+        $shorterOnly = $fillOnly || !$mayExtend;
+        if ($shorterOnly && $current !== false && $current < strtotime($left)) $left = date('Y-m-d H:i:s', $current);
         $sideA->lifeLeft = $left;
         $sideB->lifeLeft = $left;
     }
@@ -230,10 +235,12 @@ function wanderer_apply_one(PDO $db, $maskID, array $a, $quiet) {
             wanderer_forget_mapping($db, $maskID, $kind, $key);
             return 'removed';
         case 'create':
+            // ($a['quiet']: back after Tripwire's clean-up removed it during a Wanderer outage: no new-hole alerts)
+            $q = $quiet || !empty($a['quiet']);
             $ids = wanderer_create_object($db, $maskID, $kind, $obj);
             if ($ids === null) return 'skipped';
-            wanderer_save_mapping($db, $maskID, $kind, $key, $ids, 'created', $quiet, $st);
-            if ($quiet) wanderer_quiet_new($db, $maskID, $kind, $ids, $obj);
+            wanderer_save_mapping($db, $maskID, $kind, $key, $ids, 'created', $q, $st);
+            if ($q) wanderer_quiet_new($db, $maskID, $kind, $ids, $obj);
             return 'created';
         case 'adopt':
             $ids = wanderer_adopt_object($db, $maskID, $kind, $obj, $a['target']);
@@ -364,7 +371,11 @@ function wanderer_update_object(PDO $db, $maskID, array $row, array $obj, array 
         // a time_status Wanderer changed counts from now (when the sync saw it: Wanderer's start_time isn't in its API); a
         // mapping from before the sync knew time_status takes it from the connection's last change
         $from = isset($row['state']['timeStatus']) ? time() : ($obj['statusFrom'] ?? time());
-        wanderer_write_hole($db, $w, $sideA, $sideB, $st, $fields, false, null, $from);
+        $up = isset($row['state']['timeStatus'], $st['timeStatus']) && wanderer_status_hours($st['timeStatus']) > wanderer_status_hours($row['state']['timeStatus']);
+        // critical in Tripwire while Wanderer didn't say so (a pilot marked it): Wanderer never gives it more life
+        $userCritical = $w->life === 'critical' && ($row['state']['life'] ?? null) !== 'critical' && ($st['life'] ?? null) !== 'critical';
+        $up = $up && !$userCritical;
+        wanderer_write_hole($db, $w, $sideA, $sideB, $st, $fields, false, null, $from, $up);
         return $ids;
     }
     if ($row['kind'] === 'sig') {
@@ -404,8 +415,8 @@ function wanderer_take_side(PDO $db, $w, $old, $plainID) {
 
 /**
  * Wanderer is the source of truth for the life of what the sync keeps: a synced or adopted hole or signature Wanderer
- * still lists is never left to Tripwire's own clean-up (signatureClean / wormholeClean). Pushes lifeLeft to
- * WANDERER_KEEP_ALIVE from now where it is closer than that (both sides of a hole alike). $present: mapping keys
+ * still lists is never left to Tripwire's own clean-up (signatureClean / wormholeClean). Where lifeLeft is closer than
+ * WANDERER_KEEP_ALIVE it goes to WANDERER_KEEP_PUSH from now (both sides of a hole alike). $present: mapping keys
  * ("kind:key") in this snapshot. Returns how many signature rows it moved. Tripwire-native rows are never touched.
  */
 function wanderer_keep_alive(PDO $db, $maskID, array $mapping, array $present) {
@@ -415,10 +426,33 @@ function wanderer_keep_alive(PDO $db, $maskID, array $mapping, array $present) {
         foreach ($row['kind'] === 'sig' ? [$row['ids'][0] ?? 0] : array_slice($row['ids'], 1) as $id) if ((int) $id > 0) $ids[] = (int) $id;
     }
     if (!$ids) return 0;
-    $until = date('Y-m-d H:i:s', time() + WANDERER_KEEP_ALIVE);
     $stmt = $db->prepare('UPDATE signatures SET lifeLeft = ?, modifiedTime = NOW() WHERE maskID = ? AND lifeLength <> 0 AND lifeLeft < ? AND id IN (' . implode(',', array_unique($ids)) . ')');
-    $stmt->execute([$until, (string) $maskID, $until]);
+    $stmt->execute([date('Y-m-d H:i:s', time() + WANDERER_KEEP_PUSH), (string) $maskID, date('Y-m-d H:i:s', time() + WANDERER_KEEP_ALIVE)]);
     return $stmt->rowCount();
+}
+
+/**
+ * Remembers, per synced hole / signature in this snapshot, when Tripwire's own clean-up would remove it (lifeLeft, plus
+ * 10% of its life for a hole): gone from Tripwire after that is "expired there", before that "deleted by a user"
+ * (wanderer_plan). Writes only what changed.
+ */
+function wanderer_record_expiry(PDO $db, $maskID, array $mapping, array $present) {
+    $bySig = [];
+    foreach ($mapping as $mk => $row) {
+        if (!isset($present[$mk]) || $row['dismissed'] || !in_array($row['kind'], ['hole', 'whsig', 'sig'], true)) continue;
+        $id = (int) ($row['kind'] === 'sig' ? ($row['ids'][0] ?? 0) : ($row['ids'][1] ?? 0));
+        if ($id > 0) $bySig[$id] = $row;
+    }
+    if (!$bySig) return;
+    $stmt = $db->prepare('SELECT id, type, lifeLeft, lifeLength FROM signatures WHERE maskID = ? AND id IN (' . implode(',', array_keys($bySig)) . ')');
+    $stmt->execute([(string) $maskID]);
+    $set = $db->prepare('UPDATE fork_wanderer_objects SET expiresAt = ? WHERE maskID = ? AND kind = ? AND wandererKey = ?');
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $s) {
+        $row = $bySig[(int) $s['id']];
+        $exp = (int) $s['lifeLength'] === 0 || !$s['lifeLeft'] ? null
+            : strtotime($s['lifeLeft']) + ($s['type'] === 'wormhole' ? (int) round(0.1 * (int) $s['lifeLength']) : 0);
+        if ($exp !== $row['expiresAt']) $set->execute([$exp, (string) $maskID, $row['kind'], (string) $row['key']]);
+    }
 }
 
 /** Gone from Wanderer */

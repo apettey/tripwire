@@ -54,6 +54,7 @@ const WANDERER_DDL = [
       `dismissed` tinyint(1) NOT NULL DEFAULT 0,
       `missing` tinyint unsigned NOT NULL DEFAULT 0,
       `missingSince` datetime DEFAULT NULL,
+      `expiresAt` int unsigned DEFAULT NULL,
       `state` text NOT NULL,
       `updatedAt` datetime NOT NULL,
       PRIMARY KEY (`maskID`, `kind`, `wandererKey`)
@@ -64,6 +65,7 @@ const WANDERER_DDL = [
 const WANDERER_COLUMNS = [
     ['fork_wanderer_objects', 'missing', '`missing` tinyint unsigned NOT NULL DEFAULT 0 AFTER `dismissed`'],     // snapshots in a row it was missing from
     ['fork_wanderer_objects', 'missingSince', '`missingSince` datetime DEFAULT NULL AFTER `missing`'],
+    ['fork_wanderer_objects', 'expiresAt', '`expiresAt` int unsigned DEFAULT NULL AFTER `missingSince`'],    // when Tripwire's clean-up would remove it (unix)
     ['fork_wanderer_maps', 'removeHeld', '`removeHeld` int DEFAULT NULL AFTER `failures`'],                    // a mask admin approved removing that many held objects
 ];
 

@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS `fork_wanderer_objects` (
       `dismissed` tinyint(1) NOT NULL DEFAULT 0,
       `missing` tinyint unsigned NOT NULL DEFAULT 0,
       `missingSince` datetime DEFAULT NULL,
+      `expiresAt` int unsigned DEFAULT NULL,
       `state` text NOT NULL,
       `updatedAt` datetime NOT NULL,
       PRIMARY KEY (`maskID`, `kind`, `wandererKey`)

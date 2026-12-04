@@ -77,9 +77,10 @@ function wanderer_sync_mask(PDO $db, array $row, $reason = 'interval') {
             return ['ok' => false, 'error' => 'the link changed', 'busy' => true];
         }
         $row = $fresh;
-        // "Sync now" / an approved removal are done once a run really starts (one that found the mask busy leaves them)
+        // "Sync now" is done once a run really starts (one that found the mask busy leaves it); an approved removal only
+        // once a run got as far as applying it (a failed run keeps the admin's approval)
         $approve = (int) ($row['removeHeld'] ?? 0);
-        if ($row['requestedAt'] !== null || $approve) $db->prepare('UPDATE fork_wanderer_maps SET requestedAt = NULL, removeHeld = NULL WHERE maskID = ?')->execute([$mask]);
+        if ($row['requestedAt'] !== null) $db->prepare('UPDATE fork_wanderer_maps SET requestedAt = NULL WHERE maskID = ?')->execute([$mask]);
         $token = wanderer_unseal($row['token']);
         if ($token === null || $token === '') {
             return wanderer_record_failure($db, $row, 0, 'The saved token can\'t be read (the server\'s secret key changed): enter the token again');
@@ -103,6 +104,7 @@ function wanderer_sync_mask(PDO $db, array $row, $reason = 'interval') {
         $present = [];
         foreach (['holes' => 'hole', 'whsigs' => 'whsig', 'sigs' => 'sig'] as $list => $kind) foreach ($model[$list] as $key => $o) $present[$kind . ':' . $key] = true;
         $counts['keptAlive'] = wanderer_keep_alive($db, $mask, wanderer_mapping($db, $mask), $present);
+        wanderer_record_expiry($db, $mask, wanderer_mapping($db, $mask), $present);
         $counts['systems'] = $model['stats']['systems'];
         $counts['connections'] = $model['stats']['connections'];
         $counts['gates'] = $model['stats']['gates'];
@@ -120,9 +122,10 @@ function wanderer_sync_mask(PDO $db, array $row, $reason = 'interval') {
         }
         $next = time() + 60 * (int) $row['intervalMin'];
         $db->prepare('UPDATE fork_wanderer_maps SET mapName = ?, lastRunAt = UTC_TIMESTAMP(), lastSuccessAt = UTC_TIMESTAMP(), lastError = ?, failures = 0,
-                lastCounts = ?, nextRunAt = ?, firstImportAt = COALESCE(firstImportAt, UTC_TIMESTAMP()), homeSystemID = ?, unconnected = ? WHERE maskID = ?')
+                lastCounts = ?, nextRunAt = ?, firstImportAt = COALESCE(firstImportAt, UTC_TIMESTAMP()), homeSystemID = ?, unconnected = ?,
+                removeHeld = IF(removeHeld <=> ?, NULL, removeHeld) WHERE maskID = ?')
             ->execute([$name, $counts['errors'] ? $counts['errors'] . ' change(s) could not be written; see the server log' : (($counts['held']['why'] ?? '') === 'empty' ? wanderer_held_text($counts['held']) : ''), json_encode($stored), wanderer_utc($next),
-                (int) $model['stats']['homeSystemID'], (int) $model['stats']['unconnected'], $mask]);
+                (int) $model['stats']['homeSystemID'], (int) $model['stats']['unconnected'], $approve ?: null, $mask]);
         return ['ok' => true, 'counts' => $counts];
     } catch (Throwable $e) {
         wanderer_log('mask ' . $mask . ': run failed: ' . $e->getMessage());
