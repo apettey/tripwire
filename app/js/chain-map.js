@@ -3,7 +3,7 @@ var chain = new function() {
 	this.map, this.view, this.drawing, this.data = {};
 	
 	// Third party suppliers should have:
-	//  findLinks(systemId, ids) - Find links from the given system coming from the third party. ids contain a parent and a child ID; the child ID should be incremented for every new connection
+	//  findLinks(systemId, ids) - Find links from the given system coming from the third party. ids contain a parent and a child ID; the child ID should be incremented for every new connection (chain-map renumbers the ones it adds)
 	
 	thirdPartySuppliers = [ eveScout ];
 
@@ -339,16 +339,18 @@ var chain = new function() {
 			}
 			
 			thirdPartySuppliers.forEach(function(supplier) {				
-				const ids = { parentID: parentID, nextChildID: ++childID };
+				const ids = { parentID: parentID, nextChildID: childID + 1 };
 				const supplierNodes = supplier.findLinks(1 * system[0], ids);
 				if(!supplierNodes) { return; }
-				childID = ids.nextChildID - 1;
 
 				for(var ti = 0; ti < supplierNodes.length; ti++) {
 					var supplierNode = supplierNodes[ti];
 					if(0 > usedLinks.indexOf(supplierNode.id)) {
 						if(0 > connectedTo.indexOf(supplierNode.child.systemID)) { // not in our map already
 							supplierNode.thirdParty = supplier.nodeNameSuffix;
+							// fork: number only the nodes we add (as above), so ids stay in step with chainList
+							// and the next findLinks (childID = chainList.length) can't reuse one
+							supplierNode.child.id = ++childID;
 								
 							chainLinks.push(supplierNode);
 							chainList.push([supplierNode.child.systemID, supplierNode.child.id, system[2]]);
