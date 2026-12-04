@@ -326,7 +326,9 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 
 		let activeMarks = {};	// the plan's hops through filtered holes (routeHoleFilters): {lineIndex: [reason]}
 		function hole(step) {
-			const info = { label: "", name: rs.lineNodeName(snapshot.rows, snapshot.lines[step.lineIndex], step.to), thirdParty: !!snapshot.thirdParty[step.lineIndex] };
+			// The hole name, unless Settings > Chain Map keeps signature names off the map
+			const named = !(options.chain && options.chain.sigNameLocation === "none");
+			const info = { label: "", name: named ? rs.lineNodeName(snapshot.rows, snapshot.lines[step.lineIndex], step.to) : "", thirdParty: !!snapshot.thirdParty[step.lineIndex] };
 			if (activeMarks[step.lineIndex] && typeof routeHoleFilters !== "undefined") { info.warn = routeHoleFilters.marksText(activeMarks[step.lineIndex]); }
 			const wh = tripwire.client && tripwire.client.wormholes ? tripwire.client.wormholes[snapshot.lineWormholes[step.lineIndex]] : null;
 			if (wh && tripwire.client.signatures) {

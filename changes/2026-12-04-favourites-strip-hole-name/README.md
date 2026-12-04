@@ -31,3 +31,5 @@ No tip: the markers are visible on every Favourites row.
   calculated route nodes.
 - Wormhole marker tooltips: "Wormhole N062 → A (J160650) C3" instead of "Wormhole N062 → J160650 C3". Holes without a
   name, gates and EVE-Scout hops are unchanged. Also shows in the "…+N more jumps" list.
+- With Settings > Chain Map set to keep signature names off the map ("Don't put it on the map"), the tooltip
+  keeps the J-code only, like the map.
