@@ -103,6 +103,20 @@ const favouritesRouteStrip = {
 		return type;
 	},
 
+	/** The chain map's name for the system a wormhole line leads to (the hole name its node shows, e.g. "ABC"), or "".
+	@param rows chain.nodes() rows; a node's name is its row's last pathHome entry (the signature it was reached by)
+	@param line chain line [nodeA, nodeB, classes, wormholeID]
+	@param toID the system you arrive in */
+	lineNodeName: function(rows, line, toID) {
+		if (!line) { return ""; }
+		const byNode = {};
+		(rows || []).forEach(function(row) { const node = row && row.c && row.c[0]; if (node && node.v !== undefined) { byNode[node.v] = row; } });
+		const ends = [byNode[line[0]], byNode[line[1]]].filter(function(row) { return row && String(row.c[0].systemID) === String(toID); });
+		const pathHome = ends.length && Array.isArray(ends[0].pathHome) ? ends[0].pathHome : [];
+		const last = pathHome[pathHome.length - 1];
+		return last && last.name && !last.path ? String(last.name).trim() : "";
+	},
+
 	/** Every jump of a Favourites panel plan, in order: [{from, to, kind: "gate" | "wormhole", lineIndex}].
 	@param plan favouritesPanel.plan() result
 	@param gatePath function(fromID, toID, safe) -> [systemIDs] (autopilotRoute.gatePath, the same search as the plan)
@@ -183,7 +197,8 @@ const favouritesRouteStrip = {
 	@param steps [{from, to, kind: "gate" | "wormhole" | "scout", lineIndex (wormhole), hubName, sig, sigSystemID, hole (scout)}]
 	@param lookup function(systemID) -> system-like object {name, security, class, regionID, factionID} or null
 	@param regionName function(regionID) -> name or ""
-	@param hole function(step) -> {label: "H296" | "K162" | "", thirdParty: bool} for wormhole steps */
+	@param hole function(step) -> {label: "H296" | "K162" | "", name: the chain map's hole name of the system reached ("ABC") | "",
+	thirdParty: bool} for wormhole steps */
 	markers: function(steps, lookup, regionName, hole) {
 		const rs = favouritesRouteStrip;
 		const total = (steps || []).length;
@@ -196,12 +211,14 @@ const favouritesRouteStrip = {
 				: step.kind === "wormhole" ? (system && rs.HUB_SYSTEMS[system.name] ? system.name : from && rs.HUB_SYSTEMS[from.name] ? from.name : null)
 				: null;
 			const kind = step.kind === "gate" ? "gate" : hubName || info.thirdParty ? "hub" : "wormhole";
-			const name = system && system.name ? String(system.name) : "unknown system";
+			const systemName = system && system.name ? String(system.name) : "unknown system";
+			// A hole with a name on the chain map (e.g. "ABC"): call the system that, with its J-code after it
+			const name = info.name && info.name !== systemName ? info.name + " (" + systemName + ")" : systemName;
 			const region = system ? regionName(system.regionID) || "" : "";
 			const how = step.kind === "gate" ? "Gate"
 				: step.kind === "scout" ? hubName + " hole (EVE-Scout)"
 				: "Wormhole" + (info.label ? " " + info.label : "") + (info.thirdParty ? " (EVE-Scout)" : "");
-			let title = "Jump " + (i + 1) + " of " + total + ": " + how + " → " + name + (style.label && style.label !== name ? " " + style.label : "")
+			let title = "Jump " + (i + 1) + " of " + total + ": " + how + " → " + name + (style.label && style.label !== systemName ? " " + style.label : "")
 				+ (region ? " · " + region : "");
 			if (step.kind === "scout") {
 				const where = lookup(step.sigSystemID);
@@ -285,7 +302,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 		const rs = favouritesRouteStrip;
 		const fp = favouritesPanel;
 		// The chain as of the last route decorate: what's needed to turn a plan into jumps later
-		let snapshot = { connections: [], thirdParty: {}, lineWormholes: {}, start: null, ignore: null };
+		let snapshot = { connections: [], thirdParty: {}, lineWormholes: {}, rows: [], lines: [], start: null, ignore: null };
 		let pathCache = {}, pathCount = 0;
 
 		function isOn() { return rs.enabled(options); }
@@ -309,7 +326,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 
 		let activeMarks = {};	// the plan's hops through filtered holes (routeHoleFilters): {lineIndex: [reason]}
 		function hole(step) {
-			const info = { label: "", thirdParty: !!snapshot.thirdParty[step.lineIndex] };
+			const info = { label: "", name: rs.lineNodeName(snapshot.rows, snapshot.lines[step.lineIndex], step.to), thirdParty: !!snapshot.thirdParty[step.lineIndex] };
 			if (activeMarks[step.lineIndex] && typeof routeHoleFilters !== "undefined") { info.warn = routeHoleFilters.marksText(activeMarks[step.lineIndex]); }
 			const wh = tripwire.client && tripwire.client.wormholes ? tripwire.client.wormholes[snapshot.lineWormholes[step.lineIndex]] : null;
 			if (wh && tripwire.client.signatures) {
@@ -329,7 +346,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 					const lines = (result && result.lines) || [];
 					const lineWormholes = {};
 					lines.forEach(function(line, index) { if (line) { lineWormholes[index] = line[3]; } });
-					snapshot = { connections: rally.systemConnections(rows, lines), thirdParty: rs.thirdPartyLines(rows, lines), lineWormholes: lineWormholes,
+					snapshot = { connections: rally.systemConnections(rows, lines), thirdParty: rs.thirdPartyLines(rows, lines), lineWormholes: lineWormholes, rows: rows, lines: lines,
 						start: startSystemID, ignore: ignore || null };
 				} catch (e) { console.error("Favourites route strip: snapshot failed", e); }
 				return routes;
