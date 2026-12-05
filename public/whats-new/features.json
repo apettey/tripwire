@@ -1,6 +1,16 @@
 {
   "features": [
     {
+      "pr": 202,
+      "date": "2026-12-05",
+      "title": "Wanderer map sync",
+      "description": "Your corp maps in Wanderer? A mask admin can link the mask to a Wanderer map (wanderer.ltd or your own Wanderer) in Mask Admin > Wanderer. Tripwire then keeps this mask's chain in step with it: holes with their mass and life, signatures, structures and system notes come over by themselves, live where the map allows it. Your own signatures stay as they are, and holes you already mapped are filled in, not doubled.\n\nEverything from Wanderer is marked with a W on the chain map, in the signature list and in the signature dialog. Turn the marks off in Settings > Map Markers > Wanderer source marks.\n\nOn wanderer.ltd the map needs an active subscription before Wanderer lets Tripwire read it.",
+      "images": [
+        { "src": "whats-new/img/pr-202-wanderer-mask-admin.png", "caption": "Mask Admin > Wanderer: link the map and see what the last sync did" },
+        { "src": "whats-new/img/pr-202-wanderer-marks.png", "caption": "Holes, signatures and sites from Wanderer, marked W" }
+      ]
+    },
+    {
       "pr": 201,
       "date": "2026-12-04",
       "title": "Region tag on every wormhole system",
