@@ -1,0 +1,411 @@
+<?php
+// Fork-owned: the pure part of the Wanderer map sync (wanderer/model.php, http.php URL checks, sse.php parsing, token
+// sealing). No database, no network. The snapshot is the dev stack's fake Wanderer map (docker/dev/wanderer-fixtures/
+// map.json), in the shapes Wanderer's API returns.
+//   docker compose -f docker-compose.dev.yml exec -T app php wanderer/tests/wanderer_model_test.php
+if (php_sapi_name() !== 'cli') { http_response_code(404); exit(); }
+
+require_once(__DIR__ . '/../wanderer.inc.php');
+require_once(__DIR__ . '/../sse.php');
+
+$failures = 0;
+$count = 0;
+function check($name, $actual, $expected) {
+    global $failures, $count;
+    $count++;
+    if ($actual !== $expected) {
+        $failures++;
+        fwrite(STDERR, "FAIL $name\n  expected: " . var_export($expected, true) . "\n  actual:   " . var_export($actual, true) . "\n");
+    }
+}
+
+/** The fixture with its {{now-..}} times filled in, as the fake Wanderer serves it */
+function fixture() {
+    $text = preg_replace_callback('/\{\{now(?:-(\d+)([smhd]))?\}\}/', function ($m) {
+        $mult = ['s' => 1, 'm' => 60, 'h' => 3600, 'd' => 86400][$m[2] ?? 's'];
+        return gmdate('Y-m-d\TH:i:s', time() - (int) ($m[1] ?? 0) * $mult) . '.000000Z';
+    }, file_get_contents(__DIR__ . '/../../docker/dev/wanderer-fixtures/map.json'));
+    return json_decode($text, true);
+}
+function snapshot(array $f) {
+    $visible = array_values(array_filter($f['systems'], function ($s) { return $s['visible']; }));
+    $on = array_column($visible, 'solar_system_id');
+    return [['data' => ['systems' => $visible, 'connections' => $f['connections']]],
+        ['data' => array_values(array_filter($f['signatures'], function ($s) use ($on) { return !$s['deleted'] && in_array($s['solar_system_id'], $on, true); }))],
+        ['data' => $f['structures']]];
+}
+
+// ---- small helpers ----
+check('sig id', wanderer_sig_id('ABC-123'), 'abc123');
+check('sig id lower', wanderer_sig_id('abc123'), 'abc123');
+check('sig id partial', wanderer_sig_id('ABC'), null);
+check('hole code', wanderer_hole_code(' h296 '), 'H296');
+check('hole code none', wanderer_hole_code('Unknown'), null);
+check('group en', wanderer_group('Data Site'), 'data');
+check('group ru', wanderer_group('Газовый район'), 'gas');
+check('group de', wanderer_group('Wurmloch'), 'wormhole');
+check('group other', wanderer_group('Cosmic Signature'), 'unknown');
+check('is signature', wanderer_is_signature(['kind' => 'Cosmic Signature']), true);
+check('anomaly', wanderer_is_signature(['kind' => 'Cosmic Anomaly']), false);
+check('labels json', wanderer_labels('{"customLabel":"Ess","labels":["la","lb"]}'), ['Ess', 'LA', 'LB']);
+check('labels csv', wanderer_labels('la, lb'), ['LA', 'LB']);
+check('life normal', wanderer_life(0), ['stable', null, 86400]);
+check('life eol', wanderer_life(1), ['critical', '1h', 86400]);
+check('life 4h', wanderer_life(2), ['critical', '4h', 86400]);
+check('life 16h hole', wanderer_life(4), ['stable', null, 57600]);
+check('life 48h', wanderer_life(6), ['stable', null, 172800]);
+// Life timer: time_status is the life LEFT from when it was set (Wanderer's get_new_time_status)
+$T = 1764800000;
+$left = function ($ts, $from) use ($T) { return strtotime(wanderer_hole_left($ts, $from, $T)) - $T; };
+check('life left: EOL 1h from now', $left(1, $T), 3600);
+check('life left: 4h', $left(2, $T), 4 * 3600);
+check('life left: 4.5h (fresh frigate hole)', $left(3, $T), 16200);
+check('life left: 16h', $left(4, $T), 16 * 3600);
+check('life left: 24h', $left(5, $T), 24 * 3600);
+check('life left: 48h', $left(6, $T), 48 * 3600);
+check('life left: 0 (Wanderer default) is 24h', $left(0, $T), 24 * 3600);
+check('life left: counts from when it was set', $left(5, $T - 6 * 3600), 18 * 3600);
+// EOL / 4h keep to their life-states band (<1h, <4h; EOL once past 0) and are only kept clear of wormholeClean
+// (lifeLeft + 10% of lifeLength = 2.4 h for these)
+check('life left: EOL seen 50 min after it was set: 10 min (<1h)', $left(1, $T - 3000), 600);
+check('life left: EOL set 2 h ago: past (EOL), not pushed up a band', $left(1, $T - 7200), -3600);
+check('life left: EOL near the clean-up: pushed clear of it, still EOL', $left(1, $T - 3 * 3600), WANDERER_KEEP_PUSH - 8640);
+check('life left: just over the keep-alive stays', $left(1, $T - 1800), 1800);
+check('life left: 4h status never above its band', $left(2, $T), 14400);
+check('critical floor: slack too short to stay EOL -> just clear of the clean-up', strtotime(date('Y-m-d H:i:s', wanderer_critical_floor($T - 3600, 16200, $T))) - $T, WANDERER_KEEP_CRITICAL_MIN - 1620);
+check('life left: a stable status is kept out of the automatic EOL (under 4 h 20 min -> 5 h 30 min)', $left(5, $T - 21 * 3600), WANDERER_KEEP_PUSH_STABLE);
+check('life left: a fresh 4.5 h status stays 4.5 h', $left(3, $T), 16200);
+check('life left: a set time in the future counts from now', $left(2, $T + 9999), 4 * 3600);
+check('mass', [wanderer_mass(0), wanderer_mass(1), wanderer_mass(2)], ['stable', 'destab', 'critical']);
+check('type on A', wanderer_hole_type('H296', 'K162', null, 2), ['H296', 'initial']);
+check('type on B', wanderer_hole_type('K162', 'N062', null, 2), ['N062', 'secondary']);
+check('K162 on A only', wanderer_hole_type('K162', null, null, 2), ['????', 'secondary']);
+check('K162 on B only', wanderer_hole_type(null, 'K162', null, 2), ['????', 'initial']);
+check('K162 frigate size', wanderer_hole_type('K162', null, null, 0), ['SML', 'secondary']);
+check('nothing, medium', wanderer_hole_type(null, null, null, 1), ['MED', null]);
+check('nothing, large', wanderer_hole_type(null, null, null, 2), [null, null]);
+check('connection type', wanderer_hole_type(null, null, 'B274', 2), ['B274', null]);
+check('slug', wanderer_clean_slug('otherworld-chain'), 'otherworld-chain');
+check('slug from URL', wanderer_clean_slug('https://wanderer.ltd/otherworld-chain'), 'otherworld-chain');
+check('slug bad', wanderer_clean_slug('../etc'), null);
+check('token hint', wanderer_token_hint('abcdefgh1234'), '1234');
+
+// ---- the snapshot ----
+$f = fixture();
+[$sys, $sigs, $structs] = snapshot($f);
+$m = wanderer_model($sys, $sigs, $structs, 'Otherworld Chain');
+check('systems (Jita is hidden)', $m['stats']['systems'], 6);
+check('wormhole connections', $m['stats']['connections'], 3);
+check('gates skipped', $m['stats']['gates'], 1);
+check('unconnected (Hek, Rens)', $m['stats']['unconnected'], 2);
+check('anomalies skipped', $m['stats']['anomalies'], 1);
+check('home', $m['stats']['homeSystemID'], 31002238);
+$h1 = $m['holes']['c0000000-0000-4000-8000-000000000001'];
+check('hole 1 ends', [$h1['a'], $h1['b']], [31002238, 31000376]);
+check('hole 1 sigs', [$h1['state']['sigA'], $h1['state']['sigB']], ['abc123', 'xyz789']);
+check('hole 1 type', [$h1['state']['type'], $h1['state']['parent']], ['D383', 'initial']);
+$h2 = $m['holes']['c0000000-0000-4000-8000-000000000002'];
+check('hole 2 one side scanned', [$h2['state']['sigA'], $h2['state']['sigB'], $h2['state']['type'], $h2['state']['mass']], ['low111', null, 'A239', 'destab']);
+$h3 = $m['holes']['c0000000-0000-4000-8000-000000000003'];
+check('hole 3 eol 4h', [$h3['state']['life'], $h3['state']['eol']], ['critical', '4h']);
+check('hole 3 type', $h3['state']['type'], 'N062');
+check('time status in the state', [$m['holes']['c0000000-0000-4000-8000-000000000001']['state']['timeStatus'] ?? null, $m['holes']['c0000000-0000-4000-8000-000000000003']['state']['timeStatus'] ?? null], [5, 2]);
+check('status set at most at the last change', $m['holes']['c0000000-0000-4000-8000-000000000001']['statusFrom'] !== null, true);
+check('whsig (K162 not on a connection)', array_keys($m['whsigs']), ['51000000-0000-4000-8000-000000000007']);
+$w = $m['whsigs']['51000000-0000-4000-8000-000000000007']['state'];
+check('whsig fields', [$w['sig'], $w['type'], $w['parent'], $w['dest'], $w['life'], $w['eol']], ['mno345', '????', 'secondary', 0, 'critical', '1h']);
+check('sites', array_map(function ($s) { return [$s['state']['sig'], $s['state']['type']]; }, array_values($m['sigs'])), [['ghi789', 'data'], ['jkl012', 'gas']]);
+check('deleted sig skipped', isset($m['sigs']['51000000-0000-4000-8000-000000000009']), false);
+check('notes', array_keys($m['notes']), [31002238, 31000376]);
+$note = $m['notes']['31000376']['state']['html'];
+check('note escaped', strpos($note, '&lt;b&gt;careful&lt;/b&gt;') !== false && strpos($note, '<b>careful') === false, true);
+check('note heading', strpos($note, '<strong>From Wanderer</strong> (Otherworld Chain)') === 0 || strpos($note, '<p><strong>From Wanderer</strong> (Otherworld Chain)') === 0, true);
+check('note home', strpos($m['notes']['31002238']['state']['html'], 'Status: Home') !== false, true);
+$st = $m['structures']['57000000-0000-4000-8000-000000000001']['state'];
+check('structure', [$st['typeID'], $st['name'], $st['ownerID'], $st['state'], $st['timerKind']], [35832, 'Otherworld HQ', 1164409536, 'online', null]);
+check('structures unread', wanderer_model($sys, $sigs, null)['structures'], []);
+$xss = $f;
+$xss['systems'][0]['custom_name'] = '<script>alert(1)</script>';
+$xm = wanderer_model(snapshot($xss)[0], $sigs, null, '<img src=x>');
+check('custom name escaped', strpos($xm['notes']['31002238']['state']['html'], '<script>') === false && strpos($xm['notes']['31002238']['state']['html'], '<img') === false, true);
+
+// ---- the plan ----
+$empty = ['sigs' => [], 'holes' => [], 'notes' => [], 'structures' => []];
+$plan = wanderer_plan($m, [], $empty);
+$ops = array_count_values(array_map(function ($a) { return $a['op'] . ':' . $a['kind']; }, $plan));
+check('first plan creates everything', $ops, ['create:hole' => 3, 'create:whsig' => 1, 'create:sig' => 2, 'create:note' => 2, 'create:structure' => 1]);
+
+// Tripwire already has: a bare automapper hole J115405 -> J105443, a native combat site, and GHI-789 scanned by hand
+$tw = ['sigs' => [
+        2 => ['id' => 2, 'signatureID' => null, 'systemID' => 31002238, 'type' => 'wormhole'],
+        3 => ['id' => 3, 'signatureID' => null, 'systemID' => 31000007, 'type' => 'wormhole'],
+        4 => ['id' => 4, 'signatureID' => 'qqq111', 'systemID' => 31002238, 'type' => 'combat'],
+        5 => ['id' => 5, 'signatureID' => 'ghi789', 'systemID' => 31002238, 'type' => 'unknown']],
+    'holes' => [1 => ['id' => 1, 'initialID' => 2, 'secondaryID' => 3, 'type' => null, 'parent' => 'initial', 'life' => 'stable', 'mass' => 'stable']],
+    'notes' => [], 'structures' => []];
+$plan = wanderer_plan($m, [], $tw);
+$by = [];
+foreach ($plan as $a) $by[$a['op'] . ':' . $a['key']] = $a;
+check('bare hole adopted', $by['adopt:c0000000-0000-4000-8000-000000000003']['target'] ?? null, ['hole' => 1]);
+check('hand-scanned site adopted', $by['adopt:51000000-0000-4000-8000-000000000005']['target'] ?? null, ['sig' => 5, 'hole' => null]);
+check('native sig untouched', array_filter($plan, function ($a) { return isset($a['target']['sig']) && $a['target']['sig'] === 4; }), []);
+check('no delete without mapping', array_filter($plan, function ($a) { return $a['op'] === 'delete'; }), []);
+
+// Second run, nothing changed in Wanderer: nothing to do
+$mapping = [];
+$ids = ['hole' => [10, 11, 12], 'whsig' => [13, 14, 15], 'sig' => [16], 'note' => [17], 'structure' => [18]];
+$tw2 = ['sigs' => [], 'holes' => [], 'notes' => [], 'structures' => []];
+$n = 100;
+foreach (['holes' => 'hole', 'whsigs' => 'whsig', 'sigs' => 'sig', 'notes' => 'note', 'structures' => 'structure'] as $list => $kind) {
+    foreach ($m[$list] as $key => $obj) {
+        $n += 3;
+        if ($kind === 'hole' || $kind === 'whsig') {
+            $tw2['holes'][$n] = ['id' => $n, 'initialID' => $n + 1, 'secondaryID' => $n + 2, 'type' => null, 'parent' => null, 'life' => 'stable', 'mass' => 'stable'];
+            $tw2['sigs'][$n + 1] = ['id' => $n + 1, 'signatureID' => null, 'systemID' => 31002238, 'type' => 'wormhole'];
+            $tw2['sigs'][$n + 2] = ['id' => $n + 2, 'signatureID' => null, 'systemID' => 31000376, 'type' => 'wormhole'];
+            $mids = [$n, $n + 1, $n + 2];
+        } elseif ($kind === 'sig') { $tw2['sigs'][$n] = ['id' => $n, 'signatureID' => $obj['state']['sig'], 'systemID' => $obj['systemID'], 'type' => 'data']; $mids = [$n]; }
+        elseif ($kind === 'note') { $tw2['notes'][$n] = ['id' => $n, 'systemID' => $obj['systemID'], 'own' => true]; $mids = [$n]; }
+        else { $tw2['structures'][$n] = ['id' => $n, 'systemID' => $obj['systemID'], 'typeID' => 35832, 'name' => 'x', 'gone' => false]; $mids = [$n]; }
+        $mapping[$kind . ':' . $key] = ['kind' => $kind, 'key' => (string) $key, 'ids' => $mids, 'origin' => 'created', 'quiet' => false, 'dismissed' => false, 'state' => $obj['state']];
+    }
+}
+check('unchanged: no actions', wanderer_plan($m, $mapping, $tw2), []);
+
+// Wanderer: hole 1 EOL, a new relic site, hole 2 deleted (with its signature)
+$f2 = $f;
+$f2['connections'][0]['time_status'] = 1;
+array_splice($f2['connections'], 1, 1);
+$f2['signatures'][2]['deleted'] = true;
+$f2['signatures'][] = ['id' => 'new-relic', 'solar_system_id' => 31002238, 'eve_id' => 'REL-555', 'name' => 'Ruined Sansha Temple', 'type' => null, 'linked_system_id' => null,
+    'kind' => 'Cosmic Signature', 'group' => 'Relic Site', 'custom_info' => null, 'deleted' => false, 'inserted_at' => gmdate('Y-m-d\TH:i:s\Z')];
+[$s2, $g2, $t2] = snapshot($f2);
+$m2 = wanderer_model($s2, $g2, $t2, 'Otherworld Chain');
+$plan = wanderer_plan($m2, $mapping, $tw2);
+$got = array_map(function ($a) { return $a['op'] . ':' . $a['kind'] . ':' . $a['key'] . (isset($a['fields']) ? ':' . implode(',', $a['fields']) : ''); }, $plan);
+check('changes (gone once: only missed)', $got, ['miss:hole:c0000000-0000-4000-8000-000000000002', 'update:hole:c0000000-0000-4000-8000-000000000001:life,eol,timeStatus', 'create:sig:new-relic']);
+$mappingMissed = $mapping;
+$mappingMissed['hole:c0000000-0000-4000-8000-000000000002']['missing'] = 1;
+$got = array_map(function ($a) { return $a['op'] . ':' . $a['key']; }, wanderer_plan($m2, $mappingMissed, $tw2));
+check('gone twice in a row: deleted', in_array('delete:c0000000-0000-4000-8000-000000000002', $got, true), true);
+$got = array_map(function ($a) { return $a['op'] . ':' . $a['key']; }, wanderer_plan($m, $mappingMissed, $tw2));
+check('back again: seen, nothing removed', $got, ['seen:c0000000-0000-4000-8000-000000000002']);
+
+// Broken answers never remove anything: no systems at all (Wanderer answers [] on its own database errors)
+$none = wanderer_model(['data' => ['systems' => [], 'connections' => []]], ['data' => []], ['data' => []], 'Otherworld Chain');
+$plan = wanderer_plan($none, $mappingMissed, $tw2);
+check('no systems: hold, nothing removed or missed', array_map(function ($a) { return $a['op'] . ':' . $a['key']; }, $plan), ['hold:empty']);
+check('no systems: even when approved', array_map(function ($a) { return $a['op']; }, wanderer_plan($none, $mappingMissed, $tw2, ['approve' => 999])), ['hold']);
+
+/** Runs the plan $runs times, $gap seconds apart from $t0, carrying the missing counters as apply.php does; returns each run's ops */
+function simulate(array $model, array $mapping, array $tw, array $times, array $opts = []) {
+    $out = [];
+    foreach ($times as $t) {
+        $plan = wanderer_plan($model, $mapping, $tw, $opts + ['now' => $t]);
+        foreach ($plan as $a) {
+            $mk = $a['kind'] . ':' . $a['key'];
+            if ($a['op'] === 'miss') { if (!$mapping[$mk]['missing']) $mapping[$mk]['missingSince'] = $t; $mapping[$mk]['missing']++; }
+            elseif ($a['op'] === 'delete' || $a['op'] === 'forget') unset($mapping[$mk]);
+            elseif ($a['op'] === 'update') $mapping[$mk]['state'] = $a['obj']['state'];
+        }
+        $ops = array_count_values(array_map(function ($a) { return $a['op'] . ($a['op'] === 'hold' ? ':' . $a['key'] . ':' . $a['count'] : ''); }, $plan));
+        unset($ops['update']);
+        ksort($ops);
+        $out[] = $ops;
+    }
+    return $out;
+}
+foreach ($mapping as &$row) { $row['missing'] = 0; $row['missingSince'] = null; }
+unset($row);
+$t0 = 1764800000;
+
+// All signatures wiped after downtime (systems and holes fine, signature list empty): held at first, still counted,
+// removed once missing from 3 snapshots spanning 15 minutes
+$nosigs = wanderer_model($sys, ['data' => []], $structs, 'Otherworld Chain');
+check('signatures wiped: held, then removed after 3 snapshots and 15 min', simulate($nosigs, $mapping, $tw2, [$t0, $t0 + 300, $t0 + 600, $t0 + 960]),
+    [['hold:sigs:3' => 1, 'miss' => 3], ['hold:sigs:3' => 1, 'miss' => 3], ['hold:sigs:3' => 1, 'miss' => 3], ['delete' => 3]]);
+check('signatures wiped: 3 snapshots are not enough before 15 min', simulate($nosigs, $mapping, $tw2, [$t0, $t0 + 60, $t0 + 120, $t0 + 180])[3], ['hold:sigs:3' => 1, 'miss' => 3]);
+check('signatures wiped: 15 min with fewer snapshots is not enough either', simulate($nosigs, $mapping, $tw2, [$t0, $t0 + 960])[1], ['hold:sigs:3' => 1, 'miss' => 3]);
+$held = array_values(array_filter(wanderer_plan($nosigs, $mapping, $tw2, ['now' => $t0]), function ($a) { return $a['op'] === 'hold'; }))[0];
+check('hold says when they go on their own', $held['releaseAt'], $t0 + WANDERER_HOLD_SECONDS);
+check('approved by an admin: removed in the same run', simulate($nosigs, $mapping, $tw2, [$t0], ['approve' => 3])[0], ['delete' => 3]);
+check('approval for fewer than are missing: still held', simulate($nosigs, $mapping, $tw2, [$t0], ['approve' => 2])[0], ['hold:sigs:3' => 1, 'miss' => 3]);
+// A big share gone at once (here 6 extra synced sites Wanderer no longer has): the same rule
+$big = $mapping;
+$twBig = $tw2;
+for ($i = 0; $i < 6; $i++) {
+    $twBig['sigs'][700 + $i] = ['id' => 700 + $i, 'signatureID' => 'big' . (100 + $i), 'systemID' => 31002238, 'type' => 'data'];
+    $big['sig:gone-' . $i] = ['kind' => 'sig', 'key' => 'gone-' . $i, 'ids' => [700 + $i], 'origin' => 'created', 'quiet' => false, 'dismissed' => false, 'missing' => 0,
+        'missingSince' => null, 'state' => ['sig' => 'big' . (100 + $i), 'type' => 'data', 'name' => null, 'lifeLength' => WANDERER_SITE_LIFE]];
+}
+check('big share: held 3 snapshots, then removed', simulate($m, $big, $twBig, [$t0, $t0 + 120, $t0 + 900, $t0 + 1020]),
+    [['hold:share:6' => 1, 'miss' => 6], ['hold:share:6' => 1, 'miss' => 6], ['delete' => 6], []]);
+check('big share approved: removed now', simulate($m, $big, $twBig, [$t0], ['approve' => 6])[0], ['delete' => 6]);
+// Downtime: many holes expire in Wanderer at once (6 extra synced holes gone, live map: snapshots 15 min apart)
+$dt = $mapping;
+$twDt = $tw2;
+for ($i = 0; $i < 6; $i++) {
+    $hid = 800 + 3 * $i;
+    $twDt['holes'][$hid] = ['id' => $hid, 'initialID' => $hid + 1, 'secondaryID' => $hid + 2, 'type' => 'H296', 'parent' => 'initial', 'life' => 'stable', 'mass' => 'stable'];
+    $twDt['sigs'][$hid + 1] = ['id' => $hid + 1, 'signatureID' => null, 'systemID' => 31002238, 'type' => 'wormhole'];
+    $twDt['sigs'][$hid + 2] = ['id' => $hid + 2, 'signatureID' => null, 'systemID' => 31000376, 'type' => 'wormhole'];
+    $dt['hole:expired-' . $i] = ['kind' => 'hole', 'key' => 'expired-' . $i, 'ids' => [$hid, $hid + 1, $hid + 2], 'origin' => 'created', 'quiet' => false, 'dismissed' => false,
+        'missing' => 0, 'missingSince' => null, 'state' => []];
+}
+check('downtime: expired holes held, then gone after 3 snapshots over 15 min (never held forever)', simulate($m, $dt, $twDt, [$t0, $t0 + 900, $t0 + 1800, $t0 + 2700]),
+    [['hold:share:6' => 1, 'miss' => 6], ['hold:share:6' => 1, 'miss' => 6], ['delete' => 6], []]);
+check('a small removal is not held (two-step only)', simulate($m, array_slice($big, 0, count($big) - 4, true), $twBig, [$t0, $t0 + 120]), [['miss' => 2], ['delete' => 2]]);
+
+// A synced hole side gets a signature ID a scout already scanned there as a plain signature: that one is taken over
+$f7 = $f;
+$f7['signatures'][] = ['id' => 'far-side', 'solar_system_id' => 30002537, 'eve_id' => 'ZZZ-999', 'name' => null, 'type' => 'K162', 'linked_system_id' => 31000376,
+    'kind' => 'Cosmic Signature', 'group' => 'Wormhole', 'custom_info' => null, 'deleted' => false, 'inserted_at' => gmdate('Y-m-d\TH:i:s\Z')];
+[$s7, $g7, $t7] = snapshot($f7);
+$tw7 = $tw2;
+$tw7['sigs'][900] = ['id' => 900, 'signatureID' => 'zzz999', 'systemID' => 30002537, 'type' => 'unknown'];
+$upd = array_values(array_filter(wanderer_plan(wanderer_model($s7, $g7, $t7, 'Otherworld Chain'), $mapping, $tw7), function ($a) { return $a['op'] === 'update'; }));
+check('far side: plain sig absorbed', [count($upd), $upd[0]['key'] ?? null, $upd[0]['absorb'] ?? null], [1, 'c0000000-0000-4000-8000-000000000002', ['b' => 900]]);
+
+// Thera is a real system
+$f8 = $f;
+$f8['signatures'][6]['custom_info'] = '{"k162Type":"thera"}';
+[$s8, $g8, $t8] = snapshot($f8);
+check('whsig to Thera', wanderer_model($s8, $g8, $t8)['whsigs']['51000000-0000-4000-8000-000000000007']['state']['dest'], 31000005);
+
+// Someone deleted a synced signature in Tripwire: dismissed once, then left alone (not created again)
+$tw3 = $tw2;
+$siteKey = array_keys($m['sigs'])[0];
+unset($tw3['sigs'][$mapping['sig:' . $siteKey]['ids'][0]]);
+$plan = wanderer_plan($m, $mapping, $tw3);
+check('deleted in Tripwire: dismiss', array_map(function ($a) { return $a['op'] . ':' . $a['key']; }, $plan), ['dismiss:' . $siteKey]);
+$mapping3 = $mapping;
+$mapping3['sig:' . $siteKey]['dismissed'] = true;
+check('dismissed: left alone', wanderer_plan($m, $mapping3, $tw3), []);
+$f4 = $f;
+foreach ($f4['signatures'] as &$sg) if ($sg['id'] === $siteKey) $sg['deleted'] = true;
+unset($sg);
+[$s4, $g4, $t4] = snapshot($f4);
+check('dismissed and gone from Wanderer: missed once', array_map(function ($a) { return $a['op']; }, wanderer_plan(wanderer_model($s4, $g4, $t4, 'Otherworld Chain'), $mapping3, $tw3)), ['miss']);
+$mapping3['sig:' . $siteKey]['missing'] = 1;
+check('dismissed and gone twice: forgotten', array_map(function ($a) { return $a['op']; }, wanderer_plan(wanderer_model($s4, $g4, $t4, 'Otherworld Chain'), $mapping3, $tw3)), ['forget']);
+
+// A user edited the synced note: the sync leaves it (dismiss), never deletes it
+$tw5 = $tw2;
+$noteID = $mapping['note:31002238']['ids'][0];
+$tw5['notes'][$noteID]['own'] = false;
+check('edited note dismissed', array_map(function ($a) { return $a['op'] . ':' . $a['key']; }, wanderer_plan($m, $mapping, $tw5)), ['dismiss:31002238']);
+
+// Gone from Tripwire, still in Wanderer: removed by Tripwire's clean-up (back, quietly) or by a user (dismissed)?
+$opsOf = function ($plan) { return array_map(function ($a) { return $a['op'] . ':' . $a['key'] . (!empty($a['quiet']) ? ':quiet' : ''); }, $plan); };
+$soon = $mapping;
+$soon['sig:' . $siteKey]['expiresAt'] = time() + 3600;
+$gone = $mapping;
+$gone['sig:' . $siteKey]['expiresAt'] = time() - 60;
+$siteObj = $m['sigs'][$siteKey];
+$byUser = ['wh' => [], 'sig' => [$siteObj['systemID'] . ':' . strtolower($siteObj['state']['sig']) => true]];
+$noneByUser = ['wh' => [], 'sig' => []];
+check('audit log off, before its expiry: a user deleted it', $opsOf(wanderer_plan($m, $soon, $tw3 + ['userDeleted' => null])), ['dismiss:' . $siteKey]);
+check('audit log off, past its expiry: back, quietly', $opsOf(wanderer_plan($m, $gone, $tw3 + ['userDeleted' => null])), ['create:' . $siteKey . ':quiet']);
+check('audit log, no user delete: cleaned up, back before its expiry too', $opsOf(wanderer_plan($m, $soon, $tw3 + ['userDeleted' => $noneByUser])), ['create:' . $siteKey . ':quiet']);
+check('audit log, a user deleted it: dismissed even past its expiry', $opsOf(wanderer_plan($m, $gone, $tw3 + ['userDeleted' => $byUser])), ['dismiss:' . $siteKey]);
+check('no expiry recorded (never expires): dismissed', $opsOf(wanderer_plan($m, $mapping, $tw3 + ['userDeleted' => $noneByUser])), ['dismiss:' . $siteKey]);
+// cleaned up while pilots mapped the hole again (a bare automapper hole between the same systems): adopted, not duplicated
+$hk = 'c0000000-0000-4000-8000-000000000001';
+$hObj = $m['holes'][$hk];
+$tw10 = $tw2;
+unset($tw10['holes'][$mapping['hole:' . $hk]['ids'][0]], $tw10['sigs'][$mapping['hole:' . $hk]['ids'][1]], $tw10['sigs'][$mapping['hole:' . $hk]['ids'][2]]);
+$tw10['holes'][900] = ['id' => 900, 'initialID' => 901, 'secondaryID' => 902, 'type' => null, 'parent' => null, 'life' => 'stable', 'mass' => 'stable'];
+$tw10['sigs'][901] = ['id' => 901, 'signatureID' => null, 'systemID' => $hObj['a'], 'type' => 'wormhole'];
+$tw10['sigs'][902] = ['id' => 902, 'signatureID' => null, 'systemID' => $hObj['b'], 'type' => 'wormhole'];
+$mapping10 = $mapping;
+$mapping10['hole:' . $hk]['expiresAt'] = time() - 60;
+$mapping10['hole:' . $hk]['origin'] = 'adopted';
+$back = array_values(array_filter(wanderer_plan($m, $mapping10, $tw10 + ['userDeleted' => null]), function ($a) use ($hk) { return $a['key'] === $hk; }));
+check('cleaned up, mapped again meanwhile: adopted, quietly, origin kept', array_map(function ($a) { return [$a['op'], $a['target'] ?? null, $a['quiet'] ?? false, $a['origin'] ?? null]; }, $back),
+    [['adopt', ['hole' => 900], true, 'adopted']]);
+unset($tw10['holes'][900], $tw10['sigs'][901], $tw10['sigs'][902]);
+$back = array_values(array_filter(wanderer_plan($m, $mapping10, $tw10 + ['userDeleted' => null]), function ($a) use ($hk) { return $a['key'] === $hk; }));
+check('cleaned up, nothing to adopt: created, quietly, origin kept', array_map(function ($a) { return [$a['op'], $a['quiet'] ?? false, $a['origin'] ?? null]; }, $back), [['create', true, 'adopted']]);
+
+// A site that turns into a hole's signature: adopted by the hole, the old site mapping forgotten (no delete)
+$f6 = $f;
+$f6['signatures'][4]['group'] = 'Wormhole';
+$f6['signatures'][4]['type'] = 'C247';
+$f6['signatures'][4]['linked_system_id'] = 31000376;
+$f6['connections'][] = ['id' => 'c-new', 'solar_system_source' => 31002238, 'solar_system_target' => 31000376, 'mass_status' => 0, 'time_status' => 0, 'ship_size_type' => 2, 'type' => 0, 'wormhole_type' => null, 'inserted_at' => null];
+[$s6, $g6, $t6] = snapshot($f6);
+$plan = wanderer_plan(wanderer_model($s6, $g6, $t6, 'Otherworld Chain'), $mapping, $tw2);
+$got = array_map(function ($a) { return $a['op'] . ':' . $a['kind'] . ':' . $a['key']; }, $plan);
+check('site became hole: adopt then forget', [in_array('adopt:hole:c-new', $got, true), in_array('forget:sig:' . $siteKey, $got, true), count(array_filter($got, function ($g) { return strpos($g, 'delete') === 0; }))], [true, true, 0]);
+$adopt = array_values(array_filter($plan, function ($a) { return $a['op'] === 'adopt'; }))[0];
+check('adopt keeps origin created', $adopt['target']['origin'] ?? null, 'created');
+
+// ---- URL checks (SSRF) ----
+wanderer_resolver(function ($host) {
+    return ['wanderer.ltd' => ['203.0.113.10'], 'evil.example' => ['10.0.0.5'], 'rebind.example' => ['198.51.100.7', '127.0.0.1'], 'v6.example' => ['2001:db8::1']][$host] ?? [];
+});
+check('https ok', wanderer_check_url('https://wanderer.ltd/', false, false)['base'] ?? null, 'https://wanderer.ltd');
+check('pinned ip', wanderer_check_url('https://wanderer.ltd', false, false)['ip'] ?? null, '203.0.113.10');
+check('http refused', wanderer_check_url('http://wanderer.ltd', false, false)['ok'], false);
+check('http allowed in dev', wanderer_check_url('http://wanderer.ltd', false, true)['ok'], true);
+check('private refused', wanderer_check_url('https://evil.example', false, false)['ok'], false);
+check('private allowed', wanderer_check_url('https://evil.example', true, false)['ok'], true);
+check('any private address refuses', wanderer_check_url('https://rebind.example', false, false)['ok'], false);
+check('loopback literal', wanderer_check_url('https://127.0.0.1', false, false)['ok'], false);
+check('metadata address', wanderer_check_url('https://169.254.169.254', false, false)['ok'], false);
+check('credentials refused', wanderer_check_url('https://u:p@wanderer.ltd', false, false)['ok'], false);
+check('query refused', wanderer_check_url('https://wanderer.ltd/?x=1', false, false)['ok'], false);
+check('unknown host', wanderer_check_url('https://nowhere.example', false, false)['ok'], false);
+check('ftp refused', wanderer_check_url('ftp://wanderer.ltd', true, true)['ok'], false);
+check('ip public', [wanderer_ip_public('8.8.8.8'), wanderer_ip_public('192.168.1.1'), wanderer_ip_public('::1'), wanderer_ip_public('fd00::1'), wanderer_ip_public('100.64.0.1'), wanderer_ip_public('::ffff:127.0.0.1')], [true, false, false, false, false, false]);
+
+putenv('WANDERER_ALLOW_PRIVATE=false');   // the dev stack allows private addresses (its fake Wanderer)
+putenv('WANDERER_ALLOW_HTTP=false');
+
+// ---- requests (transport swapped): the token only in the header, errors in plain words ----
+$seen = [];
+wanderer_transport(function ($url, $headers, $pin) use (&$seen) {
+    $seen[] = [$url, $headers, $pin];
+    if (strpos($url, '/sub/') !== false) return [401, 'Unauthorized (map subscription not active)', null];
+    if (strpos($url, '/nope/') !== false) return [404, '{"error":"Map not found for identifier: nope"}', null];
+    return [200, '{"data":{"systems":[],"connections":[]}}', null];
+});
+$r = wanderer_get('https://wanderer.ltd', '/api/maps/ok/systems', 'secret-token-abcd');
+check('get ok', $r['json'], ['data' => ['systems' => [], 'connections' => []]]);
+check('token in header only', [strpos($seen[0][0], 'secret') === false, in_array('Authorization: Bearer secret-token-abcd', $seen[0][1], true)], [true, true]);
+check('pinned', $seen[0][2], 'wanderer.ltd:443:203.0.113.10');
+check('subscription', wanderer_get('https://wanderer.ltd', '/api/maps/sub/systems', 't')['error'], 'The Wanderer map has no active subscription, so its API is closed (401)');
+check('not found', wanderer_get('https://wanderer.ltd', '/api/maps/nope/systems', 't')['error'], 'Map not found: check the map slug (404)');
+check('refused host never fetched', [wanderer_get('https://evil.example', '/x', 't')['status'], count($seen)], [0, 3]);
+wanderer_transport(null, true);
+
+// ---- token at rest ----
+$key = sodium_crypto_generichash('wanderer:test', '', SODIUM_CRYPTO_SECRETBOX_KEYBYTES);
+$sealed = wanderer_seal('dev-token-1234', $key);
+check('sealed', [strpos($sealed, 'v1:') === 0, strpos($sealed, 'dev-token') === false], [true, true]);
+check('unsealed', wanderer_unseal($sealed, $key), 'dev-token-1234');
+check('wrong key', wanderer_unseal($sealed, sodium_crypto_generichash('other', '', SODIUM_CRYPTO_SECRETBOX_KEYBYTES)), null);
+check('plain', wanderer_unseal(wanderer_seal('x-token', null), null), 'x-token');
+
+// ---- event stream ----
+$buf = ": keepalive\n\nevent: connected\nid: 01J0\ndata: {\"map_id\":\"m\"}\n\nevent: signature_added\r\nid: 01JWA\r\ndata: {\"a\":1}\r\n\r\nevent: conn";
+$ev = wanderer_sse_parse($buf);
+check('sse events', array_map(function ($e) { return [$e['event'], $e['id'], $e['data']]; }, $ev), [['connected', '01J0', '{"map_id":"m"}'], ['signature_added', '01JWA', '{"a":1}']]);
+check('sse rest kept', $buf, 'event: conn');
+$buf .= "ection_removed\ndata: x\ndata: y\n\n";
+check('sse multi-line data', wanderer_sse_parse($buf)[0]['data'] ?? null, "x\ny");
+$buf = "event: a\r\ndata: 1\r";   // \r\n split between two chunks: no early end of the frame
+check('sse split CRLF: nothing yet', wanderer_sse_parse($buf), []);
+$buf .= "\nid: 01JWSPLIT00\r\n\r\n";
+check('sse split CRLF: one whole event', array_map(function ($e) { return [$e['event'], $e['id'], $e['data']]; }, wanderer_sse_parse($buf)), [['a', '01JWSPLIT00', '1']]);
+check('sse not available', wanderer_sse_refusal(403, '{"error":"Server-Sent Events not available","code":"SSE_NOT_AVAILABLE"}')['retry'], WANDERER_SSE_UNAVAILABLE);
+check('sse 402', wanderer_sse_refusal(402, '{"code":"SUBSCRIPTION_REQUIRED"}')['unavailable'], true);
+check('sse disabled for map', wanderer_sse_refusal(403, '{"error":"x","code":"SSE_DISABLED_FOR_MAP","status":403}')['status'], 'Live updates are turned off for this map in Wanderer');
+check('sse old server', wanderer_sse_refusal(404, 'Not Found')['unavailable'], true);
+check('sse 429 retries', wanderer_sse_refusal(429, '{"code":"MAP_CONNECTION_LIMIT"}')['retry'], 300);
+check('sse url', wanderer_sse_url('https://wanderer.ltd', 'my-map', '01JWABCDEF0123456789ABCDEF'),
+    'https://wanderer.ltd/api/maps/my-map/events/stream?events=' . rawurlencode(implode(',', WANDERER_SSE_EVENTS)) . '&last_event_id=01JWABCDEF0123456789ABCDEF');
+check('sse url bad id dropped', strpos(wanderer_sse_url('https://wanderer.ltd', 'm', 'x&y=1'), 'last_event_id') === false, true);
+
+echo ($failures ? "$failures of $count checks failed\n" : "All $count checks passed\n");
+exit($failures ? 1 : 0);

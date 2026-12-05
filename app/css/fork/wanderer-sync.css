@@ -1,0 +1,25 @@
+/* Wanderer map sync: Mask Admin > Wanderer (app/js/fork/wanderer-sync.js) and the "From Wanderer" marks
+   (app/js/fork/wanderer-marks.js). Wanderer's teal, so the marks don't read as EVE-Scout's (italic, faded nodes). */
+#dialog-admin [data-window='wanderer'] { padding: 0 8px 12px 10px; font-size: 12px; line-height: 1.4; text-align: left; overflow-y: auto; }
+#dialog-admin [data-window='wanderer'] h3 { font-size: 13px; margin: 12px 0 4px; color: #ccc; border-bottom: 1px solid #444; }
+#dialog-admin [data-window='wanderer'] p { margin: 4px 0; }
+#dialog-admin [data-window='wanderer'] .ws-dim { font-size: 11px; color: #999; }
+#dialog-admin [data-window='wanderer'] .ws-bad { color: #e66; }
+#dialog-admin [data-window='wanderer'] a { color: #8cc4ff; }
+#dialog-admin [data-window='wanderer'] table { border-collapse: collapse; margin: 4px 0; }
+#dialog-admin [data-window='wanderer'] th { text-align: left; color: #aaa; font-weight: normal; padding: 3px 10px 3px 0; vertical-align: top; white-space: nowrap; }
+#dialog-admin [data-window='wanderer'] td { padding: 3px 6px 3px 0; vertical-align: top; }
+div.ui-dialog[aria-describedby='dialog-admin'] .window [data-window='wanderer'] table tbody tr:nth-child(even) td { border-bottom: none; }
+#dialog-admin [data-window='wanderer'] .ws-status { margin: 6px 0 10px; padding: 4px 8px; border: 1px solid #2f5f5b; background: rgba(46, 160, 150, .06); }
+#dialog-admin [data-window='wanderer'] .ws-form input[type='text'], #dialog-admin [data-window='wanderer'] .ws-form input[type='password'] { width: 230px; }
+#dialog-admin [data-window='wanderer'] .ws-buttons button { font-size: 11px; margin-right: 4px; }
+#dialog-admin [data-window='wanderer'] .ws-result { min-height: 16px; color: #9ec; }
+#dialog-admin [data-window='wanderer'] .ws-result.ws-bad { color: #e66; }
+#dialog-admin [data-window='wanderer'] .ws-confirm { margin: 6px 0; padding: 6px 8px; border: 1px solid #6a3a3a; background: rgba(160, 60, 60, .08); }
+
+/* The "W": on the far node's hole line, at the end of the Leads To cell in the list, in the Edit Signature dialog */
+.wanderer-badge { display: inline-block; min-width: 9px; padding: 0 2px; border-radius: 3px; background: #1f6f68; color: #e6fffb;
+	font: bold 9px/11px Arial, sans-serif; text-align: center; vertical-align: 1px; cursor: help; font-style: normal; letter-spacing: 0; text-transform: none; }
+#chainMap .node.wanderer-node, #map-key .node.wanderer-node { box-shadow: inset 3px 0 0 #2ea096, 2px 2px 8px rgba(0, 0, 0, .2); }
+#sigTable .wanderer-chip { margin-left: 3px; }
+#dialog-signature .wanderer-dialog-note { margin: 0 0 6px; font-size: 11px; color: #9cc; }

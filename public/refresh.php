@@ -390,6 +390,9 @@ if ($result = $stmt->fetchAll(PDO::FETCH_CLASS)) {
 	$output['occupied'] = $result;
 }
 
+// Fork: which signatures came from the mask's Wanderer map (the "W" marks), sent with the signatures (wanderer/refresh.inc.php)
+if (isset($output['signatures'])) { require_once(__DIR__ . '/../wanderer/refresh.inc.php'); wanderer_refresh_marks($mysql, $maskID, $output); }
+
 // Get flares
 // Fork: with their lifetime and reason, expired ones left out; an older table gets its columns here (flares/flares.inc.php)
 require_once(__DIR__ . '/../flares/flares.inc.php');

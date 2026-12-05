@@ -245,7 +245,7 @@ function addSignature($signature, $mysql) {
             $stmt->bindValue(':userID', $_SESSION['userID']);
             $stmt->bindValue(':characterID', $_SESSION['characterID']);
             $stmt->bindValue(':maskID', $signature->maskID);
-            $success = $stmt->execute();
+            $success = empty($_SESSION['userID']) ? true : $stmt->execute(); // fork: no account, no statistics (Wanderer sync)
         }
 
         return array(true, $signature, null);
@@ -279,7 +279,7 @@ function addWormhole($wormhole, $mysql) {
         $stmt->bindValue(':userID', $_SESSION['userID']);
         $stmt->bindValue(':characterID', $_SESSION['characterID']);
         $stmt->bindValue(':maskID', $wormhole->maskID);
-        $success = $stmt->execute();
+        $success = empty($_SESSION['userID']) ? true : $stmt->execute(); // fork: no account, no statistics (Wanderer sync)
 
         return array(true, $wormhole, null);
     }
@@ -330,7 +330,7 @@ function updateSignature(signature $signature, $mysql) {
             $stmt->bindValue(':userID', $_SESSION['userID']);
             $stmt->bindValue(':characterID', $_SESSION['characterID']);
             $stmt->bindValue(':maskID', $signature->maskID);
-            $success = $stmt->execute();
+            $success = empty($_SESSION['userID']) ? true : $stmt->execute(); // fork: no account, no statistics (Wanderer sync)
         }
 
         return array(true, $signature, null);
@@ -361,7 +361,7 @@ function updateWormhole(wormhole $wormhole, $mysql) {
         $stmt->bindValue(':userID', $_SESSION['userID']);
         $stmt->bindValue(':characterID', $_SESSION['characterID']);
         $stmt->bindValue(':maskID', $wormhole->maskID);
-        $success = $stmt->execute();
+        $success = empty($_SESSION['userID']) ? true : $stmt->execute(); // fork: no account, no statistics (Wanderer sync)
 
         return array(true, $wormhole, null);
     }
@@ -404,7 +404,7 @@ function removeSignature(signature $signature, $mysql) {
             $stmt->bindValue(':userID', $_SESSION['userID']);
             $stmt->bindValue(':characterID', $_SESSION['characterID']);
             $stmt->bindValue(':maskID', $signature->maskID);
-            $success = $stmt->execute();
+            $success = empty($_SESSION['userID']) ? true : $stmt->execute(); // fork: no account, no statistics (Wanderer sync)
         }
 
         return array(true, $signature->id, null);
@@ -432,7 +432,7 @@ function removeWormhole($wormhole, $mysql) {
         $stmt->bindValue(':userID', $_SESSION['userID']);
         $stmt->bindValue(':characterID', $_SESSION['characterID']);
         $stmt->bindValue(':maskID', $wormhole->maskID);
-        $success = $stmt->execute();
+        $success = empty($_SESSION['userID']) ? true : $stmt->execute(); // fork: no account, no statistics (Wanderer sync)
 
         return array(true, $wormhole->id, null);
     }

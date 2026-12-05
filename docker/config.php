@@ -75,6 +75,15 @@ define('ANALYTICS_ADMINS', tw_env('ANALYTICS_ADMINS', ''));
 // Local scans (fork, intel/pilots.inc.php): false = the worker never asks zKillboard for the stats of pilots in shared
 // local scans (corporations / alliances from ESI still work)
 define('INTEL_ZKILL_THREAT_ENABLED', tw_env_bool('INTEL_ZKILL_THREAT_ENABLED', true));
+// Wanderer map sync (fork, wanderer/, docker/README.md#wanderer-map-sync): false = wanderer_sync.worker.php reads no
+// Wanderer maps (links stay saved). WANDERER_MIN_INTERVAL (1-15 minutes) is the shortest sync interval admins can pick.
+// WANDERER_ALLOW_PRIVATE true lets admins link a Wanderer on a private / local network address (self-hosted next to
+// Tripwire); WANDERER_ALLOW_HTTP true also allows plain http:// (dev stack's fake Wanderer). Map API tokens are
+// encrypted with WANDERER_SECRET_KEY (else DISCORD_SECRET_KEY), read straight from the environment by wanderer/.
+define('WANDERER_SYNC_ENABLED', tw_env_bool('WANDERER_SYNC_ENABLED', true));
+define('WANDERER_MIN_INTERVAL', tw_env('WANDERER_MIN_INTERVAL', 1));
+define('WANDERER_ALLOW_PRIVATE', tw_env_bool('WANDERER_ALLOW_PRIVATE', false));
+define('WANDERER_ALLOW_HTTP', tw_env_bool('WANDERER_ALLOW_HTTP', false));
 
 // Discord notifications (fork, discord/, docker/README.md#discord-notifications). Read straight from the
 // environment by discord/ (no constants, so the key never shows up in defined constants):
