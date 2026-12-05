@@ -29,6 +29,7 @@ const WANDERER_DDL = [
       `lastEventAt` datetime DEFAULT NULL,
       `lastRunAt` datetime DEFAULT NULL,
       `lastSuccessAt` datetime DEFAULT NULL,
+      `plannedAt` datetime DEFAULT NULL,
       `lastError` varchar(255) NOT NULL DEFAULT '',
       `lastErrorAt` datetime DEFAULT NULL,
       `failures` smallint unsigned NOT NULL DEFAULT 0,
@@ -66,6 +67,7 @@ const WANDERER_COLUMNS = [
     ['fork_wanderer_objects', 'missing', '`missing` tinyint unsigned NOT NULL DEFAULT 0 AFTER `dismissed`'],     // snapshots in a row it was missing from
     ['fork_wanderer_objects', 'missingSince', '`missingSince` datetime DEFAULT NULL AFTER `missing`'],
     ['fork_wanderer_objects', 'expiresAt', '`expiresAt` int unsigned DEFAULT NULL AFTER `missingSince`'],    // when Tripwire's clean-up would remove it (unix)
+    ['fork_wanderer_maps', 'plannedAt', '`plannedAt` datetime DEFAULT NULL AFTER `lastSuccessAt`'],             // the last run that planned (wanderer_user_deletes)
     ['fork_wanderer_maps', 'removeHeld', '`removeHeld` int DEFAULT NULL AFTER `failures`'],                    // a mask admin approved removing that many held objects
 ];
 
@@ -207,6 +209,28 @@ function wanderer_public_state(?array $row, $now = null) {
         'firstImportAt' => $iso($row['firstImportAt']), 'homeSystemID' => (int) $row['homeSystemID'], 'unconnected' => (int) $row['unconnected'],
         'updatedBy' => $row['updatedBy'], 'updatedAt' => $iso($row['updatedAt']),
     ];
+}
+
+/**
+ * The last run that changed something, for the status: this run's change counts with 'at' (now) when it changed
+ * something, else the previous one's ($prev: the stored lastCounts; stored before 'lastChange' existed, its counts with
+ * 'changedAt'). null when no run changed anything yet.
+ */
+function wanderer_last_change(array $counts, $prev) {
+    $keys = ['created', 'adopted', 'updated', 'removed', 'dismissed', 'errors', 'byKind', 'first'];
+    $changed = 0;
+    foreach (['created', 'adopted', 'updated', 'removed', 'dismissed', 'errors'] as $k) $changed += (int) ($counts[$k] ?? 0);
+    if ($changed) {
+        $out = [];
+        foreach ($keys as $k) if (array_key_exists($k, $counts)) $out[$k] = $counts[$k];
+        return $out + ['at' => gmdate('Y-m-d\TH:i:s\Z')];
+    }
+    if (!is_array($prev)) return null;
+    if (isset($prev['lastChange'])) return is_array($prev['lastChange']) ? $prev['lastChange'] : null;
+    if (!isset($prev['changedAt'])) return null;
+    $out = [];
+    foreach ($keys as $k) if (array_key_exists($k, $prev)) $out[$k] = $prev[$k];
+    return $out + ['at' => $prev['changedAt']];
 }
 
 /** UTC 'Y-m-d H:i:s' (the tables' datetimes are UTC) */

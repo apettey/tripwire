@@ -43,6 +43,11 @@ const WANDERER_KEEP_PUSH = 7200;
 // it goes to 5 h 30 min (rewritten about every 70 minutes)
 const WANDERER_KEEP_ALIVE_STABLE = 15600;
 const WANDERER_KEEP_PUSH_STABLE = 19800;
+// A critical (EOL) hole is shown by its life left in bands (life-states.js: <4h, <1h, and EOL at or past 0, which stays
+// until wormholeClean removes it 10% of its life later), so it is kept alive against the clean-up, not against now:
+// under WANDERER_KEEP_ALIVE past the clean-up deadline it goes to WANDERER_KEEP_PUSH past it, but no later than now (it
+// stays EOL), or, where 10% of its life is too short for that, WANDERER_KEEP_CRITICAL_MIN past the deadline
+const WANDERER_KEEP_CRITICAL_MIN = 3000;
 const WANDERER_HOLE_LIFE = 86400;   // a wormhole signature without a connection
 // ship_size_type: 0 frigate, 1 medium, 2 large (Wanderer's default, so it says nothing), 3 freighter, 4 capital
 const WANDERER_SIZE_DUMMY = [0 => 'SML', 1 => 'MED', 4 => 'XLG'];
@@ -196,8 +201,19 @@ function wanderer_hole_left($timeStatus, $from, $now = null) {
     $now = $now ?? time();
     $from = min((int) ($from ?: $now), $now);
     $left = $from + (int) round(wanderer_status_hours($timeStatus) * 3600);
-    [$keep, $push] = wanderer_keep_pair(wanderer_life($timeStatus)[0] !== 'critical');
+    [$life, , $lifeLength] = wanderer_life($timeStatus);
+    // EOL / 4h: never above the status's own band (it can be past now: EOL), only kept clear of the clean-up
+    if ($life === 'critical') return date('Y-m-d H:i:s', wanderer_critical_floor($left, $lifeLength, $now));
+    [$keep, $push] = wanderer_keep_pair(true);
     return date('Y-m-d H:i:s', $left < $now + $keep ? $now + $push : $left);
+}
+
+/** lifeLeft (unix) of a critical hole kept clear of Tripwire's clean-up (deadline: now - 10% of lifeLength), see
+ *  WANDERER_KEEP_CRITICAL_MIN; wanderer_keep_alive does the same in SQL */
+function wanderer_critical_floor($left, $lifeLength, $now) {
+    $deadline = $now - (int) round(0.1 * (int) $lifeLength);
+    if ($left >= $deadline + WANDERER_KEEP_ALIVE) return $left;
+    return max(min($deadline + WANDERER_KEEP_PUSH, $now - 1), $deadline + WANDERER_KEEP_CRITICAL_MIN);
 }
 
 /** [keep-alive threshold, push] in seconds from now: $stable for a hole stable in Wanderer and in Tripwire */

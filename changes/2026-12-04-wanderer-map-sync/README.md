@@ -126,23 +126,29 @@ feature lives only in Mask Admin, so it is easy to miss.
   it recorded for the hole), or, with the log off, from who last saved its signatures. Adoption keeps Tripwire's
   `lifeLength`, and a hole whose signatures never expire (`lifeLength` 0) keeps its `lifeLength` and `lifeLeft`.
 - Tripwire's clean-up (`wormholeClean` / `signatureClean`) never removes what Wanderer still lists: a successful run
-  that finds `lifeLeft` of a synced or adopted hole or signature still on the Wanderer map under 30 min ahead pushes it
-  to 2 h ahead (a hole Wanderer keeps EOL longer than an hour shows between 30 min and 2 h, not expired). A hole
-  stable in Wanderer and in Tripwire goes from under 4 h 20 min to 5 h 30 min instead, so `wormholeCritical` never
-  marks it EOL. The hysteresis matters: each write makes every open browser reload the mask's signatures, so a row
+  that finds `lifeLeft` of a synced or adopted signature still on the Wanderer map under 30 min ahead pushes it to 2 h
+  ahead. A hole stable in Wanderer and in Tripwire goes from under 4 h 20 min to 5 h 30 min, so `wormholeCritical`
+  never marks it EOL. A critical (EOL) hole keeps its life-states band (<4h, <1h, EOL past 0): it is kept clear of the
+  clean-up deadline (`lifeLeft` + 10% of its life), not of now: under 30 min past the deadline it goes to 2 h past it,
+  but no later than now, so an EOL hole stays EOL (the countdown shows the time since) and a pilot's "<1h" stays <1h;
+  Wanderer's EOL / 4h statuses never get more than their own band (EOL first seen 50 min after it was set: 10 min). The hysteresis matters: each write makes every open browser reload the mask's signatures, so a row
   is rewritten about every 70-90 minutes, not on every run (tested: a second run changes nothing). While Wanderer
   can't be read, Tripwire's own expiry applies.
 - Gone from Tripwire but still in Wanderer: removed by Tripwire's clean-up (an outage over 2 h) -> back, quietly (no
   new-hole alerts, marked as a quiet import), through the same search as a new object, so a hole pilots mapped again
   meanwhile (an automapper hole between the same systems, a pasted signature) is adopted, not duplicated; removed by a
   user -> dismissed, it stays gone. The audit log tells them apart: a user's delete has an entry, the clean-up (MySQL
-  events) none; deletes since the last successful run count. With the audit log off (`AUDIT_LOG_DAYS=0`) the sync
+  events) none; deletes since the last run that planned (`plannedAt`; a "no systems" hold doesn't plan), and at least
+  a day back, count. With the audit log off (`AUDIT_LOG_DAYS=0`) the sync
   uses the time Tripwire's clean-up would remove the object (`fork_wanderer_objects.expiresAt`: `lifeLeft` as the
   sync last left it, plus 10% of the life for holes): gone after it = cleaned up. Something that never expires is
   never re-created. When Wanderer removes or expires a connection, it goes through the two-step removal; many at
   once (downtime) are held and go after 3 snapshots over 15 min (tested; with live updates the 15-minute full check
   provides them).
-- "Last changes" is the last run that changed something (runs that find nothing new leave it), with its time.
+- Mask Admin: "Last sync" says what that run did ("nothing changed" or its counts); "Last changes" is the last run that
+  changed something, with its time (`lastCounts` holds the run's own counts and `lastChange`).
+- An object the sync re-creates after Tripwire's clean-up keeps its mapping's origin, but a pilot's object it adopts
+  instead is "adopted", so Disconnect > "remove what the sync created" never deletes it.
 - Removal safety (Wanderer answers an empty list with 200 on its own database errors): every answer must have
   Wanderer's shape, or the run fails; something gone from Wanderer is removed only when two successful snapshots in a
   row lack it; a snapshot with no systems removes and creates nothing, ever. Removals of at least 5 objects and more

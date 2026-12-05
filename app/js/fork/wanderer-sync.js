@@ -54,6 +54,19 @@ const wandererSync = {
 		return parts.join(", ");
 	},
 
+	/** Whether a run's counts changed anything */
+	changed: function(c) {
+		return !!c && ["created", "adopted", "updated", "removed", "dismissed", "errors"].some(function(k) { return Number(c[k]) > 0; });
+	},
+
+	/** The last run that changed something: counts.lastChange ({created, ..., byKind, first, at}); stored before that
+	existed, the counts themselves with changedAt */
+	lastChange: function(c) {
+		if (!c) { return null; }
+		if ("lastChange" in c) { return c.lastChange || null; }
+		return c.changedAt ? Object.assign({}, c, { at: c.changedAt }) : null;
+	},
+
 	/** Per kind: "holes 3, signatures 3, notes 2, structures 1" (what the last run touched) */
 	kindsText: function(c) {
 		if (!c || !c.byKind) { return ""; }
@@ -89,12 +102,16 @@ const wandererSync = {
 		if (link.enabled && link.live && link.mode !== "live" && link.sseStatus) { mode += " <span class='ws-dim'>(" + w.escape(link.sseStatus) + ")</span>"; }
 		rows.push(["Mode", mode]);
 		if (link.requestedAt) { rows.push(["Sync now", "asked " + w.escape(w.ago(link.requestedAt, now)) + ", starts within seconds"]); }
-		rows.push(["Last sync", link.lastRunAt ? w.escape(w.ago(link.lastRunAt, now)) + (link.lastSuccessAt && link.lastSuccessAt !== link.lastRunAt ? " <span class='ws-dim'>(last success " + w.escape(w.ago(link.lastSuccessAt, now)) + ")</span>" : "") : "not yet"]);
+		// what the last successful run did (counts are stored per run; a run's own counts only when stored with lastChange)
+		const ran = link.counts && "lastChange" in link.counts ? (w.changed(link.counts) ? w.countsText(link.counts) : "nothing changed") : "";
+		rows.push(["Last sync", link.lastRunAt ? w.escape(w.ago(link.lastRunAt, now)) + (ran && link.lastSuccessAt === link.lastRunAt ? ": " + w.escape(ran) : "")
+			+ (link.lastSuccessAt && link.lastSuccessAt !== link.lastRunAt ? " <span class='ws-dim'>(last success " + w.escape(w.ago(link.lastSuccessAt, now)) + ")</span>" : "") : "not yet"]);
 		if (link.counts) {
 			const c = link.counts;
-			rows.push(["Last changes", w.escape(w.countsText(c)) + (c.changedAt ? " <span class='ws-dim'>" + w.escape(w.ago(c.changedAt, now)) + "</span>" : "")
-				+ (c.first ? " <span class='ws-dim'>(first import, no alerts)</span>" : "")
-				+ (w.kindsText(c) ? "<br><span class='ws-dim'>" + w.escape(w.kindsText(c)) + "</span>" : "")]);
+			const lc = w.lastChange(c);
+			rows.push(["Last changes", lc ? w.escape(w.countsText(lc)) + (lc.at ? " <span class='ws-dim'>" + w.escape(w.ago(lc.at, now)) + "</span>" : "")
+				+ (lc.first ? " <span class='ws-dim'>(first import, no alerts)</span>" : "")
+				+ (w.kindsText(lc) ? "<br><span class='ws-dim'>" + w.escape(w.kindsText(lc)) + "</span>" : "") : "none yet"]);
 			const seen = [c.systems + " systems", c.connections + " wormhole connections"];
 			if (c.gates) { seen.push(c.gates + " gate / bridge links (not imported)"); }
 			if (c.anomalies) { seen.push(c.anomalies + " anomalies (not imported)"); }

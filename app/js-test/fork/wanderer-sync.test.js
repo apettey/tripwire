@@ -52,6 +52,25 @@ describe('wanderer-sync (Mask Admin > Wanderer)', () => {
 		assert.deepStrictEqual(rowsOf({ link: null }), []);
 	});
 
+	it("says what the last run did, and keeps the last changes from an earlier run", () => {
+		const lastChange = { created: 0, adopted: 0, updated: 1, removed: 0, dismissed: 0, errors: 0, byKind: { hole: { updated: 1 } }, first: false, at: '2026-12-04T22:30:00Z' };
+		const quiet = { created: 0, adopted: 0, updated: 0, removed: 0, dismissed: 0, errors: 0, systems: 6, connections: 3, gates: 0, anomalies: 0, structuresRead: true,
+			first: false, byKind: {}, keptAlive: 0, lastChange: lastChange };
+		let rows = rowsOf({ link: link({ counts: quiet }), serverEnabled: true });
+		assert.strictEqual(row(rows, 'Last sync'), '3 min ago: nothing changed');
+		assert.ok(row(rows, 'Last changes').startsWith("0 created, 1 updated <span class='ws-dim'>10 min ago</span>"), row(rows, 'Last changes'));
+		assert.ok(row(rows, 'Last changes').indexOf('holes: 1 updated') > 0);
+		const busy = Object.assign({}, quiet, { updated: 2, byKind: { hole: { updated: 2 } }, lastChange: Object.assign({}, lastChange, { updated: 2, at: '2026-12-04T22:37:00Z' }) });
+		rows = rowsOf({ link: link({ counts: busy }), serverEnabled: true });
+		assert.strictEqual(row(rows, 'Last sync'), '3 min ago: 0 created, 2 updated');
+		assert.ok(row(rows, 'Last changes').startsWith("0 created, 2 updated <span class='ws-dim'>3 min ago</span>"));
+		rows = rowsOf({ link: link({ counts: Object.assign({}, quiet, { lastChange: null }) }), serverEnabled: true });
+		assert.strictEqual(row(rows, 'Last changes'), 'none yet');
+		// a failed run after it: the run's counts are the last success's, so not said next to the failed run
+		rows = rowsOf({ link: link({ counts: quiet, lastRunAt: '2026-12-04T22:39:00Z' }), serverEnabled: true });
+		assert.strictEqual(row(rows, 'Last sync'), "1 min ago <span class='ws-dim'>(last success 3 min ago)</span>");
+	});
+
 	it('offers to remove held objects only while removals are held, with their number', () => {
 		const counts = Object.assign({}, link().counts, { held: { why: 'sigs', count: 12, releaseAt: '2026-12-04T22:52:00Z' } });
 		const held = row(rowsOf({ link: link({ counts: counts }), serverEnabled: true }), 'Held back');

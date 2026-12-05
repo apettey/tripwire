@@ -65,8 +65,14 @@ check('life left: 24h', $left(5, $T), 24 * 3600);
 check('life left: 48h', $left(6, $T), 48 * 3600);
 check('life left: 0 (Wanderer default) is 24h', $left(0, $T), 24 * 3600);
 check('life left: counts from when it was set', $left(5, $T - 6 * 3600), 18 * 3600);
-check('life left: never under the keep-alive while Wanderer has it', $left(1, $T - 7200), WANDERER_KEEP_PUSH);
+// EOL / 4h keep to their life-states band (<1h, <4h; EOL once past 0) and are only kept clear of wormholeClean
+// (lifeLeft + 10% of lifeLength = 2.4 h for these)
+check('life left: EOL seen 50 min after it was set: 10 min (<1h)', $left(1, $T - 3000), 600);
+check('life left: EOL set 2 h ago: past (EOL), not pushed up a band', $left(1, $T - 7200), -3600);
+check('life left: EOL near the clean-up: pushed clear of it, still EOL', $left(1, $T - 3 * 3600), WANDERER_KEEP_PUSH - 8640);
 check('life left: just over the keep-alive stays', $left(1, $T - 1800), 1800);
+check('life left: 4h status never above its band', $left(2, $T), 14400);
+check('critical floor: slack too short to stay EOL -> just clear of the clean-up', strtotime(date('Y-m-d H:i:s', wanderer_critical_floor($T - 3600, 16200, $T))) - $T, WANDERER_KEEP_CRITICAL_MIN - 1620);
 check('life left: a stable status is kept out of the automatic EOL (under 4 h 20 min -> 5 h 30 min)', $left(5, $T - 21 * 3600), WANDERER_KEEP_PUSH_STABLE);
 check('life left: a fresh 4.5 h status stays 4.5 h', $left(3, $T), 16200);
 check('life left: a set time in the future counts from now', $left(2, $T + 9999), 4 * 3600);

@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS `fork_wanderer_maps` (
       `lastEventAt` datetime DEFAULT NULL,
       `lastRunAt` datetime DEFAULT NULL,
       `lastSuccessAt` datetime DEFAULT NULL,
+      `plannedAt` datetime DEFAULT NULL,
       `lastError` varchar(255) NOT NULL DEFAULT '',
       `lastErrorAt` datetime DEFAULT NULL,
       `failures` smallint unsigned NOT NULL DEFAULT 0,

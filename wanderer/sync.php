@@ -95,7 +95,7 @@ function wanderer_sync_mask(PDO $db, array $row, $reason = 'interval') {
             // not read this time: leave the structures as they are (an empty list would remove them)
             foreach ($mapping as $k => $m) if ($m['kind'] === 'structure') { $model['structures'][$m['key']] = ['key' => $m['key'], 'systemID' => 0, 'state' => $m['state'] ?? []]; }
         }
-        $tw = wanderer_tw_state($db, $mask, $mapping, $row['lastSuccessAt'] ? strtotime($row['lastSuccessAt'] . ' UTC') : null);
+        $tw = wanderer_tw_state($db, $mask, $mapping, !empty($row['plannedAt']) ? strtotime($row['plannedAt'] . ' UTC') : null);
         // Save and Sync now never approve held removals: only Mask Admin's "Remove them now" (removeHeld) does
         $actions = wanderer_plan($model, $mapping, $tw, ['approve' => $approve]);
         $quiet = $row['firstImportAt'] === null;
@@ -112,20 +112,17 @@ function wanderer_sync_mask(PDO $db, array $row, $reason = 'interval') {
         $counts['structuresRead'] = $snap['structures'] !== null;
         $counts['reason'] = $reason;
         $counts['first'] = $quiet;
-        // The status shows the last run that changed something (with the snapshot's numbers from this run)
+        // Stored: this run's counts, and 'lastChange': those of the last run that changed something (this one, or kept)
         $stored = $counts;
-        $prev = json_decode((string) ($row['lastCounts'] ?? ''), true);
-        if (!($counts['created'] + $counts['adopted'] + $counts['updated'] + $counts['removed'] + $counts['dismissed'] + $counts['errors']) && is_array($prev) && isset($prev['changedAt'])) {
-            foreach (['created', 'adopted', 'updated', 'removed', 'dismissed', 'errors', 'byKind', 'first', 'changedAt'] as $k) if (array_key_exists($k, $prev)) $stored[$k] = $prev[$k];
-        } else {
-            $stored['changedAt'] = gmdate('Y-m-d\TH:i:s\Z');
-        }
+        $stored['lastChange'] = wanderer_last_change($counts, json_decode((string) ($row['lastCounts'] ?? ''), true));
+        // a snapshot without systems plans nothing (only the hold): the audit log is read from the last run that planned
+        $planned = ($counts['held']['why'] ?? '') !== 'empty';
         $next = time() + 60 * (int) $row['intervalMin'];
         $db->prepare('UPDATE fork_wanderer_maps SET mapName = ?, lastRunAt = UTC_TIMESTAMP(), lastSuccessAt = UTC_TIMESTAMP(), lastError = ?, failures = 0,
                 lastCounts = ?, nextRunAt = ?, firstImportAt = COALESCE(firstImportAt, UTC_TIMESTAMP()), homeSystemID = ?, unconnected = ?,
-                removeHeld = IF(removeHeld <=> ?, NULL, removeHeld) WHERE maskID = ?')
+                removeHeld = IF(removeHeld <=> ?, NULL, removeHeld), plannedAt = IF(?, UTC_TIMESTAMP(), plannedAt) WHERE maskID = ?')
             ->execute([$name, $counts['errors'] ? $counts['errors'] . ' change(s) could not be written; see the server log' : (($counts['held']['why'] ?? '') === 'empty' ? wanderer_held_text($counts['held']) : ''), json_encode($stored), wanderer_utc($next),
-                (int) $model['stats']['homeSystemID'], (int) $model['stats']['unconnected'], $approve ?: null, $mask]);
+                (int) $model['stats']['homeSystemID'], (int) $model['stats']['unconnected'], $approve ?: null, $planned ? 1 : 0, $mask]);
         return ['ok' => true, 'counts' => $counts];
     } catch (Throwable $e) {
         wanderer_log('mask ' . $mask . ': run failed: ' . $e->getMessage());

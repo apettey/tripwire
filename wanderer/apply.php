@@ -37,7 +37,7 @@ function wanderer_mapping(PDO $db, $maskID) {
     return $out;
 }
 
-/** What Tripwire has for the mask (wanderer_plan's $tw). $since: unix time of the last successful run (null: none) */
+/** What Tripwire has for the mask (wanderer_plan's $tw). $since: unix time of the last run that planned (null: none) */
 function wanderer_tw_state(PDO $db, $maskID, array $mapping, $since = null) {
     $tw = ['sigs' => [], 'holes' => [], 'notes' => [], 'structures' => []];
     $tw['userDeleted'] = wanderer_user_deletes($db, $maskID, $since);
@@ -69,9 +69,10 @@ function wanderer_tw_state(PDO $db, $maskID, array $mapping, $since = null) {
 }
 
 /**
- * Deletes by users (not the sync, character 0) the audit log recorded since $since (unix, less 10 minutes; null: all it
- * keeps): ['wh' => [wormhole id => true], 'sig' => ["system:sig id" => true]]. Tripwire's clean-up (MySQL events) writes
- * no entry, so an object gone without one was cleaned up (wanderer_cleaned_up). null when the audit log is off.
+ * Deletes by users (not the sync, character 0) the audit log recorded since $since (unix: the last run that planned,
+ * less 10 minutes, and at least a day back; null: all it keeps): ['wh' => [wormhole id => true], 'sig' => ["system:sig
+ * id" => true]]. Tripwire's clean-up (MySQL events) writes no entry, so an object gone without one was cleaned up
+ * (wanderer_cleaned_up). null when the audit log is off.
  */
 function wanderer_user_deletes(PDO $db, $maskID, $since) {
     if (!function_exists('audit_days') || audit_days() < 1) return null;
@@ -79,7 +80,7 @@ function wanderer_user_deletes(PDO $db, $maskID, $since) {
     try {
         $stmt = $db->prepare("SELECT entity, systemID, subject, detail FROM fork_audit_log WHERE maskID = ? AND action = 'delete'
             AND entity IN ('signature', 'wormhole') AND characterID <> 0 AND at >= ?");
-        $stmt->execute([(string) $maskID, gmdate('Y-m-d H:i:s', $since ? (int) $since - 600 : 0)]);
+        $stmt->execute([(string) $maskID, gmdate('Y-m-d H:i:s', $since ? min((int) $since - 600, time() - 86400) : 0)]);
         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
             if ($r['entity'] === 'wormhole') {
                 $d = json_decode((string) $r['detail'], true);
@@ -101,9 +102,11 @@ function wanderer_user_deletes(PDO $db, $maskID, $since) {
 function wanderer_pilot_critical(PDO $db, $maskID, $w, $sideA, $sideB) {
     if (function_exists('audit_days') && audit_days() > 0) {
         try {
+            // "wh" is the last key of every wormhole entry's detail (audit_wormhole_summary, audit_wormhole_updated,
+            // audit_signature_updated), so the id is anchored; holes live two days at most
             $stmt = $db->prepare("SELECT characterID, action, detail FROM fork_audit_log WHERE maskID = ? AND entity = 'wormhole'
-                AND action IN ('add', 'update') AND detail LIKE ? ORDER BY id DESC LIMIT 50");
-            $stmt->execute([(string) $maskID, '%"wh":' . (int) $w->id . '%']);
+                AND action IN ('add', 'update') AND at >= UTC_TIMESTAMP() - INTERVAL 3 DAY AND detail LIKE ? ORDER BY id DESC LIMIT 50");
+            $stmt->execute([(string) $maskID, '%"wh":' . (int) $w->id . '}']);
             foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
                 $d = json_decode((string) $r['detail'], true);
                 if (!is_array($d) || (int) ($d['wh'] ?? 0) !== (int) $w->id) continue;
@@ -308,7 +311,9 @@ function wanderer_apply_one(PDO $db, $maskID, array $a, $quiet) {
                 if ($q) wanderer_quiet_new($db, $maskID, $kind, $ids, $obj);
                 return 'created';
             }
-            $origin = ($a['target']['origin'] ?? $a['origin'] ?? '') === 'created' ? 'created' : 'adopted';
+            // ($a['origin'], of a mapping coming back after Tripwire's clean-up, is for a create only: what it adopts now is
+            // a pilot's, never "created" by the sync, so Disconnect > remove never deletes it)
+            $origin = ($a['target']['origin'] ?? '') === 'created' ? 'created' : 'adopted';
             wanderer_save_mapping($db, $maskID, $kind, $key, $ids, $origin, $quiet && $origin === 'created', $st);
             return 'adopted';
         case 'update':
@@ -475,18 +480,21 @@ function wanderer_take_side(PDO $db, $w, $old, $plainID) {
 
 /**
  * Wanderer is the source of truth for the life of what the sync keeps: a synced or adopted hole or signature Wanderer
- * still lists is never left to Tripwire's own clean-up (signatureClean / wormholeClean). Where lifeLeft is closer than
- * the keep-alive threshold it goes to the push from now (both sides of a hole alike): WANDERER_KEEP_ALIVE / _PUSH, and
- * for a hole stable in Wanderer and in Tripwire WANDERER_KEEP_ALIVE_STABLE / _PUSH_STABLE, so Tripwire's wormholeCritical
- * doesn't mark it EOL. $present: mapping keys ("kind:key") in this snapshot. Returns how many signature rows it moved.
- * Tripwire-native rows are never touched.
+ * still lists is never left to Tripwire's own clean-up (signatureClean / wormholeClean). Both sides of a hole alike:
+ *  - a hole critical in Tripwire (EOL, a pilot's or Wanderer's): kept clear of the clean-up deadline, in its life-states
+ *    band (wanderer_critical_floor);
+ *  - a hole stable in Wanderer and in Tripwire: under WANDERER_KEEP_ALIVE_STABLE -> WANDERER_KEEP_PUSH_STABLE from now, so
+ *    Tripwire's wormholeCritical doesn't mark it EOL;
+ *  - signatures and the rest: under WANDERER_KEEP_ALIVE -> WANDERER_KEEP_PUSH from now.
+ * $present: mapping keys ("kind:key") in this snapshot. Returns how many signature rows it moved. Tripwire-native rows
+ * are never touched.
  */
 function wanderer_keep_alive(PDO $db, $maskID, array $mapping, array $present) {
-    $byPair = [false => [], true => []];
+    $groups = ['short' => [], 'stable' => [], 'critical' => []];
     $holes = [];
     foreach ($mapping as $mk => $row) {
         if (!isset($present[$mk]) || $row['dismissed'] || !in_array($row['kind'], ['hole', 'whsig', 'sig'], true)) continue;
-        if ($row['kind'] === 'sig') { if ((int) ($row['ids'][0] ?? 0) > 0) $byPair[false][] = (int) $row['ids'][0]; continue; }
+        if ($row['kind'] === 'sig') { if ((int) ($row['ids'][0] ?? 0) > 0) $groups['short'][] = (int) $row['ids'][0]; continue; }
         if ((int) ($row['ids'][0] ?? 0) > 0) $holes[(int) $row['ids'][0]] = [array_slice($row['ids'], 1), ($row['state']['life'] ?? null) !== 'critical'];
     }
     if ($holes) {
@@ -494,15 +502,27 @@ function wanderer_keep_alive(PDO $db, $maskID, array $mapping, array $present) {
         $stmt->execute([(string) $maskID]);
         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $w) {
             [$sides, $wandererStable] = $holes[(int) $w['id']];
-            foreach ($sides as $id) if ((int) $id > 0) $byPair[$wandererStable && $w['life'] === 'stable'][] = (int) $id;
+            $group = $w['life'] === 'critical' ? 'critical' : ($wandererStable ? 'stable' : 'short');
+            foreach ($sides as $id) if ((int) $id > 0) $groups[$group][] = (int) $id;
         }
     }
+    $now = time();
     $moved = 0;
-    foreach ($byPair as $stable => $ids) {
+    foreach ($groups as $group => $ids) {
         if (!$ids) continue;
-        [$keep, $push] = wanderer_keep_pair((bool) $stable);
-        $stmt = $db->prepare('UPDATE signatures SET lifeLeft = ?, modifiedTime = NOW() WHERE maskID = ? AND lifeLength <> 0 AND lifeLeft < ? AND id IN (' . implode(',', array_unique($ids)) . ')');
-        $stmt->execute([date('Y-m-d H:i:s', time() + $push), (string) $maskID, date('Y-m-d H:i:s', time() + $keep)]);
+        $in = implode(',', array_unique($ids));
+        if ($group === 'critical') {
+            // wanderer_critical_floor, per row: deadline = now - 10% of its lifeLength (as wormholeClean computes it)
+            $stmt = $db->prepare('UPDATE signatures SET lifeLeft = GREATEST(LEAST(CAST(? AS DATETIME) - INTERVAL 0.1 * lifeLength SECOND + INTERVAL ' . WANDERER_KEEP_PUSH . ' SECOND,
+                    CAST(? AS DATETIME) - INTERVAL 1 SECOND), CAST(? AS DATETIME) - INTERVAL 0.1 * lifeLength SECOND + INTERVAL ' . WANDERER_KEEP_CRITICAL_MIN . ' SECOND), modifiedTime = NOW()
+                WHERE maskID = ? AND lifeLength <> 0 AND lifeLeft < CAST(? AS DATETIME) - INTERVAL 0.1 * lifeLength SECOND + INTERVAL ' . WANDERER_KEEP_ALIVE . ' SECOND AND id IN (' . $in . ')');
+            $t = date('Y-m-d H:i:s', $now);
+            $stmt->execute([$t, $t, $t, (string) $maskID, $t]);
+        } else {
+            [$keep, $push] = wanderer_keep_pair($group === 'stable');
+            $stmt = $db->prepare('UPDATE signatures SET lifeLeft = ?, modifiedTime = NOW() WHERE maskID = ? AND lifeLength <> 0 AND lifeLeft < ? AND id IN (' . $in . ')');
+            $stmt->execute([date('Y-m-d H:i:s', $now + $push), (string) $maskID, date('Y-m-d H:i:s', $now + $keep)]);
+        }
         $moved += $stmt->rowCount();
     }
     return $moved;
