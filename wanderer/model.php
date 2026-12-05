@@ -224,9 +224,9 @@ function wanderer_keep_pair($stable) {
 /**
  * Gone from Tripwire while Wanderer still has it: did Tripwire's own clean-up (signatureClean / wormholeClean, MySQL
  * events that write no audit entry) remove it, rather than a user? Only something that expires (expiresAt known) can be
- * cleaned up. $tw['userDeleted']: deletes by users from the audit log since the last successful run (['wh' => [wormhole
- * id => true], 'sig' => ["system:sig id" => true]]), null when the audit log is off: then it is "past the expiry the sync
- * last left it with".
+ * cleaned up. $tw['userDeleted']: deletes by users from the audit log since the last run that planned (plannedAt - 10
+ * min, at least a day back; wanderer_user_deletes) (['wh' => [wormhole id => true], 'sig' => ["system:sig id" => true]]),
+ * null when the audit log is off: then it is "past the expiry the sync last left it with".
  */
 function wanderer_cleaned_up(array $row, array $obj, array $tw, $now) {
     if (!in_array($row['kind'], ['hole', 'whsig', 'sig'], true) || empty($row['expiresAt'])) return false;
