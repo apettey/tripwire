@@ -453,7 +453,7 @@ try {
     $apiStatus = 401;
     $r = wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
     $link = linkRow($db, $mask);
-    check('failure recorded', [$r['ok'], $link['lastError'], (int) $link['failures']], [false, 'The Wanderer map has no active subscription, so its API is closed (401)', 1]);
+    check('failure recorded', [$r['ok'], $link['lastError'], (int) $link['failures']], [false, 'Wanderer returned 401: are you sure the map has an active subscription? Wanderer opens the API only for maps with an active subscription', 1]);
     check('nothing removed on failure', sig($db, $mask, 'abc123') !== null, true);
     check('backoff at least the interval', strtotime($link['nextRunAt'] . ' UTC') - time() >= 110, true);
     check('backoff grows', [wanderer_backoff(1, 2), wanderer_backoff(4, 2), wanderer_backoff(20, 2)], [120, 480, 1800]);

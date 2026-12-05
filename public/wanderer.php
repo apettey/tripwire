@@ -125,8 +125,10 @@ try {
 		}
 
 		if ($mode === 'test') {
+			// Wanderer refusing (no subscription, bad token, map not found...) is a normal answer, not a Tripwire error:
+			// 200 with test.ok false and the reason. A 5xx here looked like Tripwire itself was down (a 502 in the
+			// browser console and to the proxy in front of Tripwire).
 			$result = wanderer_test($check['base'], $slug, $newToken);
-			if (!$result['ok']) wanderer_fail(502, $result['error']);
 			echo json_encode(array('test' => $result));
 			exit();
 		}

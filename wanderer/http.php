@@ -141,7 +141,7 @@ function wanderer_curl_get($url, array $headers, $pin) {
 /** An HTTP error in plain words (Wanderer's answers: lib/wanderer_app_web/controllers/plugs/check_map_api_key.ex etc.) */
 function wanderer_error_text($status, $body) {
     $text = strtolower(substr((string) $body, 0, 300));
-    if ($status === 401 && strpos($text, 'subscription') !== false) return 'The Wanderer map has no active subscription, so its API is closed (401)';
+    if ($status === 401 && strpos($text, 'subscription') !== false) return 'Wanderer returned 401: are you sure the map has an active subscription? Wanderer opens the API only for maps with an active subscription';
     if ($status === 401) return 'Token rejected: check the Map API token (401)';
     if ($status === 403) return strpos($text, 'disabled') !== false ? 'The Wanderer server has its API turned off (403)' : 'Access refused (403)';
     if ($status === 404) return 'Map not found: check the map slug (404)';
