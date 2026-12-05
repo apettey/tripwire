@@ -374,7 +374,7 @@ $r = wanderer_get('https://wanderer.ltd', '/api/maps/ok/systems', 'secret-token-
 check('get ok', $r['json'], ['data' => ['systems' => [], 'connections' => []]]);
 check('token in header only', [strpos($seen[0][0], 'secret') === false, in_array('Authorization: Bearer secret-token-abcd', $seen[0][1], true)], [true, true]);
 check('pinned', $seen[0][2], 'wanderer.ltd:443:203.0.113.10');
-check('subscription', wanderer_get('https://wanderer.ltd', '/api/maps/sub/systems', 't')['error'], 'The Wanderer map has no active subscription, so its API is closed (401)');
+check('subscription', wanderer_get('https://wanderer.ltd', '/api/maps/sub/systems', 't')['error'], 'Wanderer returned 401: are you sure the map has an active subscription? Wanderer opens the API only for maps with an active subscription');
 check('not found', wanderer_get('https://wanderer.ltd', '/api/maps/nope/systems', 't')['error'], 'Map not found: check the map slug (404)');
 check('refused host never fetched', [wanderer_get('https://evil.example', '/x', 't')['status'], count($seen)], [0, 3]);
 wanderer_transport(null, true);

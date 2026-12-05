@@ -234,6 +234,14 @@ const wandererSync = {
 			intervalMin: parseInt($w.find(".ws-interval").val(), 10), live: $w.find(".ws-live").is(":checked"), enabled: $w.find(".ws-enabled").is(":checked") };
 	},
 
+	/** What Test connection shows for wanderer.php's {test} answer: {ok, text}. Wanderer refusing comes back as
+	test.ok false with the reason (HTTP 200), not as a failed request. */
+	testMessage: function(t) {
+		if (!t || t.ok !== true) { return { ok: false, text: (t && t.error) || "No answer from Wanderer" }; }
+		return { ok: true, text: "Connected to " + t.mapName + ": " + t.systems + " systems, " + t.connections + " wormhole connections, " + t.structures + " structures"
+			+ (t.structuresReadable ? "" : " (structures not readable)") + ". Nothing was changed." };
+	},
+
 	run: function(body, working, done) {
 		const w = wandererSync;
 		if (w.busy) { return; }
@@ -257,9 +265,8 @@ const wandererSync = {
 			const msg = w.validate(f, !!(w.data && w.data.link && w.data.link.hasToken));
 			if (msg) { w.result(msg, true); return; }
 			w.run(Object.assign({ mode: "test" }, f), "Asking Wanderer...", function(r) {
-				const t = r.test;
-				w.result("Connected to " + t.mapName + ": " + t.systems + " systems, " + t.connections + " wormhole connections, " + t.structures + " structures"
-					+ (t.structuresReadable ? "" : " (structures not readable)") + ". Nothing was changed.");
+				const m = w.testMessage(r && r.test);
+				w.result(m.text, !m.ok);
 			});
 		});
 		$doc.on("click", sel + " .ws-save", function() {

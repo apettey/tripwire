@@ -16,6 +16,15 @@ const rowsOf = (data, names) => wandererSync.statusRows(data, NOW, names || (() 
 const row = (rows, label) => (rows.find(r => r[0] === label) || [null, null])[1];
 
 describe('wanderer-sync (Mask Admin > Wanderer)', () => {
+	it('shows Wanderer refusing a test as the reason, not a failed request', () => {
+		const bad = wandererSync.testMessage({ ok: false, error: 'Wanderer returned 401: are you sure the map has an active subscription? Wanderer opens the API only for maps with an active subscription' });
+		assert.deepStrictEqual(bad, { ok: false, text: 'Wanderer returned 401: are you sure the map has an active subscription? Wanderer opens the API only for maps with an active subscription' });
+		assert.deepStrictEqual(wandererSync.testMessage(undefined), { ok: false, text: 'No answer from Wanderer' });
+		const good = wandererSync.testMessage({ ok: true, mapName: 'Otherworld Chain', systems: 6, connections: 3, structures: 1, structuresReadable: false });
+		assert.strictEqual(good.ok, true);
+		assert.strictEqual(good.text, 'Connected to Otherworld Chain: 6 systems, 3 wormhole connections, 1 structures (structures not readable). Nothing was changed.');
+	});
+
 	it('says how long ago', () => {
 		assert.strictEqual(wandererSync.ago('2026-12-04T22:39:50Z', NOW), 'just now');
 		assert.strictEqual(wandererSync.ago('2026-12-04T22:37:00Z', NOW), '3 min ago');
