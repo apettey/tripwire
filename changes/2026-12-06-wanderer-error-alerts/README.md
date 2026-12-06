@@ -50,7 +50,7 @@ No new tip: the existing Mask Admin > Wanderer tip leads to the same page, where
 - Discord: an outage is the run problems in the history since the last recovery (failed runs, and runs that worked with
   one half's problem, e.g. a both-ways token that may read but not write). After 3 such runs over at least 5 minutes,
   one `wandererDown` message through the Discord outbox and sender (mask, map, direction, the runs, "failing" or "has
-  problems", last error; no pings; addresses and the token are cut from the error); `alertedAt` is set in the same
+  problems", last error; no pings; addresses, host names, IP addresses and the token are cut from the error and the map's name); `alertedAt` is set in the same
   transaction, so an outage is posted once. The first run without a problem posts one `wandererUp` ("works again, after
   25 min of problems", timed from the outage's first problem), only after a `wandererDown`. Text in
   `discord/wanderer_alert.php`. Only for masks that can have Discord notifications and have a webhook that works.

@@ -252,12 +252,13 @@ const wandererSync = {
 		}
 		if (discord.canChange === false) {
 			return "<tr><th>Discord</th><td><span class='ws-dim'>Alerts " + (link && link.alertDiscord ? "on" : "off")
-				+ ". Only your corporation's Tripwire admins can change Discord alerts (as in Mask Admin &gt; Discord).</span></td></tr>";
+				+ ". Only your corporation's Tripwire admins can change Discord alerts (as in Mask Admin &gt; Discord)."
+				+ (link && link.alertDiscord ? " Pointing it at another map or direction turns them off until one of them turns them on again." : "") + "</span></td></tr>";
 		}
 		const hooks = discord.webhooks || [];
 		const pick = link && hooks.some(function(h) { return h.id === link.alertWebhookID; }) ? link.alertWebhookID : (hooks[0] ? hooks[0].id : 0);
 		return "<tr><th>Discord</th><td><label><input type='checkbox' class='ws-alert'" + (!link || link.alertDiscord ? " checked" : "") + "> Post when this map stops syncing, and when it works again</label>"
-			+ (hooks.length > 1 ? " <label for='ws-alert-hook-" + k + "' class='ws-dim'>to</label> <select id='ws-alert-hook-" + k + "' class='ws-alert-hook'>"
+			+ (hooks.length > 1 ? " <label for='ws-alert-hook-" + k + "' class='ws-dim'>to</label> <select id='ws-alert-hook-" + k + "' class='ws-alert-hook' data-shown='" + w.escape(pick) + "'>"
 				+ hooks.map(function(h) { return "<option value='" + w.escape(h.id) + "'" + (h.id === pick ? " selected" : "") + ">" + w.escape(h.name) + "</option>"; }).join("") + "</select>" : "")
 			+ "<br><span class='ws-dim'>Once after " + w.escape(discord.runs || 3) + " runs in a row with a problem over " + w.escape(discord.minutes || 5) + " min or more, never again for the same outage; no pings.</span></td></tr>";
 	},
@@ -484,7 +485,9 @@ const wandererSync = {
 		// Discord alerts: only when the form offers them (the mask has Discord); else the link keeps what it has
 		if ($box.find(".ws-alert").length) {
 			f.alertDiscord = $box.find(".ws-alert").is(":checked");
-			f.alertWebhookID = parseInt($box.find(".ws-alert-hook").val(), 10) || 0;
+			// (the webhook only when picked: a link whose webhook is broken, and so not in the list, keeps it on another save)
+			const $hook = $box.find(".ws-alert-hook");
+			if ($hook.length && (!link || $hook.val() !== $hook.attr("data-shown"))) { f.alertWebhookID = parseInt($hook.val(), 10) || 0; }
 		}
 		return f;
 	},
