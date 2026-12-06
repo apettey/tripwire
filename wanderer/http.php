@@ -65,7 +65,7 @@ function wanderer_check_url($url, $allowPrivate = null, $allowHttp = null) {
     return ['ok' => true, 'base' => $base, 'host' => $host, 'port' => $port, 'ip' => $ips[0]];
 }
 
-/** Transport (tests swap it): fn($url, $headers, $pin) -> [status, body, error] */
+/** Transport (tests swap it): fn($url, $headers, $pin, $method, $body) -> [status, body, error] ($body: JSON text or null) */
 function wanderer_transport(?callable $set = null, $clear = false) {
     static $fn = null;
     if ($clear) $fn = null;
@@ -75,23 +75,39 @@ function wanderer_transport(?callable $set = null, $clear = false) {
 
 /** GET a JSON path of the map. Returns ['status' => int (0 = no answer), 'json' => array|null, 'error' => plain words or null] */
 function wanderer_get($baseUrl, $path, $token) {
+    return wanderer_request('GET', $baseUrl, $path, $token);
+}
+
+/**
+ * A request to a path of the map (the push writes with POST / PUT / DELETE; $body is sent as JSON). Returns as
+ * wanderer_get. A write answered 2xx without JSON (204) is fine: 'json' => [].
+ */
+function wanderer_request($method, $baseUrl, $path, $token, ?array $body = null) {
     $check = wanderer_check_url($baseUrl);
     if (!$check['ok']) return ['status' => 0, 'json' => null, 'error' => $check['error']];
     $url = $check['base'] . $path;
     $headers = ['Authorization: Bearer ' . $token, 'Accept: application/json', 'User-Agent: ' . wanderer_user_agent()];
+    $text = null;
+    if ($body !== null) {
+        $text = json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $headers[] = 'Content-Type: application/json';
+    }
     $pin = $check['host'] . ':' . $check['port'] . ':' . (strpos($check['ip'], ':') !== false ? '[' . $check['ip'] . ']' : $check['ip']);
     $between = wanderer_between_requests();
     if ($between) $between();   // the worker keeps its event streams read while a run waits on Wanderer
     $transport = wanderer_transport();
-    if ($transport) [$status, $body, $err] = $transport($url, $headers, $pin);
-    else [$status, $body, $err] = wanderer_curl_get($url, $headers, $pin);
+    if ($transport) [$status, $answer, $err] = $transport($url, $headers, $pin, $method, $text);
+    else [$status, $answer, $err] = wanderer_curl_get($url, $headers, $pin, $method, $text);
     if ($status === 0) return ['status' => 0, 'json' => null, 'error' => $err ?: 'No answer from the server'];
-    $json = json_decode((string) $body, true);
+    $json = json_decode((string) $answer, true);
     if ($status >= 200 && $status < 300) {
-        if (!is_array($json)) return ['status' => $status, 'json' => null, 'error' => 'The server did not answer with map data (is this a Wanderer address?)'];
+        if (!is_array($json)) {
+            if ($method !== 'GET') return ['status' => $status, 'json' => [], 'error' => null];
+            return ['status' => $status, 'json' => null, 'error' => 'The server did not answer with map data (is this a Wanderer address?)'];
+        }
         return ['status' => $status, 'json' => $json, 'error' => null];
     }
-    return ['status' => $status, 'json' => is_array($json) ? $json : null, 'error' => wanderer_error_text($status, $body)];
+    return ['status' => $status, 'json' => is_array($json) ? $json : null, 'error' => wanderer_error_text($status, $answer)];
 }
 
 /** Called before each request (the worker sets it); null by default */
@@ -106,10 +122,12 @@ function wanderer_user_agent() {
     return 'Tripwire Wanderer sync' . (defined('VERSION') ? ' ' . VERSION : '') . ($ua !== '' ? ' (' . preg_replace('/[^\x20-\x7e]/', '', $ua) . ')' : '');
 }
 
-function wanderer_curl_get($url, array $headers, $pin) {
+function wanderer_curl_get($url, array $headers, $pin, $method = 'GET', $send = null) {
     $ch = curl_init($url);
     $body = '';
     $tooBig = false;
+    if ($method !== 'GET') curl_setopt($ch, CURLOPT_CUSTOMREQUEST, $method);
+    if ($send !== null) curl_setopt($ch, CURLOPT_POSTFIELDS, $send);
     curl_setopt_array($ch, [
         CURLOPT_HTTPHEADER => $headers,
         CURLOPT_FOLLOWLOCATION => false,

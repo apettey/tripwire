@@ -1009,13 +1009,16 @@ browser parse and merge share `structures/tests/fixtures.json`), mocha `app/js-t
 
 A mask admin links the mask to a [Wanderer](https://wanderer.ltd) map (wanderer.ltd or a self-hosted Wanderer) in
 Mask Admin > Wanderer: address, map slug or id, the map's API token (Wanderer: map settings > Public API), how often to
-poll, "Use live updates when available" and an on/off switch. Tripwire then keeps the mask's chain in step with it, one
-way (Wanderer -> Tripwire; nothing is ever written to Wanderer), whether or not anyone has Tripwire open. Fork-owned:
+poll, "Use live updates when available", a direction and an on/off switch. Tripwire then keeps the mask's chain and the
+map in step, one way, whether or not anyone has Tripwire open: **Wanderer -> Tripwire** (the default, "import"; nothing is
+ever written to Wanderer) or **Tripwire -> Wanderer** ("push", below; nothing is imported). Changing the direction starts
+the link afresh. Fork-owned:
 `wanderer/` (`model.php` the pure snapshot -> objects -> plan, `apply.php` the writes, `http.php` requests and the SSRF
-guard, `sse.php` the event stream, `sync.php` one run, `refresh.inc.php` the browser marks), `wanderer_sync.worker.php`
+guard, `sse.php` the event stream, `sync.php` one run, `refresh.inc.php` the browser marks, `push_model.php` / `push.php` the
+push), `wanderer_sync.worker.php`
 (supervisord `wanderer-sync`), `public/wanderer.php` (Mask Admin endpoint), `app/js/fork/wanderer-sync.js` (the Mask
-Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wanderer_maps` / `fork_wanderer_objects`
-(created on first use; DDL in `wanderer/wanderer.inc.php`, reference copy `docker/sql/wanderer.sql`).
+Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wanderer_maps` / `fork_wanderer_objects` /
+`fork_wanderer_pushed` (created on first use; DDL in `wanderer/wanderer.inc.php`, reference copy `docker/sql/wanderer.sql`).
 
 - **Third-party host.** The worker (never a browser) calls the linked Wanderer server: `GET /api/maps/<map>/systems`,
   `/signatures`, `/structures`, `/export` (the map's name) and `/events/stream` (SSE), with the Map API token as Bearer.
@@ -1056,6 +1059,29 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   address must be `https://` with a host whose every address is public (private, loopback, link-local, CGNAT,
   multicast and reserved ranges are refused unless `WANDERER_ALLOW_PRIVATE=true`); the request is pinned to the checked
   address (no DNS rebinding), no redirects, 10 s connect timeout, answers capped at 8 MiB. All Wanderer text is escaped.
+- **Tripwire -> Wanderer (push).** The worker reads a cheap fingerprint of each push mask's signatures and holes every
+  2 s; when it changes (also by Tripwire's own clean-up) a run follows 3 s later (at most one every 10 s per mask), and a
+  full check runs at the chosen interval. A run reads the mask's chain and the Wanderer map and writes only the
+  difference, as the map's owner (Wanderer has no other author for Map API writes): `POST /api/maps/<map>/systems`
+  (systems and connections in one batch; a connection is found by its two systems, either way round), `POST /signatures`
+  (upsert by signature ID in its system), `PUT /signatures/<id>` (only the changed fields), `DELETE /signatures/<id>`,
+  `/connections/<id>`, `/systems/<solar system id>`. Holes between two known systems -> connections (`mass_status`,
+  `time_status`: stable 0, EOL 2 or 1 under an hour left; `ship_size_type` from the type's jump mass; `wormhole_type`
+  only on create); signatures -> signatures (ID `ABC-123`, group, name; a hole's sides: type, leads-to system, the chain
+  label as description); the systems they need. Not pushed: system notes, structures, Tripwire's own markers. It adopts
+  what Wanderer already has (a connection between the same systems, a signature with the same ID in the same system)
+  instead of duplicating (an adopt sends Wanderer's own values for the fields Tripwire doesn't know, and every write
+  sends a signature's temporary name back, since Wanderer's upsert would empty them), and removes only what it wrote or
+  adopted once Tripwire no longer has it (a system only if the push put it there, nobody marked or labelled it, and no
+  other connection or signature uses it). A gate or jump bridge between the same two systems is left as it is.
+  Something deleted by a Wanderer user stays deleted after two snapshots without it ("left alone" in the status); the
+  systems it stood on are neither added back nor removed meanwhile. Edits in Wanderer to fields Tripwire didn't change
+  stay. At most 120 writes a run (the rest go in the next run, 10 s later). A snapshot without systems changes nothing;
+  one without signatures (or with most of the pushed ones Tripwire still has missing at once, which is how Wanderer
+  answers its own errors) takes them as deleted only once they stay missing for 3 checks and 15 minutes, as the import's
+  hold, and removes no system meanwhile. Disconnect leaves everything on the Wanderer map ("Remove what the sync created" is refused for a push link).
+  The mock (`docker/dev/wanderer-writes.inc.php`) takes the same writes; tests: `php wanderer/tests/wanderer_push_model_test.php`
+  (pure) and `php wanderer/tests/wanderer_push_sync_test.php` (dev database).
 - **Disconnect.** "Keep the imported data" (default) leaves everything as ordinary Tripwire data; "Remove what the sync
   created" deletes what it created (adopted and Tripwire's own data stay).
 - **Dev.** `docker-compose.dev.yml` runs a fake Wanderer (`docker/dev/wanderer-mock.php`, map in

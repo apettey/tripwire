@@ -7,6 +7,8 @@
 //
 //   GET /api/maps/<slug>/systems | connections | signatures | structures | export      (Bearer token)
 //   GET /api/maps/<slug>/events/stream?events=..&last_event_id=..                       (SSE; ends after 120 s)
+//   POST /api/maps/<slug>/systems | signatures, PUT signatures/<id>, DELETE signatures/<id> | connections[/<id>] |
+//        systems/<id>     the writes a Tripwire -> Wanderer link makes (docker/dev/wanderer-writes.inc.php)
 //   GET /mock/state                              the map as it is now (JSON)
 //   GET /mock/reset                              back to the fixture
 //   GET /mock/eol?conn=<connection id>           mark a connection end of life (time_status 1)
@@ -134,7 +136,10 @@ if (strpos($path, '/mock/') === 0) {
 }
 
 // ---- the API ----
-if (!preg_match('~^/api/maps/([A-Za-z0-9_-]+)/(systems|connections|signatures|structures|export|events/stream)$~', $path, $m)) wm_json(['error' => 'Not found'], 404);
+$method = $_SERVER['REQUEST_METHOD'];
+$write = $method !== 'GET';
+$route = $write ? '~^/api/maps/([A-Za-z0-9_-]+)/((?:systems|connections|signatures)(?:/[A-Za-z0-9-]+)?)$~' : '~^/api/maps/([A-Za-z0-9_-]+)/(systems|connections|signatures|structures|export|events/stream)$~';
+if (!preg_match($route, $path, $m)) wm_json(['error' => 'Not found'], 404);
 $state = wm_state($dir, $fixture);
 $auth = $_SERVER['HTTP_AUTHORIZATION'] ?? '';
 if (!preg_match('/^Bearer (.+)$/', $auth, $t)) wm_json(['error' => "Missing or invalid 'Bearer' token"], 401);
@@ -142,6 +147,16 @@ if ($m[1] !== $state['slug'] && $m[1] !== $state['map']['id']) wm_json(['error' 
 if (!hash_equals($state['token'], $t[1])) wm_json(['error' => 'Unauthorized (invalid token for map)'], 401);
 if ($state['api'] === '401') { http_response_code(401); header('Content-Type: text/plain'); echo 'Unauthorized (map subscription not active)'; exit(); }
 if ($state['api'] === '500') wm_json(['error' => 'Internal server error'], 500);
+
+if ($write) {
+    require_once(__DIR__ . '/wanderer-writes.inc.php');
+    $body = json_decode((string) file_get_contents('php://input'), true);
+    [$status, $answer] = wm_state($dir, $fixture, function (&$s) use ($method, $m, $q, $body) {
+        return wm_write($s, $method, $m[2], $q, is_array($body) ? $body : null, function ($type, $payload) use (&$s) { wm_event($s, $type, $payload); });
+    });
+    if ($answer === null) { http_response_code($status); exit(); }
+    wm_json($answer, $status);
+}
 
 $visible = array_values(array_filter($state['systems'], function ($s) { return $s['visible']; }));
 $onMap = array_column($visible, 'solar_system_id');

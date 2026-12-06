@@ -73,7 +73,7 @@ function wanderer_sync_mask(PDO $db, array $row, $reason = 'interval') {
         // The link as it is now (Mask Admin may have disconnected or changed it while this run waited): a run never
         // writes mappings for a link that is gone or now points at another map
         $fresh = wanderer_map_row($db, $mask);
-        if (!$fresh || !(int) $fresh['enabled'] || $fresh['baseUrl'] !== $row['baseUrl'] || $fresh['mapSlug'] !== $row['mapSlug']) {
+        if (!$fresh || !(int) $fresh['enabled'] || $fresh['baseUrl'] !== $row['baseUrl'] || $fresh['mapSlug'] !== $row['mapSlug'] || wanderer_direction($fresh) !== 'pull') {
             return ['ok' => false, 'error' => 'the link changed', 'busy' => true];
         }
         $row = $fresh;

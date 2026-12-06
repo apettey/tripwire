@@ -1,6 +1,15 @@
 {
   "features": [
     {
+      "pr": 205,
+      "date": "2026-12-06",
+      "title": "Wanderer sync the other way: Tripwire to Wanderer",
+      "description": "You scan in Tripwire but your fleet flies with Wanderer? A mask admin can now set the Wanderer link to send instead of import: Mask Admin > Wanderer > Direction > Tripwire -> Wanderer. Holes and signatures you add or change in Tripwire then appear on the Wanderer map within seconds, with their mass, life and type, and the systems they need.\n\nWhat is already on the Wanderer map is kept, not doubled, and edits made in Wanderer stay until Tripwire changes the same thing. Only what Tripwire sent is ever removed, once the hole or signature is gone in Tripwire. The link sends or imports, never both; the default stays import.",
+      "images": [
+        { "src": "whats-new/img/pr-205-wanderer-push.png", "caption": "Mask Admin > Wanderer: the Direction, and what the last push sent" }
+      ]
+    },
+    {
       "pr": 204,
       "date": "2026-12-06",
       "title": "Check my browser",

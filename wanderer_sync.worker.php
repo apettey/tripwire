@@ -12,6 +12,11 @@
 // failing map backs off (up to 30 minutes) without holding up the others; streams are non-blocking (curl_multi).
 // With several containers on one database a MySQL named lock ('wanderer-sync') makes one of them the active worker.
 //
+// Links in the other direction (push, Tripwire -> Wanderer; wanderer/push.php) have no stream: every 2 s the worker
+// reads a fingerprint of the mask's signatures and wormholes, and a change is pushed WANDERER_PUSH_DEBOUNCE s later (at
+// most one change-driven run every WANDERER_PUSH_GAP s); a full run also comes every N minutes (the mask's interval),
+// which carries life left running out into EOL and notices what Wanderer users deleted.
+//
 //   php wanderer_sync.worker.php
 
 if (php_sapi_name() !== 'cli') {
@@ -28,6 +33,7 @@ chdir(__DIR__);
 require('config.php');
 if (is_file(__DIR__ . '/settings.php')) require_once(__DIR__ . '/settings.php');   // VERSION for the User-Agent
 require_once(__DIR__ . '/wanderer/sync.php');
+require_once(__DIR__ . '/wanderer/push.php');
 require_once(__DIR__ . '/wanderer/sse.php');
 
 const WS_CONFIG_EVERY    = 2;     // re-read the links (and "Sync now") this often (s)
@@ -73,6 +79,7 @@ function ws_run() {
     $db = null;
     $streams = new WandererStreams();
     $rows = [];
+    $pushRows = [];
     $lastConfig = 0;
     $lastHeartbeat = time();
     $leader = null;
@@ -84,6 +91,8 @@ function ws_run() {
     $dropRunAt = [];    // mask => unix time a dropped stream last asked for a snapshot
     $live = [];         // mask => stream connected
     $opened = [];       // mask => updatedAt of the config the stream was opened with
+    $pushedFp = [];     // push links: mask => the chain's fingerprint the last push run read
+    $pushDue = [];      // push links: mask => unix time a change asked for a run
     $totals = ['runs' => 0, 'failed' => 0, 'events' => 0];
     wanderer_between_requests(function () use ($streams) { $streams->pump(); });
 
@@ -106,9 +115,14 @@ function ws_run() {
                 $leader = $isLeader;
                 if (!$leader) { foreach ($streams->masks() as $m) $streams->close($m); $live = []; sleep(WS_CONFIG_EVERY); continue; }
                 $rows = [];
-                foreach ($db->query('SELECT * FROM fork_wanderer_maps WHERE enabled = 1')->fetchAll(PDO::FETCH_ASSOC) as $r) $rows[(string) $r['maskID']] = $r;
+                $pushRows = [];
+                foreach ($db->query('SELECT * FROM fork_wanderer_maps WHERE enabled = 1')->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                    if (wanderer_direction($r) === 'push') $pushRows[(string) $r['maskID']] = $r;
+                    else $rows[(string) $r['maskID']] = $r;
+                }
+                foreach (array_keys($pushedFp + $pushDue) as $m) if (!isset($pushRows[$m])) unset($pushedFp[$m], $pushDue[$m]);
 
-                // Streams: open for live links, close for links gone / changed / turned off
+                // Streams: open for live links, close for links gone / changed / turned off / now pushing
                 foreach ($streams->masks() as $m) {
                     if (!isset($rows[$m]) || !(int) $rows[$m]['live'] || ($opened[$m] ?? '') !== $rows[$m]['updatedAt']) {
                         $streams->close($m);
@@ -154,6 +168,36 @@ function ws_run() {
                         if (!empty($live[$m])) $db->prepare('UPDATE fork_wanderer_maps SET nextRunAt = ? WHERE maskID = ?')->execute([wanderer_utc(time() + WANDERER_LIVE_RECONCILE), $m]);
                     }
                 }
+
+                // Push links: a change of the mask's chain (its fingerprint) asks for a run; "Sync now" and the interval too.
+                // A link that keeps failing waits for its backoff (nextRunAt) whatever changes meanwhile.
+                foreach ($pushRows as $m => $r) {
+                    $fp = wanderer_push_fingerprint($db, $m);
+                    if (!array_key_exists($m, $pushedFp) || $fp !== $pushedFp[$m]) { if (!isset($pushDue[$m])) $pushDue[$m] = $now + WANDERER_PUSH_DEBOUNCE; }
+                    if (time() - $passStart >= WS_RUNS_BUDGET) continue;
+                    $lastRun = $r['lastRunAt'] === null ? 0 : strtotime($r['lastRunAt'] . ' UTC');
+                    $next = $r['nextRunAt'] === null ? 0 : strtotime($r['nextRunAt'] . ' UTC');
+                    $backingOff = (int) $r['failures'] > 0 && $next > $now;
+                    $reason = null;
+                    if ($r['requestedAt'] !== null) $reason = 'requested';
+                    elseif (isset($pushDue[$m]) && $pushDue[$m] <= $now && $lastRun + WANDERER_PUSH_GAP <= $now && !$backingOff) $reason = 'change';
+                    elseif ($next <= $now) $reason = 'interval';
+                    if ($reason === null) continue;
+                    $result = wanderer_push_mask($db, $r, $reason);
+                    $streams->pump();
+                    if (!empty($result['busy'])) continue;
+                    unset($pushDue[$m]);
+                    // a run saw the chain as it was when it started; a change made during the run is seen at the next pass
+                    $pushedFp[$m] = $result['fingerprint'] ?? $fp;
+                    $totals['runs']++;
+                    if (!$result['ok']) { $totals['failed']++; continue; }
+                    $c = $result['counts'];
+                    if ($c['created'] || $c['adopted'] || $c['updated'] || $c['removed'] || $c['dismissed'] || $c['errors'] || $reason === 'requested') {
+                        ws_log("mask $m push ($reason): created {$c['created']}, adopted {$c['adopted']}, updated {$c['updated']}, removed {$c['removed']}"
+                            . ($c['dismissed'] ? ", {$c['dismissed']} left alone (deleted in Wanderer)" : '') . ($c['pending'] ? ", {$c['pending']} for the next run" : '')
+                            . ($c['errors'] ? ", {$c['errors']} errors" : ''));
+                    }
+                }
             }
 
             foreach ($streams->poll(1.0) as $h) {
@@ -195,7 +239,7 @@ function ws_run() {
             if (time() - $lastHeartbeat >= WS_HEARTBEAT_EVERY) {
                 $lastHeartbeat = time();
                 gc_collect_cycles();
-                ws_log("heartbeat: {$totals['runs']} runs ({$totals['failed']} failed), {$totals['events']} events since start; " . count($rows) . ' links, '
+                ws_log("heartbeat: {$totals['runs']} runs ({$totals['failed']} failed), {$totals['events']} events since start; " . count($rows) . ' import links, ' . count($pushRows) . ' push links, '
                     . count($live) . ' live; memory ' . round(memory_get_usage() / 1048576, 1) . ' MB');
             }
             $backoff = 0;

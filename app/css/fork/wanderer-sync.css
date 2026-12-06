@@ -23,3 +23,8 @@ div.ui-dialog[aria-describedby='dialog-admin'] .window [data-window='wanderer'] 
 #chainMap .node.wanderer-node, #map-key .node.wanderer-node { box-shadow: inset 3px 0 0 #2ea096, 2px 2px 8px rgba(0, 0, 0, .2); }
 #sigTable .wanderer-chip { margin-left: 3px; }
 #dialog-signature .wanderer-dialog-note { margin: 0 0 6px; font-size: 11px; color: #9cc; }
+
+/* Direction: rows and words of the other direction are hidden (.ws-push on the form table: Tripwire -> Wanderer) */
+#dialog-admin .ws-form .ws-push-only { display: none; }
+#dialog-admin .ws-form.ws-push .ws-push-only { display: inline; }
+#dialog-admin .ws-form.ws-push .ws-pull-only { display: none; }
