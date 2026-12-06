@@ -9,8 +9,8 @@
 //     to its row (repeats, lastAt) instead of a new one;
 //   - a run without a problem after problems adds a 'recovered' row (its firstAt: when those problems began); so does the
 //     stream connecting again after a refusal;
-//   - only the newest WANDERER_HISTORY_KEEP rows of a link are kept; Disconnect, or pointing the link at another map or
-//     direction, deletes them.
+//   - only the newest WANDERER_HISTORY_KEEP rows of a link are kept (and shown), and the open outage's first run problem
+//     (its start); Disconnect, or pointing the link at another map or direction, deletes them.
 // Discord alert (outbox kinds 'wandererDown' / 'wandererUp', text: discord/wanderer_alert.php): an outage is the run
 // problems after the last recovery in the history (failed runs, and runs that worked with one half's error, e.g. a
 // both-ways link whose token may read but not write). Once it spans WANDERER_ALERT_RUNS runs (the problems' repeats) and
@@ -77,10 +77,19 @@ function wanderer_history_streak(array $rows, $source) {
     return [wanderer_history_open($rows, $source), $runs];
 }
 
-/** The ids to delete so the newest $keep rows stay (newest: the latest lastAt, then the highest id) */
+/** The ids to delete so the newest $keep rows stay (newest: the latest lastAt, then the highest id). The open outage's
+    first run problem (after the last run recovery) stays too, however often live updates flap: the outage's start, for
+    the alert and the recovery's duration (so at most $keep + 1 rows). */
 function wanderer_history_prune_ids(array $rows, $keep = WANDERER_HISTORY_KEEP) {
+    $recovered = 0;
+    foreach ($rows as $r) if (($r['source'] ?? '') === 'run' && ($r['kind'] ?? '') === 'recovered') $recovered = max($recovered, (int) $r['id']);
+    $first = null;
+    foreach ($rows as $r) {
+        if (($r['source'] ?? '') === 'run' && ($r['kind'] ?? '') === 'problem' && (int) $r['id'] > $recovered && ($first === null || (int) $r['id'] < $first)) $first = (int) $r['id'];
+    }
     usort($rows, function ($a, $b) { return strcmp($b['lastAt'], $a['lastAt']) ?: (int) $b['id'] <=> (int) $a['id']; });
-    return array_map(function ($r) { return (int) $r['id']; }, array_slice($rows, $keep));
+    $old = array_filter(array_slice($rows, $keep), function ($r) use ($first) { return (int) $r['id'] !== $first; });
+    return array_values(array_map(function ($r) { return (int) $r['id']; }, $old));
 }
 
 /** Whether a link is due its outage alert: $runs runs in a row with a problem since $since (unix), none sent yet */
@@ -148,8 +157,10 @@ function wanderer_history_problem(PDO $db, $linkID, $source, $dir, $error, $now 
     if ($id !== null) {
         $db->prepare('UPDATE fork_wanderer_history SET repeats = repeats + 1, lastAt = ? WHERE id = ?')->execute([$at, $id]);
     } else {
-        $db->prepare("INSERT INTO fork_wanderer_history (linkID, source, dir, kind, error, repeats, firstAt, lastAt) VALUES (?, ?, ?, 'problem', ?, 1, ?, ?)")
-            ->execute([(int) $linkID, $source, $dir, $error, $at, $at]);
+        // (only while the link exists: a Disconnect meanwhile leaves no row behind)
+        $db->prepare("INSERT INTO fork_wanderer_history (linkID, source, dir, kind, error, repeats, firstAt, lastAt)
+                SELECT linkID, ?, ?, 'problem', ?, 1, ?, ? FROM fork_wanderer_maps WHERE linkID = ?")
+            ->execute([$source, $dir, $error, $at, $at, (int) $linkID]);
     }
     wanderer_history_prune($db, $linkID);
     return true;
@@ -160,8 +171,9 @@ function wanderer_history_recovered(PDO $db, $linkID, $source, $now = null) {
     $since = wanderer_history_open(wanderer_history_rows($db, $linkID), $source);
     if ($since === null || !wanderer_history_link_exists($db, $linkID)) return false;
     $at = wanderer_utc($now ?? time());
-    $db->prepare("INSERT INTO fork_wanderer_history (linkID, source, dir, kind, error, repeats, firstAt, lastAt) VALUES (?, ?, '', 'recovered', '', 1, ?, ?)")
-        ->execute([(int) $linkID, $source, $since, $at]);
+    $db->prepare("INSERT INTO fork_wanderer_history (linkID, source, dir, kind, error, repeats, firstAt, lastAt)
+            SELECT linkID, ?, '', 'recovered', '', 1, ?, ? FROM fork_wanderer_maps WHERE linkID = ?")
+        ->execute([$source, $since, $at, (int) $linkID]);
     wanderer_history_prune($db, $linkID);
     return true;
 }
@@ -180,6 +192,11 @@ function wanderer_history_list(PDO $db, $linkID) {
 /** Disconnect, or the link now points at another map / direction: its history goes */
 function wanderer_history_forget(PDO $db, $linkID) {
     $db->prepare('DELETE FROM fork_wanderer_history WHERE linkID = ?')->execute([(int) $linkID]);
+}
+
+/** Rows of links that are gone (a link deleted some other way than Disconnect): deleted (the worker, hourly). Returns how many. */
+function wanderer_history_sweep(PDO $db) {
+    return $db->exec('DELETE h FROM fork_wanderer_history h LEFT JOIN fork_wanderer_maps m ON m.linkID = h.linkID WHERE m.linkID IS NULL');
 }
 
 // ---- Discord ----
@@ -249,7 +266,8 @@ function wanderer_alert_up(PDO $db, array $row, $since, $now) {
     };
     $webhookID = wanderer_alert_target($db, $row);
     if (!$webhookID) { $claim(); return null; }
-    $since = $since ?? strtotime($row['alertedAt'] . ' UTC');
+    // (no later than the alert allows: it came at least WANDERER_ALERT_SECONDS into the outage)
+    $since = min($since ?? PHP_INT_MAX, strtotime($row['alertedAt'] . ' UTC') - WANDERER_ALERT_SECONDS);
     $data = ['kind' => 'wandererUp'] + wanderer_alert_context($db, $row) + ['after' => wanderer_duration_text($now - $since)];
     $id = discord_enqueue_once($db, (string) $row['maskID'], $webhookID, 'wandererUp', $data, $claim, DISCORD_PRIORITY_WANDERER);
     if ($id === null) $claim();   // (the mask's queue is full: still over)

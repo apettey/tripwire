@@ -309,7 +309,7 @@ describe('wanderer-sync (Mask Admin > Wanderer)', () => {
 		it('says whether alerts are on, where to, and when one went out', () => {
 			const on = row(rowsOf({ link: link({ alertDiscord: true, alertWebhookID: 9 }), discord: discord }), 'Discord alerts');
 			assert.ok(on.indexOf('on, to #wanderer') === 0, on);
-			assert.ok(on.indexOf('once after 3 failed runs in a row over 5 min') > 0);
+			assert.ok(on.indexOf('once after 3 runs in a row with a problem over 5 min') > 0);
 			const fallback = row(rowsOf({ link: link({ alertDiscord: true, alertWebhookID: 77 }), discord: discord }), 'Discord alerts');
 			assert.ok(fallback.indexOf('on, to #ops') === 0, 'a webhook that is gone: the first that works');
 			const told = row(rowsOf({ link: link({ alertDiscord: true, alertWebhookID: 0, alertedAt: '2026-12-04T22:30:00Z' }), discord: discord }), 'Discord alerts');

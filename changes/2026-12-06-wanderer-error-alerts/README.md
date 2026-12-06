@@ -72,5 +72,9 @@ No new tip: the existing Mask Admin > Wanderer tip leads to the same page, where
   one backoff after the 5 minutes.
 - Known limit: an outage posted before an admin disconnects the link or points it at another map gets no recovery
   message.
-- Known limit: the history keeps the last 10 rows, so an outage whose rows were pruned (many different errors) counts
-  its runs, and its recovery time, from the rows still there.
+- Known limit: the alert counts problem rows' repeats, so a run with a problem in both halves (import and send) counts
+  twice; the 5 minutes still apply.
+- Known limit: the history keeps the last 10 rows plus the open outage's first problem (its start), so an outage with
+  many different errors counts the runs of the rows still there (the alert can come a run or two later).
+- Known limit: no automated test of the Mask Admin save (no endpoint tests exist for `public/wanderer.php`); checked on
+  the dev stack instead, including a link whose picked webhook was deleted still saving.

@@ -167,7 +167,9 @@ try {
 		$alert = array_key_exists('alertDiscord', $input) ? (!empty($input['alertDiscord']) ? 1 : 0) : ($row ? (int) $row['alertDiscord'] : 1);
 		$alertHook = array_key_exists('alertWebhookID', $input) ? (int) $input['alertWebhookID'] : ($row ? (int) $row['alertWebhookID'] : 0);
 		if ($alertHook < 0) $alertHook = 0;
-		if ($alertHook > 0 && !in_array($alertHook, array_column(wanderer_discord_setup($mysql, $mask)['webhooks'], 'id'), true)) wanderer_fail(400, 'Pick one of this mask\'s Discord webhooks');
+		// (checked only when sent: a link whose webhook went away, or a mask that lost Discord, still saves; the alert then
+		// goes to the mask's first working webhook, or nowhere)
+		if (array_key_exists('alertWebhookID', $input) && $alertHook > 0 && !in_array($alertHook, array_column(wanderer_discord_setup($mysql, $mask)['webhooks'], 'id'), true)) wanderer_fail(400, 'Pick one of this mask\'s Discord webhooks');
 		$sealed = wanderer_seal($newToken);
 		$hint = wanderer_token_hint($newToken);
 		// A new link, another map or the other direction: no run may be writing mappings meanwhile (it would leave rows of

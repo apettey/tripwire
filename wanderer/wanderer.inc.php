@@ -130,7 +130,7 @@ const WANDERER_COLUMNS = [
     ['fork_wanderer_pushed', 'missingSince', '`missingSince` datetime DEFAULT NULL AFTER `missing`'],     // when it was first missing (UTC)
     ['fork_wanderer_maps', 'direction', '`direction` varchar(4) NOT NULL DEFAULT \'pull\' AFTER `mapSlug`'],     // pull (Wanderer -> Tripwire), push (Tripwire -> Wanderer) or both
     // Discord alerts (wanderer/history.php): on/off (on unless an admin unticked it), the webhook (0: the mask's first
-    // working one), when the failed runs in a row began, and when the outage's alert was queued (NULL: none yet)
+    // working one) and when the outage's alert was queued (NULL: none yet; the outage itself is in fork_wanderer_history)
     ['fork_wanderer_maps', 'alertDiscord', '`alertDiscord` tinyint(1) NOT NULL DEFAULT 1 AFTER `unconnected`'],
     ['fork_wanderer_maps', 'alertWebhookID', '`alertWebhookID` int unsigned NOT NULL DEFAULT 0 AFTER `alertDiscord`'],
     ['fork_wanderer_maps', 'alertedAt', '`alertedAt` datetime DEFAULT NULL AFTER `alertWebhookID`'],

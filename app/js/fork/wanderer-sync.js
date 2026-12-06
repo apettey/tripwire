@@ -196,7 +196,7 @@ const wandererSync = {
 		const hook = hooks.filter(function(h) { return h.id === link.alertWebhookID; })[0] || hooks[0];
 		let out = "on" + (hook ? ", to " + w.escape(hook.name) : "");
 		if (link.alertedAt) { out += " <span class='ws-bad'>(posted that it is failing " + w.escape(w.ago(link.alertedAt, now)) + "; a message follows when it works again)</span>"; }
-		else { out += " <span class='ws-dim'>(once after " + w.escape(discord.runs || 3) + " failed runs in a row over " + w.escape(discord.minutes || 5) + " min or more, and once when it works again)</span>"; }
+		else { out += " <span class='ws-dim'>(once after " + w.escape(discord.runs || 3) + " runs in a row with a problem over " + w.escape(discord.minutes || 5) + " min or more, and once when it works again)</span>"; }
 		return out;
 	},
 
@@ -255,7 +255,7 @@ const wandererSync = {
 		return "<tr><th>Discord</th><td><label><input type='checkbox' class='ws-alert'" + (!link || link.alertDiscord ? " checked" : "") + "> Post when this map stops syncing, and when it works again</label>"
 			+ (hooks.length > 1 ? " <label for='ws-alert-hook-" + k + "' class='ws-dim'>to</label> <select id='ws-alert-hook-" + k + "' class='ws-alert-hook'>"
 				+ hooks.map(function(h) { return "<option value='" + w.escape(h.id) + "'" + (h.id === pick ? " selected" : "") + ">" + w.escape(h.name) + "</option>"; }).join("") + "</select>" : "")
-			+ "<br><span class='ws-dim'>Once after " + w.escape(discord.runs || 3) + " failed runs in a row over " + w.escape(discord.minutes || 5) + " min or more, never again for the same outage; no pings.</span></td></tr>";
+			+ "<br><span class='ws-dim'>Once after " + w.escape(discord.runs || 3) + " runs in a row with a problem over " + w.escape(discord.minutes || 5) + " min or more, never again for the same outage; no pings.</span></td></tr>";
 	},
 
 	/** Checks before sending (the server checks again); returns a message or "" */

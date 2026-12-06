@@ -106,6 +106,12 @@ for ($i = 1; $i <= 12; $i++) $many[] = ['id' => $i, 'lastAt' => sprintf('2026-12
 $many[0]['lastAt'] = '2026-12-06 11:00:00';   // the first row repeated last: it stays
 check('prune: the oldest by last time go', wanderer_history_prune_ids($many), [3, 2]);
 check('prune: nothing under the cap', wanderer_history_prune_ids(array_slice($many, 0, 10)), []);
+// an open run outage (one problem row) under 12 newer live rows: its row stays, a closed one goes
+$flap = [['id' => 1, 'source' => 'run', 'kind' => 'problem', 'lastAt' => '2026-12-06 09:00:00'],
+    ['id' => 2, 'source' => 'run', 'kind' => 'recovered', 'lastAt' => '2026-12-06 09:01:00'],
+    ['id' => 3, 'source' => 'run', 'kind' => 'problem', 'lastAt' => '2026-12-06 09:02:00']];
+for ($i = 4; $i <= 15; $i++) $flap[] = ['id' => $i, 'source' => 'live', 'kind' => $i % 2 ? 'recovered' : 'problem', 'lastAt' => sprintf('2026-12-06 10:%02d:00', $i)];
+check('prune: the open outage: its run problems stay', wanderer_history_prune_ids($flap), [5, 4, 2, 1]);
 $now = 1800000000;
 check('due: 3 runs over 5 min', wanderer_alert_due(3, $now - 300, false, $now), true);
 check('due: not after 2 runs', wanderer_alert_due(2, $now - 3600, false, $now), false);
@@ -221,7 +227,9 @@ try {
     // ---- pruning: the newest 10 per link ----
     for ($i = 1; $i <= 12; $i++) wanderer_history_problem($db, $link, 'run', 'import', "error $i", time() + $i);
     $h = history($db, $link);
-    check('pruned to 10', [count($h), (int) q($db, 'SELECT COUNT(*) n FROM fork_wanderer_history WHERE linkID = ?', [$link])[0]['n'], $h[0]['error'], $h[9]['error']], [10, 10, 'error 12', 'error 3']);
+    $kept = array_column(q($db, 'SELECT error FROM fork_wanderer_history WHERE linkID = ?', [$link]), 'error');
+    check('pruned to 10 shown, 11 kept (the open outage: its first problem)', [count($h), count($kept), $h[0]['error'], $h[9]['error'], in_array('error 1', $kept, true)],
+        [10, 11, 'error 12', 'error 3', true]);
 
     // ---- the event stream: a refusal is a problem of its own, reconnecting a recovery ----
     wanderer_history_forget($db, $link);
@@ -300,6 +308,12 @@ try {
     wanderer_history_failed($db, $gone, 'import', 'x');
     wanderer_history_succeeded($db, $gone, [['send', 'x']]);
     check('a link that is gone: no history rows', (int) q($db, 'SELECT COUNT(*) n FROM fork_wanderer_history WHERE linkID = ?', [$gone])[0]['n'], 0);
+    // rows left by a link deleted some other way: the sweep takes them (and only them)
+    $db->prepare("INSERT INTO fork_wanderer_history (linkID, source, dir, kind, error, repeats, firstAt, lastAt) VALUES (?, 'run', 'import', 'problem', 'x', 1, UTC_TIMESTAMP(), UTC_TIMESTAMP())")->execute([$gone]);
+    $kept = (int) q($db, 'SELECT COUNT(*) n FROM fork_wanderer_history WHERE linkID = ?', [$half])[0]['n'];
+    wanderer_history_sweep($db);
+    check('sweep: the rows of the gone link go, the others stay', [(int) q($db, 'SELECT COUNT(*) n FROM fork_wanderer_history WHERE linkID = ?', [$gone])[0]['n'],
+        (int) q($db, 'SELECT COUNT(*) n FROM fork_wanderer_history WHERE linkID = ?', [$half])[0]['n']], [0, $kept]);
 } finally {
     cleanup($db);
 }

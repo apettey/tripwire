@@ -93,6 +93,7 @@ function ws_run() {
     $rows = [];
     $pushRows = [];
     $lastConfig = 0;
+    $lastSweep = 0;
     $lastHeartbeat = time();
     $leader = null;
     $backoff = 0;
@@ -128,6 +129,11 @@ function ws_run() {
                 if ($isLeader !== $leader) ws_log($isLeader ? 'active' : 'standby (another process holds the lock)');
                 $leader = $isLeader;
                 if (!$leader) { foreach ($streams->masks() as $m) $streams->close($m); $live = []; sleep(WS_CONFIG_EVERY); continue; }
+                // the history of links that are gone (hourly; a problem here must not stop the sync)
+                if ($now - $lastSweep >= 3600) {
+                    $lastSweep = $now;
+                    try { wanderer_history_sweep($db); } catch (Throwable $e) { ws_log('could not sweep the link history: ' . $e->getMessage()); }
+                }
                 $rows = [];
                 $pushRows = [];
                 $bothRows = [];

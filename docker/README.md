@@ -1139,7 +1139,8 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   problems", and the last error; no pings, no address or token); `fork_wanderer_maps.alertedAt` marks the outage as
   told, so nothing more is posted until a run works without a problem, which posts once that it recovered
   (`wandererUp`, with how long since the outage's first problem). Disconnecting a link, or pointing it at another map,
-  mid-outage posts nothing more. Per link, Change... has the
+  mid-outage posts nothing more. (A run with a problem in both halves counts twice. The history keeps the open outage's
+  first problem past the 10 rows, so its start stays known.) Per link, Change... has the
   tick "Post when this map stops syncing, and when it works again" (on by default; `alertDiscord`) and, with several
   webhooks, which one (`alertWebhookID`; 0 or a webhook that is gone or broken: the mask's first that works). Only masks
   that can have [Discord notifications](#discord-notifications) (corporation masks with a Tripwire admin) and have a
