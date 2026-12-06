@@ -335,22 +335,26 @@ function wanderer_request_run(PDO $db, $linkID) {
 
 /**
  * The marks the browser shows on synced signatures and holes (refresh.php): {map, synced, s: {sigRowID: 1 created |
- * 2 adopted | 3 created by the quiet first import}, l: {sigRowID: index in maps}, maps: [{map, synced}]}: map and synced
- * are the first linked map's (the one with marks, if any), l and maps say which map each mark is from (several maps).
+ * 2 adopted | 3 created by the quiet first import}, l: {sigRowID: index in maps}, maps: [{map, synced}]}: maps are the
+ * mask's links that import (import or both ways), in Mask Admin's order, so a map's number (W1, W2...) stays the same
+ * whatever has marks; l says which map each mark is from; map and synced are the first map's (one with marks, if any).
  * null when the mask has no link that imports. Cheap: two indexed reads.
  */
 function wanderer_marks(PDO $db, $maskID) {
     try {
         $stmt = $db->prepare('SELECT * FROM fork_wanderer_maps WHERE maskID = ? ORDER BY linkID');   // (*: also before the direction column exists)
         $stmt->execute([(string) $maskID]);
-        $links = [];
+        $links = $maps = $index = [];
         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $map) {
-            if (wanderer_direction($map) !== 'push') $links[(int) $map['linkID']] = $map;   // a push link imports nothing: no W marks
+            if (wanderer_direction($map) === 'push') continue;   // a push link imports nothing: no W marks
+            $links[(int) $map['linkID']] = $map;
+            $index[(int) $map['linkID']] = count($maps);
+            $maps[] = ['map' => (string) ($map['mapName'] !== '' ? $map['mapName'] : $map['mapSlug']), 'synced' => $map['lastSuccessAt'] ? str_replace(' ', 'T', $map['lastSuccessAt']) . 'Z' : null];
         }
         if (!$links) return null;
         $stmt = $db->prepare("SELECT linkID, kind, ids, origin, quiet FROM fork_wanderer_objects WHERE linkID IN (" . implode(',', array_keys($links)) . ") AND dismissed = 0 AND kind IN ('hole', 'whsig', 'sig') ORDER BY linkID");
         $stmt->execute();
-        $s = $l = $maps = $index = [];
+        $s = $l = [];
         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
             $map = $links[(int) $r['linkID']];
             // both ways: only what came from Wanderer (created); what Tripwire's pilots had is theirs, even once linked
@@ -359,19 +363,12 @@ function wanderer_marks(PDO $db, $maskID) {
             $v = $r['origin'] === 'adopted' ? 2 : ((int) $r['quiet'] ? 3 : 1);
             foreach ($r['kind'] === 'sig' ? array_slice($ids, 0, 1) : array_slice($ids, 1) as $id) {
                 if (isset($s[$id])) continue;   // (on two maps: the first link's)
-                if (!isset($index[(int) $r['linkID']])) {   // (maps: the ones some mark is from)
-                    $index[(int) $r['linkID']] = count($maps);
-                    $maps[] = ['map' => (string) $map['mapName'], 'synced' => $map['lastSuccessAt'] ? str_replace(' ', 'T', $map['lastSuccessAt']) . 'Z' : null];
-                }
                 $s[$id] = $v;
                 $l[$id] = $index[(int) $r['linkID']];
             }
         }
-        if (!$maps) {
-            $first = reset($links);
-            $maps[] = ['map' => (string) $first['mapName'], 'synced' => $first['lastSuccessAt'] ? str_replace(' ', 'T', $first['lastSuccessAt']) . 'Z' : null];
-        }
-        return ['map' => $maps[0]['map'], 'synced' => $maps[0]['synced'], 's' => (object) $s, 'l' => (object) $l, 'maps' => $maps];
+        $first = $l ? $maps[min($l)] : $maps[0];
+        return ['map' => $first['map'], 'synced' => $first['synced'], 's' => (object) $s, 'l' => (object) $l, 'maps' => $maps];
     } catch (Throwable $e) {
         return null;   // no table yet
     }

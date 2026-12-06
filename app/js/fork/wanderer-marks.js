@@ -8,7 +8,7 @@ const wandererMarks = {
 	// refresh.php sends {map, synced, s: {signatureRowID: 1 created | 2 adopted | 3 created by the quiet first import},
 	// l: {signatureRowID: index in maps}, maps: [{map, synced}]} with the signatures (wanderer/refresh.inc.php); a hole is
 	// from Wanderer when either of its signatures is. With several linked maps each mark says its map: the badge reads
-	// W1, W2... (the map's place in Mask Admin > Wanderer) and the tooltip names it. Chain alerts skip holes of the quiet
+	// W1, W2... (the importing maps in Mask Admin > Wanderer's order; their headings there say W1, W2...) and the tooltip names it. Chain alerts skip holes of the quiet
 	// first import (no pop-up flood when a map is linked).
 	// Setting: options.wanderer.marks.enabled (missing = on), Settings > Map Markers > Wanderer source marks.
 	// Pure logic first (tested: app/js-test/fork/wanderer-marks.test.js), browser code at the bottom. Keep
@@ -109,7 +109,7 @@ const wandererMarks = {
 			+ (mark === wandererMarks.ADOPTED ? ". It was in Tripwire already; the sync keeps it in step." : ". Kept in step by the Wanderer sync (Mask Admin > Wanderer).");
 	},
 
-	/** The badge's text: "W", or "W2" with several linked maps (the map's place) */
+	/** The badge's text: "W", or "W2" with several importing maps (its number) */
 	label: function(state, ids) {
 		const from = wandererMarks.mapOf(ids, state === undefined ? wandererMarks.state : state);
 		return from && from.of > 1 ? "W" + from.n : "W";
@@ -276,7 +276,7 @@ if (typeof window !== "undefined" && typeof jQuery !== "undefined" && typeof cha
 			if (typeof forkLegend !== "undefined" && typeof forkLegend.register === "function") {
 				forkLegend.register({
 					id: "wandererMarks", group: "systemMarks", order: 90, title: "From Wanderer",
-					text: "A hole or signature the Wanderer sync keeps in step with your mask's Wanderer map (an outside map, like EVE-Scout's Thera holes). Hover the W for the map and the last sync; with several linked maps it reads W1, W2... (the map's place in Mask Admin > Wanderer).",
+					text: "A hole or signature the Wanderer sync keeps in step with your mask's Wanderer map (an outside map, like EVE-Scout's Thera holes). Hover the W for the map and the last sync; with several linked maps it reads W1, W2... (the same number is on the map's heading in Mask Admin > Wanderer).",
 					settingId: "wandererMarks-enabled",
 					sample: function() {
 						return forkLegend.node({ cls: wm.NODE_CLASS, type: "D383 " + wm.badge(wm.CREATED, { map: "your Wanderer map", synced: null }) })

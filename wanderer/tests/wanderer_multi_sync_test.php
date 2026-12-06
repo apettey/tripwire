@@ -137,7 +137,7 @@ try {
 
     // W marks: each mark says which map it is from (the first link's when both have it)
     $marks = wanderer_marks($db, $mask);
-    check('marks name both import maps (not the push one)', array_column($marks['maps'], 'map'), ['Alpha Chain']);
+    check('marks list both import maps in Mask Admin order (not the push one)', array_column($marks['maps'], 'map'), ['Alpha Chain', 'Bravo Chain']);
     $s = (array) $marks['s'];
     $l = (array) $marks['l'];
     check('every mark has its map', [count($s) > 0, count($l) === count($s), array_values(array_unique(array_values($l)))], [true, true, [0]]);

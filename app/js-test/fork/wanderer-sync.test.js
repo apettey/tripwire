@@ -151,6 +151,14 @@ describe('wanderer-sync (Mask Admin > Wanderer)', () => {
 			assert.strictEqual(wandererSync.linkTitle(link({ enabled: false, direction: 'both' })), 'Otherworld Chain (both ways, paused)');
 			assert.strictEqual(wandererSync.linkTitle(link({ mapName: '' })), 'otherworld-chain (Wanderer -> Tripwire)');
 		});
+		it('numbers the importing maps as their W marks do (only with several), not a push link', () => {
+			const links = [link(), link({ linkID: 8, mapName: 'Bravo', direction: 'push' }), link({ linkID: 9, mapName: 'Charlie', direction: 'both' })];
+			const data = Object.assign({}, base, { links: links });
+			assert.deepStrictEqual(links.map(l => wandererSync.linkTitle(l, data)),
+				['W1: Otherworld Chain (Wanderer -> Tripwire)', 'Bravo (Tripwire -> Wanderer)', 'W2: Charlie (both ways)']);
+			const one = Object.assign({}, base, { links: [link(), links[1]] });
+			assert.strictEqual(wandererSync.linkTitle(link(), one), 'Otherworld Chain (Wanderer -> Tripwire)');
+		});
 		it('asks keep or remove per link (radio names do not clash)', () => {
 			assert.ok(wandererSync.disconnectHtml(link({ linkID: 8 })).indexOf("name='ws-keep-8'") > 0);
 		});

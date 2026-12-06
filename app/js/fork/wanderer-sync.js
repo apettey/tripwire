@@ -249,11 +249,22 @@ const wandererSync = {
 		return data.link ? [data.link] : [];
 	},
 
-	/** A link's heading: its map's name, and which way it goes */
-	linkTitle: function(link) {
+	/** The W mark number of a link that imports, with several such links (W1, W2... as wanderer_marks numbers them:
+	the importing links in this page's order), else 0 */
+	markNo: function(data, link) {
+		const w = wandererSync;
+		if (!link || w.isPush(link)) { return 0; }
+		const imports = w.linksOf(data).filter(function(l) { return !w.isPush(l); });
+		const i = imports.findIndex(function(l) { return String(l.linkID) === String(link.linkID); });
+		return imports.length > 1 && i >= 0 ? i + 1 : 0;
+	},
+
+	/** A link's heading: its W mark number (several importing maps), its map's name, and which way it goes */
+	linkTitle: function(link, data) {
 		const w = wandererSync;
 		const way = w.isPush(link) ? "Tripwire -> Wanderer" : (w.isBoth(link) ? "both ways" : "Wanderer -> Tripwire");
-		return (link.mapName || link.mapSlug) + " (" + way + (link.enabled ? "" : ", paused") + ")";
+		const n = data ? w.markNo(data, link) : 0;
+		return (n ? "W" + n + ": " : "") + (link.mapName || link.mapSlug) + " (" + way + (link.enabled ? "" : ", paused") + ")";
 	},
 
 	statusHtml: function(data, link, now, systemName) {
@@ -266,7 +277,7 @@ const wandererSync = {
 	linkHtml: function(data, link, now, systemName) {
 		const w = wandererSync;
 		return "<div class='ws-link' data-link='" + w.escape(link.linkID) + "'>"
-			+ "<h4>" + w.escape(w.linkTitle(link)) + "</h4>"
+			+ "<h4>" + w.escape(w.linkTitle(link, data)) + "</h4>"
 			+ "<div class='ws-status'>" + w.statusHtml(data, link, now, systemName) + "</div>"
 			+ "<p class='ws-actions'><button type='button' class='ws-now'>Sync now</button> <button type='button' class='ws-edit'>Change...</button> <button type='button' class='ws-disconnect'>Disconnect...</button></p>"
 			+ "<div class='ws-form-box hidden'>" + w.formHtml(w.view(data, link)) + "</div>"
@@ -346,7 +357,7 @@ const wandererSync = {
 		w.linksOf(w.data).forEach(function(l) {
 			const $box = w.$box(l.linkID);
 			$box.find(".ws-status").html(w.statusHtml(w.data, l, Date.now(), w.sysName));
-			$box.find("h4").first().text(w.linkTitle(l));
+			$box.find("h4").first().text(w.linkTitle(l, w.data));
 		});
 	},
 
