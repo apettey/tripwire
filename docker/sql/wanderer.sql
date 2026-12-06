@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS `fork_wanderer_maps` (
       `maskID` decimal(12,1) NOT NULL,
       `baseUrl` varchar(255) NOT NULL,
       `mapSlug` varchar(100) NOT NULL,
+      `direction` varchar(4) NOT NULL DEFAULT 'pull',
       `token` text NOT NULL,
       `tokenHint` varchar(8) NOT NULL DEFAULT '',
       `intervalMin` tinyint unsigned NOT NULL DEFAULT 2,
@@ -51,4 +52,20 @@ CREATE TABLE IF NOT EXISTS `fork_wanderer_objects` (
       `state` text NOT NULL,
       `updatedAt` datetime NOT NULL,
       PRIMARY KEY (`maskID`, `kind`, `wandererKey`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- What the push (Tripwire -> Wanderer) wrote or adopted: kind (sys | conn | sig) + key -> Wanderer id, its last state
+CREATE TABLE IF NOT EXISTS `fork_wanderer_pushed` (
+      `maskID` decimal(12,1) NOT NULL,
+      `kind` varchar(8) NOT NULL,
+      `pushKey` varchar(40) NOT NULL,
+      `wandererID` varchar(64) NOT NULL DEFAULT '',
+      `origin` varchar(8) NOT NULL DEFAULT 'created',
+      `seen` tinyint(1) NOT NULL DEFAULT 0,
+      `attempts` tinyint unsigned NOT NULL DEFAULT 0,
+      `missing` tinyint unsigned NOT NULL DEFAULT 0,
+      `dismissed` tinyint(1) NOT NULL DEFAULT 0,
+      `state` text NOT NULL,
+      `updatedAt` datetime NOT NULL,
+      PRIMARY KEY (`maskID`, `kind`, `pushKey`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

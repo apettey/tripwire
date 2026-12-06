@@ -123,4 +123,50 @@ describe('wanderer-sync (Mask Admin > Wanderer)', () => {
 		assert.ok(/value='keep' checked/.test(html));
 		assert.ok(html.indexOf("value='remove'") > 0);
 	});
+
+	describe('Tripwire -> Wanderer (push)', () => {
+		const pushLink = (extra) => link(Object.assign({ direction: 'push', mode: 'push', live: false, homeSystemID: 0, unconnected: 0,
+			counts: { created: 6, adopted: 5, updated: 0, removed: 0, dismissed: 1, errors: 0, pending: 0, systems: 4, connections: 2, holes: 2, signatures: 6, first: true,
+				lastChange: { created: 6, adopted: 5, dismissed: 1, byKind: { conn: { created: 1, adopted: 1 }, sig: { created: 4 }, sys: { created: 1 } }, first: true, at: '2026-12-04T22:37:00Z' } } }, extra || {}));
+
+		it('says it sends, not imports', () => {
+			assert.strictEqual(wandererSync.isPush(pushLink()), true);
+			assert.strictEqual(wandererSync.isPush(link()), false, 'links from before directions import');
+			assert.strictEqual(wandererSync.modeText(pushLink(), true), 'Tripwire -> Wanderer: changes go out within seconds, full check every 2 min');
+			assert.strictEqual(wandererSync.modeText(pushLink({ firstImportAt: null }), true), 'Waiting for the first push');
+			assert.strictEqual(wandererSync.modeText(pushLink({ enabled: false }), true), 'Paused');
+		});
+
+		it('shows what was sent and what the Wanderer map has; nothing about imports', () => {
+			const rows = rowsOf({ link: pushLink(), serverEnabled: true });
+			assert.ok(row(rows, 'Last changes').startsWith("6 created, 5 adopted, 0 updated, 1 left alone (deleted in Wanderer) <span class='ws-dim'>3 min ago</span> <span class='ws-dim'>(first push)</span>"), row(rows, 'Last changes'));
+			assert.ok(row(rows, 'Last changes').indexOf('connections: 1 created, 1 adopted; systems: 1 created') > 0, row(rows, 'Last changes'));
+			assert.strictEqual(row(rows, 'From Tripwire'), '2 holes between known systems, 6 signatures');
+			assert.strictEqual(row(rows, 'On the Wanderer map'), '4 systems, 2 wormhole connections');
+			const one = rowsOf({ link: pushLink({ counts: { systems: 1, connections: 1, holes: 1, signatures: 1 } }), serverEnabled: true });
+			assert.strictEqual(row(one, 'From Tripwire'), '1 hole between known systems, 1 signature');
+			assert.strictEqual(row(one, 'On the Wanderer map'), '1 system, 1 wormhole connection');
+			assert.strictEqual(row(rows, 'Next full check'), 'in a few seconds');
+			assert.strictEqual(row(rows, 'Not connected'), null);
+			assert.strictEqual(row(rows, 'Held back'), null);
+			assert.strictEqual(wandererSync.countsText({ created: 0, updated: 1, pending: 30 }, true), '0 created, 1 updated, 30 waiting for the next run');
+		});
+
+		it('offers the direction in the form, with the push words when pushing', () => {
+			const html = wandererSync.formHtml({ link: pushLink(), intervals: [1, 2, 5] });
+			assert.ok(html.indexOf("<table class='ws-form ws-push'>") === 0);
+			assert.ok(html.indexOf("<option value='push' selected>") > 0);
+			const fresh = wandererSync.formHtml({ link: null });
+			assert.ok(fresh.indexOf("<option value='pull' selected>") > 0, 'import by default');
+			assert.strictEqual(wandererSync.saveLabel(null, true), 'Save and push');
+			assert.strictEqual(wandererSync.saveLabel(null, false), 'Save and import');
+			assert.strictEqual(wandererSync.saveLabel(pushLink(), true), 'Save');
+		});
+
+		it('disconnecting a push link leaves the Wanderer map as it is', () => {
+			const html = wandererSync.disconnectHtml(pushLink());
+			assert.ok(html.indexOf('What was sent stays on the Wanderer map') > 0);
+			assert.ok(html.indexOf("value='remove'") < 0);
+		});
+	});
 });

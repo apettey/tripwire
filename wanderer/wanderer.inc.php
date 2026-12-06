@@ -1,13 +1,18 @@
 <?php
 // Fork-owned: Wanderer map sync (docs: docker/README.md#wanderer-map-sync, changes/2026-12-04-wanderer-map-sync).
 //
-// A mask admin links a Wanderer map (wanderer.ltd or a self-hosted Wanderer) to the mask in Mask Admin > Wanderer.
-// wanderer_sync.worker.php then keeps the mask's map in step with it, one way (Wanderer -> Tripwire), whether or not
-// anyone has Tripwire open: a full snapshot (systems with connections, signatures, structures) every few minutes, and
-// at once when Wanderer's event stream (SSE, where the map offers it) says something changed. Nothing is ever written to
-// Wanderer. Pieces: model.php (pure: snapshot -> objects -> plan), apply.php (writes, through signatures.php),
-// http.php (requests with the SSRF guard), sse.php (event stream), refresh.inc.php (the "from Wanderer" marks for the
-// browser), public/wanderer.php (Mask Admin endpoint).
+// A mask admin links a Wanderer map (wanderer.ltd or a self-hosted Wanderer) to the mask in Mask Admin > Wanderer, in
+// one of two directions (fork_wanderer_maps.direction):
+//   'pull' (import, Wanderer -> Tripwire): wanderer_sync.worker.php keeps the mask's map in step with Wanderer, whether
+//          or not anyone has Tripwire open: a full snapshot (systems with connections, signatures, structures) every few
+//          minutes, and at once when Wanderer's event stream (SSE, where the map offers it) says something changed.
+//          Nothing is written to Wanderer. Pieces: model.php (pure: snapshot -> objects -> plan), apply.php (writes,
+//          through signatures.php), sse.php (event stream), refresh.inc.php (the "from Wanderer" marks for the browser).
+//   'push' (export, Tripwire -> Wanderer): the worker keeps the Wanderer map in step with the mask's chain: holes,
+//          signatures and the systems they need are written to Wanderer's Map API seconds after they change in
+//          Tripwire. Nothing is written to Tripwire. Pieces: push_model.php (pure: Tripwire rows -> objects -> plan),
+//          push.php (one run, the Wanderer writes).
+// Shared: http.php (requests with the SSRF guard), public/wanderer.php (Mask Admin endpoint).
 
 require_once(__DIR__ . '/model.php');
 require_once(__DIR__ . '/http.php');
@@ -17,6 +22,7 @@ const WANDERER_DDL = [
       `maskID` decimal(12,1) NOT NULL,
       `baseUrl` varchar(255) NOT NULL,
       `mapSlug` varchar(100) NOT NULL,
+      `direction` varchar(4) NOT NULL DEFAULT 'pull',
       `token` text NOT NULL,
       `tokenHint` varchar(8) NOT NULL DEFAULT '',
       `intervalMin` tinyint unsigned NOT NULL DEFAULT 2,
@@ -60,6 +66,22 @@ const WANDERER_DDL = [
       `updatedAt` datetime NOT NULL,
       PRIMARY KEY (`maskID`, `kind`, `wandererKey`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
+    // Push (Tripwire -> Wanderer): what the push wrote to (or found on) the Wanderer map, by Tripwire's natural key
+    // (push_model.php): kind 'sys' (key system id), 'conn' (key "low:high" system ids), 'sig' (key "system:abc123")
+    "CREATE TABLE IF NOT EXISTS `fork_wanderer_pushed` (
+      `maskID` decimal(12,1) NOT NULL,
+      `kind` varchar(8) NOT NULL,
+      `pushKey` varchar(40) NOT NULL,
+      `wandererID` varchar(64) NOT NULL DEFAULT '',
+      `origin` varchar(8) NOT NULL DEFAULT 'created',
+      `seen` tinyint(1) NOT NULL DEFAULT 0,
+      `attempts` tinyint unsigned NOT NULL DEFAULT 0,
+      `missing` tinyint unsigned NOT NULL DEFAULT 0,
+      `dismissed` tinyint(1) NOT NULL DEFAULT 0,
+      `state` text NOT NULL,
+      `updatedAt` datetime NOT NULL,
+      PRIMARY KEY (`maskID`, `kind`, `pushKey`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
 ];
 
 // Columns added after the first version (tables made by it get them here)
@@ -69,7 +91,10 @@ const WANDERER_COLUMNS = [
     ['fork_wanderer_objects', 'expiresAt', '`expiresAt` int unsigned DEFAULT NULL AFTER `missingSince`'],    // when Tripwire's clean-up would remove it (unix)
     ['fork_wanderer_maps', 'plannedAt', '`plannedAt` datetime DEFAULT NULL AFTER `lastSuccessAt`'],             // the last run that planned (wanderer_user_deletes)
     ['fork_wanderer_maps', 'removeHeld', '`removeHeld` int DEFAULT NULL AFTER `failures`'],                    // a mask admin approved removing that many held objects
+    ['fork_wanderer_maps', 'direction', '`direction` varchar(4) NOT NULL DEFAULT \'pull\' AFTER `mapSlug`'],     // pull (Wanderer -> Tripwire) or push (Tripwire -> Wanderer)
 ];
+
+const WANDERER_DIRECTIONS = ['pull', 'push'];
 
 const WANDERER_INTERVALS = [1, 2, 5, 10, 15];
 const WANDERER_DEFAULT_URL = 'https://wanderer.ltd';
@@ -193,6 +218,11 @@ function wanderer_clean_slug($slug) {
     return preg_match('/^[A-Za-z0-9_-]{1,100}$/', $slug) ? $slug : null;
 }
 
+/** A link's direction: 'push' (Tripwire -> Wanderer) or 'pull' (Wanderer -> Tripwire, also for rows from before directions) */
+function wanderer_direction(?array $row) {
+    return $row && ($row['direction'] ?? '') === 'push' ? 'push' : 'pull';
+}
+
 /** Status of a mask's link as Mask Admin shows it (never the token) */
 function wanderer_public_state(?array $row, $now = null) {
     if (!$row) return null;
@@ -200,7 +230,7 @@ function wanderer_public_state(?array $row, $now = null) {
     $iso = function ($v) { return $v === null || $v === '' ? null : str_replace(' ', 'T', (string) $v) . 'Z'; };
     $counts = json_decode((string) ($row['lastCounts'] ?? ''), true);
     return [
-        'baseUrl' => $row['baseUrl'], 'mapSlug' => $row['mapSlug'], 'tokenHint' => $row['tokenHint'], 'hasToken' => $row['token'] !== '',
+        'baseUrl' => $row['baseUrl'], 'mapSlug' => $row['mapSlug'], 'direction' => wanderer_direction($row), 'tokenHint' => $row['tokenHint'], 'hasToken' => $row['token'] !== '',
         'intervalMin' => (int) $row['intervalMin'], 'enabled' => (bool) $row['enabled'], 'live' => (bool) $row['live'],
         'mapName' => $row['mapName'], 'mode' => $row['mode'], 'sseStatus' => $row['sseStatus'],
         'lastEventAt' => $iso($row['lastEventAt']), 'lastRunAt' => $iso($row['lastRunAt']), 'lastSuccessAt' => $iso($row['lastSuccessAt']),
@@ -249,10 +279,10 @@ function wanderer_request_run(PDO $db, $maskID) {
  */
 function wanderer_marks(PDO $db, $maskID) {
     try {
-        $stmt = $db->prepare('SELECT mapName, lastSuccessAt FROM fork_wanderer_maps WHERE maskID = ?');
+        $stmt = $db->prepare('SELECT * FROM fork_wanderer_maps WHERE maskID = ?');   // (*: also before the direction column exists)
         $stmt->execute([(string) $maskID]);
         $map = $stmt->fetch(PDO::FETCH_ASSOC);
-        if (!$map) return null;
+        if (!$map || wanderer_direction($map) === 'push') return null;   // a push link imports nothing: no W marks
         $stmt = $db->prepare("SELECT kind, ids, origin, quiet FROM fork_wanderer_objects WHERE maskID = ? AND dismissed = 0 AND kind IN ('hole', 'whsig', 'sig')");
         $stmt->execute([(string) $maskID]);
         $s = [];
