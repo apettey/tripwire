@@ -39,7 +39,9 @@ check('size: N062 (large)', wanderer_push_ship_size('N062', $types), 2);
 check('size: dummy MED', wanderer_push_ship_size('MED', $types), 1);
 check('size: unknown', wanderer_push_ship_size('????', $types), null);
 check('size: K162 says nothing', wanderer_push_ship_size('K162', $types), null);
-check('time: stable', wanderer_push_time_status('stable', date('Y-m-d H:i:s', $now + 3600), $now), 0);
+check('time: stable, the band that covers its life left (Wanderer would turn "normal" EOL after 24 h)', array_map(function ($h) use ($now) {
+    return wanderer_push_time_status('stable', date('Y-m-d H:i:s', $now + (int) ($h * 3600)), $now); }, [40, 24.5, 20, 16, 5, 4.5, 1]), [6, 6, 5, 4, 4, 3, 3]);
+check('time: stable, life left not known', wanderer_push_time_status('stable', null, $now), 0);
 check('time: EOL with hours left', wanderer_push_time_status('critical', date('Y-m-d H:i:s', $now + 3 * 3600), $now), 2);
 check('time: EOL under an hour', wanderer_push_time_status('critical', date('Y-m-d H:i:s', $now + 1800), $now), 1);
 check('mass', [wanderer_push_mass_status('stable'), wanderer_push_mass_status('destab'), wanderer_push_mass_status('critical')], [0, 1, 2]);
@@ -68,7 +70,7 @@ $d = wanderer_push_desired($sigs, $holes, $types, $now);
 
 check('connections: one per pair of known systems', array_keys($d['conns']), [HOME . ':' . J2, J2 . ':' . J3]);
 check('a hole: source is the side it was scanned, its state', $d['conns'][HOME . ':' . J2], ['key' => HOME . ':' . J2, 'source' => HOME, 'target' => J2,
-    'state' => ['mass_status' => 1, 'time_status' => 0, 'ship_size_type' => 2, 'wormhole_type' => 'N062']]);
+    'state' => ['mass_status' => 1, 'time_status' => 4, 'ship_size_type' => 2, 'wormhole_type' => 'N062']]);
 check('a hole whose type is on the secondary side: source is that side; EOL', $d['conns'][J2 . ':' . J3], ['key' => J2 . ':' . J3, 'source' => J3, 'target' => J2,
     'state' => ['mass_status' => 0, 'time_status' => 2, 'ship_size_type' => 4, 'wormhole_type' => 'H296']]);
 check('systems the chain stands on', array_keys($d['systems']), [HOME, J2, J3]);

@@ -100,9 +100,10 @@ function wanderer_both_mask(PDO $db, array $row, $reason = 'interval') {
             $fresh['requestedAt'] = null;
         }
         $p = wanderer_push_run($db, $fresh, ['both' => true]);
-        // Wanderer answered a write with a server error (it may do so for one object every time): the import still runs,
+        // Wanderer answered a write with an error (it may do so for one object every time): the import still runs,
         // so Wanderer's changes still come in and what came from it is kept alive; the push error is the status problem
-        if (!$p['ok'] && !empty($p['writeFailed']) && (int) $p['status'] >= 500) {
+        // (also 429, Wanderer slowing the writes down, and 403, a token that may read but not write)
+        if (!$p['ok'] && !empty($p['writeFailed']) && ((int) $p['status'] >= 500 || in_array((int) $p['status'], [403, 429], true))) {
             $p = ['ok' => true, 'counts' => $p['counts'], 'fingerprint' => $p['fingerprint'], 'problem' => $p['error'], 'held' => false];
         }
         if (!$p['ok']) {

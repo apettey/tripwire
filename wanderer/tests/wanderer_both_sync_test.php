@@ -254,6 +254,16 @@ try {
     both($db, $mask);
     check('and then quiet', array_values(array_filter($writes, function ($x) { return strpos($x, 'DELETE') === 0; })), []);
 
+    // ---- a hole with over a day to live: Wanderer is told 48 h, not its "normal" (24 h, then EOL early, which would come
+    // back to Tripwire); Wanderer counting it down meanwhile changes nothing in Tripwire ----
+    $hh = q($db, 'SELECT initialID, secondaryID FROM wormholes WHERE id = ?', [$h1])[0];
+    $db->prepare('UPDATE signatures SET lifeLength = 172800, lifeLeft = NOW() + INTERVAL 28 HOUR WHERE id IN (?, ?)')->execute([$hh['initialID'], $hh['secondaryID']]);
+    both($db, $mask, 'change');
+    check('a hole with 28 h left: sent as 48 h', wconn($F, HOME, J2)['time_status'], 6);
+    setConn($F, HOME, J2, ['time_status' => 5]);
+    $r = both($db, $mask, 'event');
+    check("Wanderer's own count-down changes nothing in Tripwire", [q($db, 'SELECT life FROM wormholes WHERE id = ?', [$h1])[0]['life'], $r['counts']['updated']], ['stable', 0]);
+
     // ---- a pilot edits a linked signature's ID: the old one leaves the map, no copy in Tripwire ----
     $db->prepare('UPDATE signatures SET signatureID = "def450" WHERE maskID = ? AND signatureID = "def456"')->execute([$mask]);
     for ($i = 0; $i < 3; $i++) both($db, $mask, 'change');
@@ -272,9 +282,11 @@ try {
     $failWrites = true;
     $sig('nnn111', HOME, 'data', 'Local Angel Shipyard');
     setW($F, 'LOW-111', ['name' => 'Unstable Wormhole']);
-    setConn($F, J2, 30002537, ['mass_status' => 2]);
+    setConn($F, J2, 31000007, ['mass_status' => 2]);   // (the hole a pilot moved above)
     $r = both($db, $mask, 'change');
     check('a write refused with 500: the import still runs', [$r['ok'], strpos(linkRow($db, $mask)['lastError'], 'Sending to Wanderer: Writing to Wanderer failed') === 0], [true, true]);
+    $lowHole = q($db, 'SELECT w.mass FROM wormholes w WHERE w.maskID = ? AND ? IN (w.initialID, w.secondaryID)', [$mask, twSig($db, $mask, 'low111')['id']])[0];
+    check("and Wanderer's changes came in", $lowHole['mass'], 'critical');
     $failWrites = false;
     both($db, $mask, 'change');
     check('and the write goes out once Wanderer takes it', wsig($F, HOME, 'NNN-111') !== null, true);

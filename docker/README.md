@@ -1066,7 +1066,7 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   (systems and connections in one batch; a connection is found by its two systems, either way round), `POST /signatures`
   (upsert by signature ID in its system), `PUT /signatures/<id>` (only the changed fields), `DELETE /signatures/<id>`,
   `/connections/<id>`, `/systems/<solar system id>`. Holes between two known systems -> connections (`mass_status`,
-  `time_status`: stable 0, EOL 2 or 1 under an hour left; `ship_size_type` from the type's jump mass; `wormhole_type`
+  `time_status`: EOL 2 or 1 under an hour left, stable the shortest band covering the life Tripwire has left, 48 / 24 / 16 / 4.5 h, since Wanderer counts a band down and turns it EOL itself; `ship_size_type` from the type's jump mass; `wormhole_type`
   only on create); signatures -> signatures (ID `ABC-123`, group, name; a hole's sides: type, leads-to system, the chain
   label as description); the systems they need. Not pushed: system notes, structures, Tripwire's own markers. It adopts
   what Wanderer already has (a connection between the same systems, a signature with the same ID in the same system)

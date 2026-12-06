@@ -413,7 +413,8 @@ function wanderer_adopt_object(PDO $db, $maskID, $kind, array $obj, array $targe
     if ($kind === 'sig') {
         $sig = wanderer_sig_fetch($db, $target['sig']);
         if (!$sig) return null;
-        if (!$write) return [(int) $sig->id];
+        // linked as it is, except a type Tripwire doesn't know yet (unknown), filled in below with its name
+        if (!$write && !($sig->type === 'unknown' && $st['type'] !== 'unknown')) return [(int) $sig->id];
         if ($sig->type === 'unknown' && $st['type'] !== 'unknown') $sig->type = $st['type'];
         if (($sig->name === null || $sig->name === '') && $st['name'] !== null && $sig->type === $st['type']) $sig->name = $st['name'];
         updateSignature($sig, $db);

@@ -63,11 +63,19 @@ function wanderer_push_ship_size($type, array $holeTypes) {
     return 4;
 }
 
-/** Wanderer time_status of a Tripwire hole: stable -> 0 (Wanderer's "normal"), critical -> 2 (< 4 h) or 1 (< 1 h left) */
+/**
+ * Wanderer time_status of a Tripwire hole: critical -> 2 (< 4 h) or 1 (< 1 h left); stable -> the shortest of Wanderer's
+ * bands that is still at least the life Tripwire has left (6 48 h, 5 24 h, 4 16 h, 3 4.5 h), 0 (Wanderer's "normal")
+ * when Tripwire doesn't know. Wanderer counts a band down from when it was set and steps it down on its own (to EOL in
+ * the end): "normal" is 24 h from then, so a hole with longer to live would turn EOL in Wanderer early (and, both ways,
+ * come back to Tripwire as EOL). A band only changes when Tripwire's life left crosses into the next one.
+ */
 function wanderer_push_time_status($life, $lifeLeft, $now) {
-    if ($life !== 'critical') return 0;
     $left = $lifeLeft ? strtotime((string) $lifeLeft) : false;
-    return $left !== false && $left - $now < WANDERER_PUSH_EOL_1H ? 1 : 2;
+    if ($life === 'critical') return $left !== false && $left - $now < WANDERER_PUSH_EOL_1H ? 1 : 2;
+    if ($left === false) return 0;
+    $s = $left - $now;
+    return $s > 86400 ? 6 : ($s > 57600 ? 5 : ($s > 16200 ? 4 : 3));
 }
 
 /** Wanderer mass_status: 0 stable, 1 destab, 2 critical */
