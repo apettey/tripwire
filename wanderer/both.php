@@ -230,7 +230,9 @@ function wanderer_both_mask(PDO $db, array $row, $reason = 'interval') {
         }
         // switched from an import link: the import runs first (taking over its view of the map for the push, then bringing
         // in what changed in Wanderer since), so the push starts from what both have now (wanderer_both_seed)
-        if (!wanderer_push_mapping($db, $mask) && wanderer_mapping($db, $mask)) {
+        // (holes and signatures only: an import link that brought in notes or structures alone has nothing to take over)
+        $imported = array_filter(wanderer_mapping($db, $mask), function ($m) { return in_array($m['kind'], ['hole', 'whsig', 'sig'], true); });
+        if (!wanderer_push_mapping($db, $mask) && $imported) {
             $none = ['created' => 0, 'adopted' => 0, 'updated' => 0, 'removed' => 0, 'dismissed' => 0, 'errors' => 0, 'pending' => 0, 'byKind' => []];
             $r = wanderer_sync_mask($db, $fresh, $reason, ['first' => true, 'counts' => $none, 'problem' => '', 'unsent' => []]);
             // not done (the answer had no systems, or the import failed): no push yet, the next run starts over the same way

@@ -12,8 +12,8 @@
 //
 // Rules (as the import's, the other way round): only fields Tripwire changed are written, so an edit made in Wanderer
 // stays until Tripwire changes the same field; only what the push wrote or found is ever removed from Wanderer, once it is
-// gone from Tripwire; something the push wrote that a Wanderer user deletes stays deleted while Tripwire keeps it; a
-// system is removed only when the push added it and nothing else on the Wanderer map uses or marks it.
+// gone from Tripwire; something the push wrote that a Wanderer user deletes stays deleted while Tripwire keeps it; systems
+// are never removed from the map (only forgotten when no longer needed).
 
 require_once(__DIR__ . '/model.php');
 
