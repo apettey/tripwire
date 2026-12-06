@@ -80,6 +80,12 @@ describe('wanderer-sync (Mask Admin > Wanderer)', () => {
 		assert.strictEqual(row(rows, 'Last sync'), "1 min ago <span class='ws-dim'>(last success 3 min ago)</span>");
 	});
 
+	it('names what was left alone per kind, and no kind with nothing to say', () => {
+		const ws = wandererSync;
+		assert.strictEqual(ws.kindsText({ byKind: { sig: { dismissed: 1 }, hole: { updated: 2 } } }), 'holes: 2 updated; signatures: 1 left alone');
+		assert.strictEqual(ws.kindsText({ byKind: { sig: { errors: 1 } } }), '');
+	});
+
 	it('offers to remove held objects only while removals are held, with their number', () => {
 		const counts = Object.assign({}, link().counts, { held: { why: 'sigs', count: 12, releaseAt: '2026-12-04T22:52:00Z' } });
 		const held = row(rowsOf({ link: link({ counts: counts }), serverEnabled: true }), 'Held back');

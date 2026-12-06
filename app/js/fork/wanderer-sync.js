@@ -100,9 +100,11 @@ const wandererSync = {
 		return Object.keys(names).filter(function(k) { return c.byKind[k]; }).map(function(k) {
 			const b = c.byKind[k];
 			const bits = [];
-			["created", "adopted", "updated", "removed"].forEach(function(a) { if (b[a]) { bits.push(b[a] + " " + (linked && a === "adopted" ? "linked" : a)); } });
-			return names[k] + ": " + bits.join(", ");
-		}).join("; ");
+			["created", "adopted", "updated", "removed", "dismissed"].forEach(function(a) {
+				if (b[a]) { bits.push(b[a] + " " + (linked && a === "adopted" ? "linked" : a === "dismissed" ? "left alone" : a)); }
+			});
+			return bits.length ? names[k] + ": " + bits.join(", ") : "";
+		}).filter(Boolean).join("; ");
 	},
 
 	/** "1 hole", "3 holes" */
