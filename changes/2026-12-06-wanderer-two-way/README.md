@@ -37,17 +37,28 @@ No new tip: the existing Mask Admin > Wanderer tip leads to the same page, where
 - No echo: `wanderer_push_plan(..., ['both' => true])` links what Wanderer has (`link`, no write) and writes no field
   Wanderer already has (`rebase`, any direction); `wanderer_plan(..., ['both' => true])` links what Tripwire has without
   writing (`adopt` with `link`) and writes no field Tripwire already has (`wanderer_both_fields`, `rebase`).
-- Both ways, only what came from Wanderer is kept alive in Tripwire while Wanderer lists it: Tripwire's own holes expire
-  as usual and the push then removes them (kept alive because Wanderer lists what Tripwire sent, they would never expire).
+- Both ways, what Wanderer lists is kept alive in Tripwire as for an import link, except what the push created:
+  Tripwire's own holes expire as usual and the push then removes them (kept alive because Wanderer lists what Tripwire
+  sent, they would never expire).
+- The push removes what it linked from Wanderer only when a pilot deleted it in Tripwire (audit log; without it, before
+  Tripwire's clean-up time): Tripwire's own clean-up of something Wanderer has (after an outage) leaves it on the map,
+  and the import brings it back (`wanderer_both_protect`).
+- Switching between a one-way direction and both ways on the same map keeps the staying half's mappings (what an import
+  link brought in stays the sync's: W marked, kept alive).
 - W marks only on what came from Wanderer.
 - `wanderer_sync.worker.php`: a both-ways link runs on Wanderer events, on a change of the mask's chain and at the
-  interval; the heartbeat counts both-ways links.
+  interval (also when live: time-based changes don't move the fingerprint); with writes left over, 10 s later; the
+  heartbeat counts both-ways links.
+- Signature names are compared as the push sends them (clipped), so a name with extra spaces isn't written back.
 - `public/wanderer.php` saves `both`; held removals and "Remove what the sync created" work as for an import link.
 - `app/js/fork/wanderer-sync.js` / `.css`: the third Direction, the both-ways form words, status rows "Sent to Wanderer"
   / "From Tripwire", "linked" counts; usage action `connected_both` (feature catalog).
 - Tests: both-ways checks in `wanderer/tests/wanderer_model_test.php` and `wanderer_push_model_test.php`, the new
   `wanderer/tests/wanderer_both_sync_test.php` (dev database: first run, no echo either way, a tie, removals both ways,
-  W marks, a refused token), mocha.
+  Tripwire's clean-up vs a pilot's delete, what was sent not kept alive, an import link switched to both ways, W marks,
+  a refused token), mocha.
+- Known limit: a pilot's edit made during a run (seconds), to a field Wanderer also changed, can lose to Wanderer's value.
 - Checked on the dev stack: switching the dev mask to "Both ways" linked the 6 objects both had without a write and
   brought in 9 from Wanderer; renaming a site in Wanderer came into Tripwire and setting a hole critical in Tripwire went
-  to the map, each within seconds, and the run after wrote nothing on either side.
+  to the map, each within seconds, and the run after wrote nothing on either side. Switching it to import and back kept
+  the 9 imported objects the sync's (W marked); the push re-linked 18 without a write.

@@ -165,7 +165,9 @@ function ws_run() {
                     $reason = null;
                     if ($r['requestedAt'] !== null) $reason = 'requested';
                     elseif (isset($debounce[$m]) && $debounce[$m] <= $now && $lastRun + (isset($bothRows[$m]) ? WANDERER_PUSH_GAP : WANDERER_EVENT_GAP) <= $now) $reason = 'event';
-                    elseif (!empty($live[$m])) { if ($r['lastRunAt'] === null || strtotime($r['lastRunAt'] . ' UTC') + WANDERER_LIVE_RECONCILE <= $now) $reason = 'reconcile'; }
+                    // (both ways: a full check at the interval also with a live stream: the push's time-based changes, e.g. a
+                    // hole's time left, don't move the fingerprint)
+                    elseif (!empty($live[$m]) && !isset($bothRows[$m])) { if ($r['lastRunAt'] === null || strtotime($r['lastRunAt'] . ' UTC') + WANDERER_LIVE_RECONCILE <= $now) $reason = 'reconcile'; }
                     elseif ($r['nextRunAt'] === null || strtotime($r['nextRunAt'] . ' UTC') <= $now) $reason = 'interval';
                     if ($reason === null) continue;
                     $pending = $debounce[$m] ?? null;
@@ -191,7 +193,7 @@ function ws_run() {
                                     . ($pc['dismissed'] ? ", {$pc['dismissed']} left alone (deleted in Wanderer)" : '') . ($pc['errors'] ? ", {$pc['errors']} errors" : ''));
                             }
                         }
-                        if (!empty($live[$m])) $db->prepare('UPDATE fork_wanderer_maps SET nextRunAt = ? WHERE maskID = ?')->execute([wanderer_utc(time() + WANDERER_LIVE_RECONCILE), $m]);
+                        if (!empty($live[$m]) && !isset($bothRows[$m])) $db->prepare('UPDATE fork_wanderer_maps SET nextRunAt = ? WHERE maskID = ?')->execute([wanderer_utc(time() + WANDERER_LIVE_RECONCILE), $m]);
                     }
                 }
 

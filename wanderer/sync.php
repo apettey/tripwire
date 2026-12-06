@@ -104,12 +104,16 @@ function wanderer_sync_mask(PDO $db, array $row, $reason = 'interval', ?array $p
         $quiet = $row['firstImportAt'] === null;
         $counts = wanderer_apply($db, $mask, $actions, $quiet, $name);
         // what Wanderer still lists doesn't expire in Tripwire meanwhile (not on a snapshot without systems: nothing listed).
-        // Both ways, only what came from Wanderer: what Tripwire had (and sent) expires in Tripwire as usual, and the push
-        // then removes it from Wanderer (kept alive because Wanderer lists it, it would never expire on either side)
+        // Both ways, not what the push created: Tripwire's own holes and signatures expire in Tripwire as usual, and the
+        // push then removes them from Wanderer (kept alive because Wanderer lists what Tripwire sent, they would never
+        // expire on either side). What Wanderer had (also what both had) is kept alive as for an import link.
         $present = [];
         foreach (['holes' => 'hole', 'whsigs' => 'whsig', 'sigs' => 'sig'] as $list => $kind) foreach ($model[$list] as $key => $o) $present[$kind . ':' . $key] = true;
         $alive = wanderer_mapping($db, $mask);
-        if ($push !== null) $alive = array_filter($alive, function ($m) { return $m['origin'] === 'created'; });
+        if ($push !== null) {
+            $sent = wanderer_both_sent($db, $mask);
+            $alive = array_filter($alive, function ($m) use ($sent) { return !isset($sent[$m['key']]); });
+        }
         $counts['keptAlive'] = wanderer_keep_alive($db, $mask, $alive, $present);
         wanderer_record_expiry($db, $mask, wanderer_mapping($db, $mask), $present);
         $counts['systems'] = $model['stats']['systems'];

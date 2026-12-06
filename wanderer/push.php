@@ -287,7 +287,9 @@ function wanderer_push_run(PDO $db, array $row, array $opts = []) {
     $name = $row['mapName'];
     if ($name === '') $name = wanderer_fetch_name($row['baseUrl'], $row['mapSlug'], $token) ?? $row['mapSlug'];
     $w = wanderer_push_index($snap['systems'], $snap['signatures']);
-    $actions = wanderer_push_plan($desired, wanderer_push_mapping($db, $mask), $w, time(), $opts);
+    $mapping = wanderer_push_mapping($db, $mask);
+    if (!empty($opts['both'])) $opts['protect'] = wanderer_both_protect($db, $row, $desired, $mapping, $w);
+    $actions = wanderer_push_plan($desired, $mapping, $w, time(), $opts);
     $held = $actions && $actions[0]['op'] === 'hold';
     $sigsHeld = $actions && $actions[0]['op'] === 'holdsigs' ? (int) $actions[0]['key'] : 0;
     $counts = $held ? ['created' => 0, 'adopted' => 0, 'updated' => 0, 'removed' => 0, 'dismissed' => 0, 'errors' => 0, 'pending' => 0, 'byKind' => [], 'fatal' => null]

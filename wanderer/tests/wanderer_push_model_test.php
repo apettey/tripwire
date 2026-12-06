@@ -270,6 +270,9 @@ check('a change Wanderer has already: rebased, nothing written', array_map(funct
 $fullHave['sigs'][HOME . ':mno333']['have'] = ['name' => 'Something else'];
 check('one Wanderer has otherwise: written (Tripwire wins)', array_map(function ($a) { return [$a['op'], $a['key'], $a['fields'] ?? null]; }, wanderer_push_plan($d2, $map, $fullHave)),
     [['rebase', HOME . ':' . J2, null], ['update', HOME . ':mno333', ['name']]]);
+$gone = $d; unset($gone['sigs'][HOME . ':mno333']);
+check('gone from Tripwire: removed from Wanderer', ops(wanderer_push_plan($gone, $map, $full, null, ['both' => true])), ['delete sig ' . HOME . ':mno333']);
+check("unless protected (Tripwire's clean-up, not a pilot): left on the map", wanderer_push_plan($gone, $map, $full, null, ['both' => true, 'protect' => ['sig:' . HOME . ':mno333' => true]]), []);
 check('the same value: null and empty are one', [wanderer_push_same(null, ''), wanderer_push_same(2, '2'), wanderer_push_same('a', 'b'), wanderer_push_same(0, null)], [true, true, false, false]);
 
 echo ($failures ? "FAILED $failures of $count" : "OK: $count checks") . "\n";

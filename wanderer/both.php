@@ -12,6 +12,49 @@
 
 require_once(__DIR__ . '/push.php');
 
+/** Wanderer ids of what the push created (Tripwire's own: its life is Tripwire's, not kept alive by Wanderer listing it) */
+function wanderer_both_sent(PDO $db, $maskID) {
+    $stmt = $db->prepare("SELECT wandererID FROM fork_wanderer_pushed WHERE maskID = ? AND origin = 'created' AND wandererID <> ''");
+    $stmt->execute([(string) $maskID]);
+    return array_fill_keys($stmt->fetchAll(PDO::FETCH_COLUMN), true);
+}
+
+/**
+ * What the push must not remove from Wanderer (push mapping keys => true): objects the push linked (not created), gone
+ * from Tripwire through Tripwire's own clean-up rather than a pilot's delete. Such an object was on the map before
+ * Tripwire had it (or came from it); Tripwire only lost it because its life ran out while the import couldn't keep it
+ * alive (Wanderer down, the worker stopped). The import brings it back. A pilot's delete (the audit log; without it,
+ * before the time Tripwire's clean-up would have removed it) is removed from Wanderer as usual.
+ */
+function wanderer_both_protect(PDO $db, array $row, array $desired, array $mapping, array $w) {
+    $mask = (string) $row['maskID'];
+    $imported = null;
+    $deleted = null;
+    $out = [];
+    foreach ($mapping as $mk => $m) {
+        if ($m['kind'] === 'sys' || $m['origin'] === 'created' || $m['dismissed']) continue;
+        $list = $m['kind'] === 'conn' ? 'conns' : 'sigs';
+        if (isset($desired[$list][$m['key']])) continue;
+        $there = $w[$list][$m['key']] ?? null;
+        if (!$there) continue;
+        if ($imported === null) {
+            $imported = wanderer_mapping($db, $mask);
+            $deleted = wanderer_user_deletes($db, $mask, !empty($row['plannedAt']) ? strtotime($row['plannedAt'] . ' UTC') : null);
+        }
+        $wid = (string) ($there['id'] ?: $m['wid']);
+        $im = $m['kind'] === 'conn' ? ($imported['hole:' . $wid] ?? null) : ($imported['sig:' . $wid] ?? $imported['whsig:' . $wid] ?? null);
+        if (!$im) continue;   // only the push knows it: removed as usual
+        if ($deleted !== null) {
+            $byPilot = $m['kind'] === 'sig' ? isset($deleted['sig'][strtolower($m['key'])])
+                : isset($deleted['wh'][(int) ($im['ids'][0] ?? 0)]);
+        } else {
+            $byPilot = $im['expiresAt'] === null || $im['expiresAt'] > time();
+        }
+        if (!$byPilot) $out[$mk] = true;
+    }
+    return $out;
+}
+
 /**
  * One run both ways for a mask (row of fork_wanderer_maps). Returns as wanderer_sync_mask, plus 'fingerprint' (the
  * mask's chain as the push read it, for the worker) and 'push' (the push half's counts).
@@ -34,6 +77,10 @@ function wanderer_both_mask(PDO $db, array $row, $reason = 'interval') {
         }
         // the import (the lock is the same one, taken again: MySQL named locks count per connection)
         $r = wanderer_sync_mask($db, $fresh, $reason, $p);
+        // more to send than one run writes: the next run soon, as for a push link (not at the interval)
+        if ($r['ok'] && !empty($p['counts']['pending'])) {
+            $db->prepare('UPDATE fork_wanderer_maps SET nextRunAt = ? WHERE maskID = ?')->execute([wanderer_utc(time() + WANDERER_PUSH_GAP), $mask]);
+        }
         return $r + ['fingerprint' => $p['fingerprint'], 'push' => $p['counts']];
     } catch (Throwable $e) {
         wanderer_log('mask ' . $mask . ': run both ways failed: ' . $e->getMessage());

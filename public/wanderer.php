@@ -147,13 +147,18 @@ try {
 		// the old link behind, later taken for the sync's own). What the old link imported or pushed stays (ordinary data
 		// now, in Tripwire or on the Wanderer map) but is no longer the sync's.
 		// (on an error the lock goes with the request's database connection)
+		// Between a one-way direction and both ways on the same map, what the half that stays knows is kept (what an import
+		// link brought in stays the sync's, marked W and kept alive; what a push link sent stays Tripwire's own)
 		$fresh = !$sameMap || wanderer_direction($row) !== $direction;
+		$keep = $sameMap && $fresh && ($direction === 'both' || wanderer_direction($row) === 'both');
+		$keepImport = $keep && $direction !== 'push' && wanderer_direction($row) !== 'push';
+		$keepPush = $keep && $direction !== 'pull' && wanderer_direction($row) !== 'pull';
 		$locked = false;
 		if ($fresh) {
 			if (!wanderer_lock($mysql, $mask, 10)) wanderer_fail(409, 'A sync is running: try again in a few seconds');
 			$locked = true;
-			$mysql->prepare('DELETE FROM fork_wanderer_objects WHERE maskID = ?')->execute(array($mask));
-			$mysql->prepare('DELETE FROM fork_wanderer_pushed WHERE maskID = ?')->execute(array($mask));
+			if (!$keepImport) $mysql->prepare('DELETE FROM fork_wanderer_objects WHERE maskID = ?')->execute(array($mask));
+			if (!$keepPush) $mysql->prepare('DELETE FROM fork_wanderer_pushed WHERE maskID = ?')->execute(array($mask));
 		}
 		$mysql->prepare('INSERT INTO fork_wanderer_maps (maskID, baseUrl, mapSlug, direction, token, tokenHint, intervalMin, enabled, live, createdBy, updatedBy, updatedAt, nextRunAt, requestedAt)
 				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), NULL, IF(? = 1, UTC_TIMESTAMP(), NULL))

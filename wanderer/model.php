@@ -441,7 +441,8 @@ function wanderer_both_fields($kind, array $row, array $obj, array $fields, arra
         if (!$s) return $fields;
         if ($same($s['signatureID'], $st['sig'] ?? '')) $drop[] = 'sig';
         if (($st['type'] ?? null) === $s['type']) $drop[] = 'type';
-        if ((string) ($s['name'] ?? '') === (string) ($st['name'] ?? '')) $drop[] = 'name';
+        // (as the push sends it: Wanderer has Tripwire's name clipped, which is the same name)
+        if (wanderer_clip((string) ($s['name'] ?? ''), 100) === (string) ($st['name'] ?? '')) $drop[] = 'name';
     } else {
         return $fields;
     }

@@ -223,7 +223,8 @@ function wanderer_push_index(array $systems, array $signatures) {
  * A field Wanderer already has as Tripwire does is not written: an update with nothing left to write only takes the new
  * state as what was pushed ('rebase'). $opts['both'] (a link both ways, wanderer/both.php): what Wanderer has already is
  * linked without writing ('link'): it is either from Wanderer (the import brought it to Tripwire) or was there on both
- * sides before; from then on only changes go either way.
+ * sides before; from then on only changes go either way. $opts['protect'] (mapping keys => true): gone from Tripwire but
+ * not removed from Wanderer (wanderer_both_protect).
  */
 function wanderer_push_plan(array $desired, array $mapping, array $w, $now = null, array $opts = []) {
     $now = $now ?? time();
@@ -310,6 +311,9 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
         $there = $w[$list][$row['key']] ?? null;
         if (!$there && $row['kind'] === 'sig' && $sigsHeld && !$row['dismissed']) continue;   // (removed next time, if still there)
         if ($row['dismissed'] || !$there) { $actions[] = ['op' => 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row]; continue; }
+        // both ways: gone from Tripwire through Tripwire's own clean-up, not a pilot's delete: left on the map (the import
+        // brings it back; see wanderer_both_protect)
+        if (isset($opts['protect'][$mk])) continue;
         $actions[] = ['op' => 'delete', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row, 'wid' => $there['id'] ?: $row['wid']];
         if ($row['kind'] === 'conn') foreach (explode(':', $row['key']) as $s) $deleting[(int) $s] = ($deleting[(int) $s] ?? 0) + 1;
     }

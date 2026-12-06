@@ -97,6 +97,14 @@ function setConn(array &$F, $a, $b, array $values) {
     foreach ($F['connections'] as &$c) if (($c['solar_system_source'] === $a && $c['solar_system_target'] === $b) || ($c['solar_system_source'] === $b && $c['solar_system_target'] === $a)) { foreach ($values as $k => $v) $c[$k] = $v; }
     unset($c);
 }
+/** A pilot's delete, as Tripwire records it (the audit log; the sync tells it from Tripwire's own clean-up) */
+function pilotDeletes(PDO $db, $mask, $sid, $sys) {
+    try {
+        $db->prepare("INSERT INTO fork_audit_log (maskID, at, characterID, characterName, entity, action, systemID, subject, detail) VALUES (?, UTC_TIMESTAMP(), 990201, 'Scout', 'signature', 'delete', ?, ?, '{}')")
+            ->execute([$mask, $sys, $sid]);
+    } catch (Throwable $e) { /* no audit log: told apart by the time Tripwire's clean-up would remove it */ }
+    $db->prepare('DELETE FROM signatures WHERE maskID = ? AND signatureID = ? AND systemID = ?')->execute([$mask, $sid, $sys]);
+}
 function both(PDO $db, $mask, $reason = 'interval') {
     // the worker's run, with "now" a bit later each time (the import keeps what went missing for a while)
     return wanderer_both_mask($db, linkRow($db, $mask), $reason);
@@ -120,6 +128,8 @@ try {
     $h2 = $hole($pqr, $stu, 'H296', 'secondary');
     $site = $sig('mno777', HOME, 'data', 'Unsecured Frontier Enclave Relay');
     $own = sigRows($db, $mask);
+    $plain = function ($rows) { return array_map(function ($r) { unset($r['modifiedTime']); return $r; }, $rows); };
+    $sentLife = q($db, 'SELECT id, lifeLeft FROM signatures WHERE id IN (?, ?, ?)', [$pqr, $stu, $site]);
 
     $db->prepare('INSERT INTO fork_wanderer_maps (maskID, baseUrl, mapSlug, direction, token, tokenHint, intervalMin, enabled, live, updatedAt) VALUES (?, ?, ?, "both", ?, ?, 2, 1, 0, UTC_TIMESTAMP())')
         ->execute([$mask, 'https://wanderer.test', 'otherworld-chain', wanderer_seal($F['token']), '1234']);
@@ -138,7 +148,9 @@ try {
     check('the new hole is on the map', [wconn($F, J2, NEWJ)['wormhole_type'] ?? null, visible($F, NEWJ)], ['H296', true]);
     check("Wanderer's own holes and signatures came in", [twSig($db, $mask, 'ghi789')['name'] ?? null, twSig($db, $mask, 'def456') !== null, twSig($db, $mask, 'low111') !== null],
         ['Unsecured Perimeter Information Center', true, true]);
-    check("Tripwire's own rows untouched", array_values(array_filter(sigRows($db, $mask), function ($s) use ($own) { return in_array((int) $s['id'], array_map('intval', array_column($own, 'id')), true); })), $own);
+    check("Tripwire's own rows untouched", $plain(array_values(array_filter(sigRows($db, $mask), function ($s) use ($own) { return in_array((int) $s['id'], array_map('intval', array_column($own, 'id')), true); }))), $plain($own));
+    both($db, $mask);
+    check('what Tripwire sent is not kept alive by Wanderer listing it (it expires in Tripwire, then leaves the map)', q($db, 'SELECT id, lifeLeft FROM signatures WHERE id IN (?, ?, ?)', [$pqr, $stu, $site]), $sentLife);
     $sent = (int) q($db, 'SELECT COUNT(*) n FROM fork_wanderer_objects WHERE maskID = ? AND origin = "created"', [$mask])[0]['n'];
     check('imported: only what Tripwire lacked', $sent > 0 && $sent === $r['counts']['created'], true);
     $marks = wanderer_marks($db, $mask);
@@ -190,6 +202,18 @@ try {
     $r = both($db, $mask);
     check('and then quiet', [$writes, $r['counts']['updated'], $r['push']['updated']], [[], 0, 0]);
 
+    // ---- Tripwire's clean-up removes something from Wanderer (Wanderer was down, nothing kept it alive): not removed from
+    // the map, and back in Tripwire ----
+    $db->prepare('UPDATE fork_wanderer_objects SET expiresAt = ? WHERE maskID = ? AND kind = "whsig"')->execute([time() - 60, $mask]);
+    $db->prepare('DELETE FROM wormholes WHERE maskID = ? AND initialID = ?')->execute([$mask, twSig($db, $mask, 'mno345')['id']]);
+    $db->prepare('DELETE FROM signatures WHERE maskID = ? AND signatureID = ?')->execute([$mask, 'mno345']);
+    $writes = [];
+    both($db, $mask);
+    check("cleaned up in Tripwire: left on the map, back in Tripwire", [$writes, wsig($F, HOME, 'MNO-345') !== null, twSig($db, $mask, 'mno345') !== null], [[], true, true]);
+    $writes = [];
+    both($db, $mask);
+    check('and then quiet', $writes, []);
+
     // ---- removals both ways ----
     // removed in Wanderer: gone from Tripwire, not sent back
     setW($F, 'JKL-012', ['deleted' => true]);
@@ -197,7 +221,7 @@ try {
     for ($i = 0; $i < 2; $i++) both($db, $mask);
     check('removed in Wanderer: removed in Tripwire, not sent back', [twSig($db, $mask, 'jkl012'), $writes, wsig($F, HOME, 'JKL-012')], [null, [], null]);
     // removed in Tripwire: gone from Wanderer, not brought back (also what came from Wanderer: a site, a hole Tripwire sent)
-    $db->prepare('DELETE FROM signatures WHERE id = ?')->execute([twSig($db, $mask, 'ghi789')['id']]);
+    pilotDeletes($db, $mask, 'ghi789', HOME);
     $db->prepare('DELETE FROM wormholes WHERE id = ?')->execute([$h2]);
     $db->prepare('DELETE FROM signatures WHERE id IN (?, ?)')->execute([$pqr, $stu]);
     $r = both($db, $mask, 'change');
@@ -220,6 +244,22 @@ try {
 
     $db->prepare('UPDATE fork_wanderer_maps SET direction = "pull" WHERE maskID = ?')->execute([$mask]);
     check('switched to import: no both-ways run', wanderer_both_mask($db, linkRow($db, $mask))['busy'] ?? false, true);
+
+    // ---- an import link switched to both ways keeps what it imported (Mask Admin keeps the import's mappings) ----
+    $db->prepare('DELETE FROM fork_wanderer_objects WHERE maskID = ?')->execute([$mask]);
+    $db->prepare('DELETE FROM fork_wanderer_pushed WHERE maskID = ?')->execute([$mask]);
+    $db->prepare('UPDATE fork_wanderer_maps SET firstImportAt = NULL, lastCounts = NULL, plannedAt = NULL WHERE maskID = ?')->execute([$mask]);
+    check('import ok', wanderer_sync_mask($db, linkRow($db, $mask))['ok'], true);
+    $imported = q($db, 'SELECT kind, wandererKey, origin FROM fork_wanderer_objects WHERE maskID = ? ORDER BY kind, wandererKey', [$mask]);
+    $db->prepare('UPDATE fork_wanderer_maps SET direction = "both", firstImportAt = NULL, lastCounts = NULL, plannedAt = NULL WHERE maskID = ?')->execute([$mask]);
+    $writes = [];
+    check('then both ways: ok', both($db, $mask)['ok'], true);
+    check("what was imported stays the sync's (W marked)", q($db, 'SELECT kind, wandererKey, origin FROM fork_wanderer_objects WHERE maskID = ? ORDER BY kind, wandererKey', [$mask]), $imported);
+    $def = twSig($db, $mask, 'low111');
+    $db->prepare('UPDATE signatures SET lifeLeft = NOW() + INTERVAL 10 MINUTE WHERE id = ?')->execute([$def['id']]);
+    both($db, $mask);
+    check('and kept alive while Wanderer lists it', strtotime(twSig($db, $mask, 'low111')['lifeLeft']) > time() + 3600, true);
+    check('nothing of it sent back', array_values(array_filter($writes, function ($x) { return strpos($x, 'DELETE') === 0 || strpos($x, 'PUT') === 0; })), []);
 } finally {
     cleanup($db, $mask);
     wanderer_transport(null, true);
