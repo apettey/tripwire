@@ -50,8 +50,9 @@ No new tip: the existing Mask Admin > Wanderer tip leads to the same page, where
   in, and the push error is shown as the problem. What Tripwire changed and couldn't send stays Tripwire's: the import
   doesn't take Wanderer's older value over it (`wanderer_push_unsent`; a hole's also from its signatures, where its type
   comes from), and it goes out once Wanderer takes writes again.
-- What the push wrote and the import's snapshot lists is marked seen at once (`wanderer_both_seen`): a Wanderer user
-  removing it before the next run is a removal (it leaves Tripwire), not a write that never landed (written again).
+- After the import (`wanderer_both_seen`): what the push wrote and the import's snapshot lists is marked seen at once,
+  and what the import just brought in is linked for the push too. A Wanderer user removing either before the next run is
+  a removal (it leaves Tripwire), not a write that never landed or something new of Tripwire's (written back).
 - The push (also one way) sends a stable hole's life as the shortest Wanderer band that covers what Tripwire has left
   (48 / 24 / 16 / 4.5 h), not Wanderer's "normal" (24 h): Wanderer counts the band down and turns the hole EOL itself, so
   a hole with longer to live turned EOL early in Wanderer (and, both ways, came back to Tripwire as EOL). Both ways, only
@@ -68,7 +69,8 @@ No new tip: the existing Mask Admin > Wanderer tip leads to the same page, where
 - `wanderer_sync.worker.php`: a both-ways link runs on Wanderer events, on a change of the mask's chain and at the
   interval (also when live: time-based changes don't move the fingerprint); with writes left over, 10 s later; the
   heartbeat counts both-ways links.
-- Signature names are compared as the push sends them (clipped), so a name with extra spaces isn't written back.
+- Signature names are compared clipped (as the push sends them and the import takes them), so a name with extra spaces
+  isn't written back either way.
 - `public/wanderer.php` saves `both`; held removals and "Remove what the sync created" work as for an import link.
 - `app/js/fork/wanderer-sync.js` / `.css`: the third Direction, the both-ways form words, status rows "Sent to Wanderer"
   / "From Tripwire", "linked" counts; usage action `connected_both` (feature catalog).

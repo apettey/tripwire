@@ -13,13 +13,25 @@
 require_once(__DIR__ . '/push.php');
 
 /**
- * Both ways, the import's snapshot (read after the push wrote): what the push wrote and it lists is on the map, so marked
- * seen with its Wanderer id. Else a Wanderer user deleting it before the next run looked like a write that never landed,
- * and the push wrote it again (and the import kept it).
+ * Both ways, after the import, with its snapshot (read after the push wrote). What the push wrote and the snapshot lists
+ * is on the map: marked seen with its Wanderer id. What the import just brought into Tripwire (or linked) and the push has
+ * no row for: linked for the push too, as the push's 'link' would. Else a Wanderer user deleting either before the next
+ * push looked like a write that never landed or a new object of Tripwire's, and the push wrote it back (and the import
+ * kept it).
  */
 function wanderer_both_seen(PDO $db, $mask, array $snap) {
     $w = wanderer_push_index($snap['systems'], $snap['signatures']);
-    foreach (wanderer_push_mapping($db, $mask) as $r) {
+    if (!$w['systems']) return;
+    $mapping = wanderer_push_mapping($db, $mask);
+    [$sigs, $holes] = wanderer_push_tw_rows($db, $mask);
+    $desired = wanderer_push_desired($sigs, $holes, wanderer_push_hole_types(), time());
+    foreach (['conns' => 'conn', 'sigs' => 'sig'] as $list => $kind) {
+        foreach ($desired[$list] as $key => $obj) {
+            if (isset($mapping[$kind . ':' . $key]) || !isset($w[$list][$key])) continue;
+            wanderer_push_save($db, $mask, $kind, $key, ['origin' => 'adopted', 'seen' => 1, 'state' => $obj['state'], 'wandererID' => (string) ($w[$list][$key]['id'] ?? '')]);
+        }
+    }
+    foreach ($mapping as $r) {
         if ($r['seen'] || $r['dismissed']) continue;
         if ($r['kind'] === 'sys') {
             if (isset($w['systems'][(int) $r['key']])) wanderer_push_save($db, $mask, 'sys', $r['key'], ['seen' => 1, 'missing' => 0, 'missingSince' => null, 'attempts' => 0]);

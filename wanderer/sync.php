@@ -93,7 +93,6 @@ function wanderer_sync_mask(PDO $db, array $row, $reason = 'interval', ?array $p
         $name = $row['mapName'];
         if ($name === '') $name = wanderer_fetch_name($row['baseUrl'], $row['mapSlug'], $token) ?? $row['mapSlug'];
         $model = wanderer_model($snap['systems'], $snap['signatures'], $snap['structures'], $name);
-        if ($push !== null) wanderer_both_seen($db, $mask, $snap);
         $mapping = wanderer_mapping($db, $mask);
         if ($snap['structures'] === null) {
             // not read this time: leave the structures as they are (an empty list would remove them)
@@ -105,6 +104,7 @@ function wanderer_sync_mask(PDO $db, array $row, $reason = 'interval', ?array $p
         $actions = wanderer_plan($model, $mapping, $tw, ['approve' => $approve, 'both' => $push !== null, 'sent' => $sent, 'unsent' => $push['unsent'] ?? []]);
         $quiet = $row['firstImportAt'] === null;
         $counts = wanderer_apply($db, $mask, $actions, $quiet, $name);
+        if ($push !== null) wanderer_both_seen($db, $mask, $snap);
         // what Wanderer still lists doesn't expire in Tripwire meanwhile (not on a snapshot without systems: nothing listed).
         // Both ways, not what the push created: Tripwire's own holes and signatures expire in Tripwire as usual, and the
         // push then removes them from Wanderer (kept alive because Wanderer lists what Tripwire sent, they would never

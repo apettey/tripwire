@@ -344,6 +344,30 @@ try {
     $writes = [];
     for ($i = 0; $i < 3; $i++) both($db, $mask);
     check('sent, then removed in Wanderer at once: removed in Tripwire, not sent again', [twSig($db, $mask, 'qqq333'), $writes, wsig($F, HOME, 'QQQ-333')], [null, [], null]);
+    // added in Wanderer with a name Tripwire clips (extra spaces): comes in clipped, not written back to Wanderer
+    $zzz = $F['signatures'][4];
+    $zzz = array_merge($zzz, ['id' => '51000000-0000-4000-8000-000000000099', 'eve_id' => 'ZZZ-999', 'name' => 'Added  in   Wanderer', 'deleted' => false]);
+    $F['signatures'][] = $zzz;
+    both($db, $mask, 'event');
+    $writes = [];
+    both($db, $mask, 'change');
+    check('added in Wanderer with extra spaces: in Tripwire clipped, Wanderer left as it is', [twSig($db, $mask, 'zzz999')['name'] ?? null, $writes, wsig($F, HOME, 'ZZZ-999')['name']],
+        ['Added in Wanderer', [], 'Added  in   Wanderer']);
+    setW($F, 'ZZZ-999', ['name' => 'Renamed  in   Wanderer']);   // (linked both ways now)
+    both($db, $mask, 'event');
+    $writes = [];
+    both($db, $mask, 'change');
+    check('renamed in Wanderer with extra spaces: in Tripwire clipped, not written back', [twSig($db, $mask, 'zzz999')['name'] ?? null, $writes, wsig($F, HOME, 'ZZZ-999')['name']],
+        ['Renamed in Wanderer', [], 'Renamed  in   Wanderer']);
+    // added in Wanderer, then removed there before the next run: removed in Tripwire, not sent back (the push, which
+    // runs first, never saw it on the map)
+    $F['signatures'][] = array_merge($zzz, ['id' => '51000000-0000-4000-8000-000000000098', 'eve_id' => 'YYY-998', 'name' => 'Gone again']);
+    both($db, $mask, 'event');
+    check('(came in)', twSig($db, $mask, 'yyy998') !== null, true);
+    setW($F, 'YYY-998', ['deleted' => true]);
+    $writes = [];
+    for ($i = 0; $i < 3; $i++) both($db, $mask);
+    check('came in, then removed in Wanderer at once: removed in Tripwire, not sent back', [twSig($db, $mask, 'yyy998'), $writes, wsig($F, HOME, 'YYY-998')], [null, [], null]);
     // removed in Tripwire: gone from Wanderer, not brought back (also what came from Wanderer: a site, a hole Tripwire sent)
     pilotDeletes($db, $mask, 'ghi789', HOME);
     $db->prepare('DELETE FROM wormholes WHERE id = ?')->execute([$h2]);

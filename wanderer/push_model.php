@@ -333,6 +333,9 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
             // Wanderer has it already (the import brought it from there, or someone set it there too): nothing to write
             $write = array_values(array_filter($fields, function ($k) use ($obj, $there, $row, $both, $kind) {
                 if (wanderer_push_same($obj['state'][$k], $there['have'][$k] ?? null)) return false;
+                // a name Wanderer has with extra spaces or over the length is what Tripwire has, as the import clips it
+                if (($k === 'name' || $k === 'description') && is_string($there['have'][$k] ?? null)
+                    && wanderer_push_same($obj['state'][$k], wanderer_clip($there['have'][$k], 100))) return false;
                 // both ways, a hole the push didn't create lives as long as Wanderer says (the import keeps it alive while
                 // Wanderer lists it): a stable band isn't sent over Wanderer's stable band, else each keep-alive raised
                 // it again and Wanderer's count down to EOL never ended (only stable <-> critical goes out)
