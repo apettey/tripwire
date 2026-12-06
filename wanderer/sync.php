@@ -94,6 +94,7 @@ function wanderer_sync_mask(PDO $db, array $row, $reason = 'interval', ?array $p
         if ($name === '') $name = wanderer_fetch_name($row['baseUrl'], $row['mapSlug'], $token) ?? $row['mapSlug'];
         $model = wanderer_model($snap['systems'], $snap['signatures'], $snap['structures'], $name);
         $mapping = wanderer_mapping($db, $mask);
+        if (!empty($push['first'])) wanderer_both_seed($db, $mask, $snap, $mapping);
         if ($snap['structures'] === null) {
             // not read this time: leave the structures as they are (an empty list would remove them)
             foreach ($mapping as $k => $m) if ($m['kind'] === 'structure') { $model['structures'][$m['key']] = ['key' => $m['key'], 'systemID' => 0, 'state' => $m['state'] ?? []]; }

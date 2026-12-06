@@ -15,20 +15,18 @@ require_once(__DIR__ . '/push.php');
 /**
  * Both ways, what the push must not write as new: objects the import brought in or linked, still in the form it got them
  * from Wanderer (the same signature IDs), that Wanderer no longer lists (wanderer_push_plan checks that) while the import
- * already sees them missing, or on the push's first look at a link whose import half was kept (switched from an import
- * link): a Wanderer user removed them, and the import removes them from Tripwire in its own time. A pilot's change in
- * Tripwire (another signature ID, a side scanned) is another form: written as usual; so is an object Wanderer still lists
- * under another key (a far side a pilot moved: wanderer_both_seed takes the old key over). $desired:
- * wanderer_push_desired(); $sigs: its Tripwire signature rows; $w: wanderer_push_index(); $first: the push had no rows
- * yet. Returns ["kind:key" => true].
+ * sees them missing (a hole whose connection Wanderer removed, around a switch from an import link): a Wanderer user
+ * removed them, and the import removes them from Tripwire in its own time. A pilot's change in Tripwire (another
+ * signature ID, a side scanned) is another form: written as usual. $desired: wanderer_push_desired(); $sigs: its
+ * Tripwire signature rows; $w: wanderer_push_index(). Returns ["kind:key" => true].
  */
-function wanderer_both_gone(PDO $db, $mask, array $desired, array $sigs, array $w, $first) {
+function wanderer_both_gone(PDO $db, $mask, array $desired, array $sigs, array $w) {
     $code = function ($id) use ($sigs) { return isset($sigs[$id]) ? wanderer_sig_id($sigs[$id]['signatureID']) : null; };
     $listed = [];
     foreach (['conns', 'sigs'] as $list) foreach ($w[$list] as $there) $listed[(string) ($there['id'] ?? '')] = true;
     $sigForm = $holeForm = [];   // Tripwire id => true, when in the import's form and to be held back
     foreach (wanderer_mapping($db, $mask) as $m) {
-        if ($m['dismissed'] || !$m['ids'] || !($first || $m['missing'] > 0) || isset($listed[(string) $m['key']])) continue;
+        if ($m['dismissed'] || !$m['ids'] || $m['missing'] <= 0 || isset($listed[(string) $m['key']])) continue;
         $st = $m['state'] ?? [];
         if ($m['kind'] === 'sig' || $m['kind'] === 'whsig') {
             $id = (int) ($m['ids'][$m['kind'] === 'sig' ? 0 : 1] ?? 0);
@@ -51,29 +49,44 @@ function wanderer_both_gone(PDO $db, $mask, array $desired, array $sigs, array $
 }
 
 /**
- * Both ways, the push's first look at a link whose import half was kept (switched from an import link): the push takes
- * over what the import knows of the map, under the keys Wanderer has them by (the import's objects and a hole's two
- * signatures, as $snap lists them). A key Tripwire's chain has too is linked as the push's 'link' would; one it no longer
- * has (a pilot gave the signature another ID, moved a far side, while the link was import-only) is the old form, which
- * the push then removes as its new form goes out (else both stayed: Wanderer kept the old, the import took the new for
- * another object). What Wanderer no longer lists isn't taken over (wanderer_both_gone). $w: wanderer_push_index($snap).
+ * Both ways, the first run of a link whose import half was kept (switched from an import link), before the import
+ * applies: the push takes over the import's view of the map, as the import last recorded it (not as Wanderer has it now:
+ * what changed in Wanderer since comes in through this run's import, which runs first). A row, seen, under the key the
+ * recorded form has on the map: a signature (its system from Tripwire), a hole's connection (listed in $snap) and its two
+ * sides. A key Tripwire's chain has too is linked as the push's 'link' would; a key it no longer has (a pilot gave the
+ * signature another ID or moved a far side while the link was import-only) is the old form, which the push removes as
+ * the new one goes out; a key Wanderer no longer lists (removed there) is missed and left alone, as on any both-ways
+ * link. $mapping: the import's (wanderer_mapping) before this run.
  */
-function wanderer_both_seed(PDO $db, $mask, array $snap, array $w, array $desired) {
-    $ids = [];   // Wanderer ids the import has
-    $model = null;
-    foreach (wanderer_mapping($db, $mask) as $m) {
-        if ($m['dismissed'] || !in_array($m['kind'], ['hole', 'sig', 'whsig'], true)) continue;
-        $ids[(string) $m['key']] = true;
-        if ($m['kind'] !== 'hole') continue;
-        $model = $model ?? wanderer_model($snap['systems'], $snap['signatures'], null);
-        foreach ($model['holes'][(string) $m['key']]['sigKeys'] ?? [] as $sk) if ($sk !== null) $ids[(string) $sk] = true;
-    }
-    if (!$ids) return;
-    foreach (['conns' => 'conn', 'sigs' => 'sig'] as $list => $kind) {
-        foreach ($w[$list] as $key => $there) {
-            if (!isset($ids[(string) ($there['id'] ?? '')])) continue;
-            wanderer_push_save($db, $mask, $kind, $key, ['origin' => 'adopted', 'seen' => 1, 'wandererID' => (string) $there['id'],
-                'state' => $desired[$list][$key]['state'] ?? []]);
+function wanderer_both_seed(PDO $db, $mask, array $snap, array $mapping) {
+    $w = wanderer_push_index($snap['systems'], $snap['signatures']);
+    if (!$w['systems']) return;
+    [$sigs, $holes] = wanderer_push_tw_rows($db, $mask);
+    $desired = wanderer_push_desired($sigs, $holes, wanderer_push_hole_types(), time());
+    $conns = [];
+    foreach ($w['conns'] as $key => $c) $conns[(string) $c['id']] = [$key, (int) $c['source'], (int) $c['target']];
+    $save = function ($kind, $key, $wid) use ($db, $mask, $desired, $w) {
+        $list = $kind === 'conn' ? 'conns' : 'sigs';
+        $state = $desired[$list][$key]['state'] ?? [];
+        // which system a hole's signature leads to as Wanderer has it: a far side a pilot moved goes out (Wanderer removes
+        // a signature's back-linked partner with it: the near side, still linked to the old far side, would go too)
+        if ($kind === 'sig' && $state && isset($w['sigs'][$key])) $state['linked_system_id'] = $w['sigs'][$key]['have']['linked_system_id'] ?? null;
+        wanderer_push_save($db, $mask, $kind, $key, ['origin' => 'adopted', 'seen' => 1, 'wandererID' => (string) $wid, 'state' => $state]);
+    };
+    foreach ($mapping as $m) {
+        if ($m['dismissed'] || !$m['ids']) continue;
+        $st = $m['state'] ?? [];
+        if ($m['kind'] === 'sig' || $m['kind'] === 'whsig') {
+            $sig = $sigs[(int) ($m['ids'][$m['kind'] === 'sig' ? 0 : 1] ?? 0)] ?? null;
+            $code = wanderer_sig_id($st['sig'] ?? '');
+            if ($sig && $code !== null && wanderer_push_real_system((int) $sig['systemID'])) $save('sig', (int) $sig['systemID'] . ':' . $code, $m['key']);
+        } elseif ($m['kind'] === 'hole' && isset($conns[(string) $m['key']])) {
+            [$key, $a, $b] = $conns[(string) $m['key']];
+            $save('conn', $key, $m['key']);
+            foreach ([[$a, 'sigA'], [$b, 'sigB']] as [$sys, $f]) {
+                $code = wanderer_sig_id($st[$f] ?? '');
+                if ($code !== null) $save('sig', $sys . ':' . $code, '');
+            }
         }
     }
 }
@@ -196,6 +209,14 @@ function wanderer_both_mask(PDO $db, array $row, $reason = 'interval') {
         if ($fresh['requestedAt'] !== null) {
             $db->prepare('UPDATE fork_wanderer_maps SET requestedAt = NULL WHERE maskID = ?')->execute([$mask]);
             $fresh['requestedAt'] = null;
+        }
+        // switched from an import link: the import runs first (taking over its view of the map for the push, then bringing
+        // in what changed in Wanderer since), so the push starts from what both have now (wanderer_both_seed)
+        if (!wanderer_push_mapping($db, $mask) && wanderer_mapping($db, $mask)) {
+            $none = ['created' => 0, 'adopted' => 0, 'updated' => 0, 'removed' => 0, 'dismissed' => 0, 'errors' => 0, 'pending' => 0, 'byKind' => []];
+            $r = wanderer_sync_mask($db, $fresh, $reason, ['first' => true, 'counts' => $none, 'problem' => '', 'unsent' => []]);
+            if (!$r['ok']) return $r;
+            $fresh = wanderer_map_row($db, $mask);
         }
         $p = wanderer_push_run($db, $fresh, ['both' => true]);
         // Wanderer answered a write with an error (it may do so for one object every time): the import still runs,

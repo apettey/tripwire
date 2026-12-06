@@ -471,6 +471,26 @@ try {
         [wsig($F, HOME, 'SIT-101') !== null, wsig($F, HOME, 'SIT-100'), wconn($F, HOME, NEWJ) !== null, wconn($F, HOME, J2), wsig($F, NEWJ, 'XYZ-789') !== null, wsig($F, J2, 'XYZ-789')],
         [true, null, true, null, true, null]);
     check('and no copies in Tripwire', $countOf(), $before);
+    check("the hole's near side stays on the map", wsig($F, HOME, 'ABC-123') !== null, true);
+
+    // ---- on an import link Wanderer users rename a site, add a hole's far side and remove a hole's side, and it goes
+    // both ways before the import has seen it: all three come in, none is undone on the map ----
+    $db->prepare('UPDATE fork_wanderer_maps SET direction = "pull" WHERE maskID = ?')->execute([$mask]);
+    $db->prepare('DELETE FROM fork_wanderer_pushed WHERE maskID = ?')->execute([$mask]);
+    $F['signatures'][] = array_merge($zzz, ['id' => '51000000-0000-4000-8000-000000000096', 'eve_id' => 'REN-100', 'name' => 'To be renamed']);
+    wanderer_sync_mask($db, linkRow($db, $mask));
+    $low = twSig($db, $mask, 'low111');
+    $lowFar = (int) q($db, 'SELECT IF(initialID = ?, secondaryID, initialID) far FROM wormholes WHERE maskID = ? AND ? IN (initialID, secondaryID)', [$low['id'], $mask, $low['id']])[0]['far'];
+    $lowFarSys = (int) q($db, 'SELECT systemID FROM signatures WHERE id = ?', [$lowFar])[0]['systemID'];
+    check('(the site is in Tripwire, the hole has a side with no ID there)', [twSig($db, $mask, 'ren100') !== null, wsig($F, $lowFarSys, 'QQQ-111') !== null], [true, true]);
+    setW($F, 'REN-100', ['eve_id' => 'REN-101']);                       // renamed in Wanderer
+    setW($F, 'QQQ-111', ['deleted' => true]);                           // a hole's side removed in Wanderer (the connection stays)
+    $db->prepare('UPDATE fork_wanderer_maps SET direction = "both" WHERE maskID = ?')->execute([$mask]);
+    $writes = [];
+    for ($i = 0; $i < 3; $i++) both($db, $mask, 'event');
+    check('Wanderer changes made just before the switch: nothing written back',
+        [$writes, wsig($F, HOME, 'REN-101') !== null, wsig($F, HOME, 'REN-100'), wsig($F, $lowFarSys, 'QQQ-111')], [[], true, null, null]);
+    check('and the rename came in', [twSig($db, $mask, 'ren101') !== null, twSig($db, $mask, 'ren100')], [true, null]);
 } finally {
     cleanup($db, $mask);
     wanderer_transport(null, true);

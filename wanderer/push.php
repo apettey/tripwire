@@ -288,14 +288,7 @@ function wanderer_push_run(PDO $db, array $row, array $opts = []) {
     if ($name === '') $name = wanderer_fetch_name($row['baseUrl'], $row['mapSlug'], $token) ?? $row['mapSlug'];
     $w = wanderer_push_index($snap['systems'], $snap['signatures']);
     $mapping = wanderer_push_mapping($db, $mask);
-    if (!empty($opts['both'])) {
-        $first = !$mapping;
-        if ($first) {
-            wanderer_both_seed($db, $mask, $snap, $w, $desired);
-            $mapping = wanderer_push_mapping($db, $mask);
-        }
-        $opts['gone'] = wanderer_both_gone($db, $mask, $desired, $sigs, $w, $first);
-    }
+    if (!empty($opts['both'])) $opts['gone'] = wanderer_both_gone($db, $mask, $desired, $sigs, $w);
     if (!empty($opts['both'])) $opts['protect'] = wanderer_both_protect($db, $row, $desired, $mapping, $w);
     $actions = wanderer_push_plan($desired, $mapping, $w, time(), $opts);
     $held = $actions && $actions[0]['op'] === 'hold';
