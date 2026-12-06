@@ -122,6 +122,13 @@ check('clean: addresses and the token go', wanderer_alert_clean("Connection fail
     'Connection failed ([address] Bearer [token] [token]');
 check('clean: host names go too', [wanderer_alert_clean("Can't find the server wanderer.example.com"), wanderer_alert_clean('Connection failed (Could not resolve host: map.corp.test)'),
     wanderer_alert_clean('Connection refused by wanderer-mock:8080')], ["Can't find the server [address]", 'Connection failed (Could not resolve host: [address])', 'Connection refused by [address]']);
+check('clean: IP addresses and the link\'s own host go', [
+        wanderer_alert_clean('Connection failed (Failed to connect to 203.0.113.5 port 8443: refused)'),
+        wanderer_alert_clean('x 10.0.0.5:4000 and 2001:db8::1 at 12:30:45'),
+        wanderer_alert_clean("Can't find the server wanderer; Wanderer returned 401", null, 'wanderer'),
+        wanderer_alert_clean('Failed to connect to my-host port 4000', null, 'my-host')],
+    ['Connection failed (Failed to connect to [address] port 8443: refused)', 'x [address] and [address] at 12:30:45',
+        "Can't find the server [address]; Wanderer returned 401", 'Failed to connect to [address] port 4000']);
 check('clean: plain words stay', wanderer_alert_clean('Token rejected: check the Map API token (401)'), 'Token rejected: check the Map API token (401)');
 check('duration', [wanderer_duration_text(30), wanderer_duration_text(25 * 60), wanderer_duration_text(3 * 3600 + 600), wanderer_duration_text(3 * 86400 + 7200)], ['1 min', '25 min', '3 h 10 min', '3 days 2 h']);
 check('direction words', [wanderer_direction_words('pull'), wanderer_direction_words('push'), wanderer_direction_words('both')], ['Wanderer -> Tripwire', 'Tripwire -> Wanderer', 'both ways']);
@@ -299,6 +306,17 @@ try {
     // a failed run then: the same outage (no second alert); then a clean run: the recovery, from the first half problem
     wanderer_history_failed($db, $half, 'import', 'Wanderer answered 500');
     check('half problems then a failed run: the same outage', count(outbox($db, WA_MASK)) - $before, 1);
+    // an outage of half problems and one failed run says "has problems", not "N failed runs"
+    $mixed = add_link($db, WA_MASK, 'hotel-chain', 'both');
+    wanderer_history_succeeded($db, $mixed, [['send', 'Sending to Wanderer: Wanderer answered 403']]);
+    wanderer_history_succeeded($db, $mixed, [['send', 'Sending to Wanderer: Wanderer answered 403']]);
+    age($db, $mixed, 600);
+    $db->prepare('UPDATE fork_wanderer_maps SET failures = 1 WHERE linkID = ?')->execute([$mixed]);   // (as wanderer_record_failure)
+    wanderer_history_failed($db, $mixed, 'import', 'Wanderer answered 500');
+    $out = outbox($db, WA_MASK);
+    $data = json_decode(end($out)['data'] ?? '{}', true);
+    check('mixed outage: "has problems"', [end($out)['kind'], $data['runs'], $data['partial']], ['wandererDown', 3, true]);
+    $before++;
     wanderer_history_succeeded($db, $half, []);
     $out = outbox($db, WA_MASK);
     $data = json_decode(end($out)['data'] ?? '{}', true);
