@@ -438,6 +438,19 @@ try {
     $writes = [];
     for ($i = 0; $i < 3; $i++) both($db, $mask);
     check('switched to both ways: the removal stands (not written back, gone from Tripwire)', [$writes, wsig($F, HOME, 'ZZZ-999'), twSig($db, $mask, 'zzz999')], [[], null, null]);
+
+    // ---- on an import link a pilot scans a hole's far side Wanderer has no signature for, then it goes both ways: sent ----
+    $db->prepare('UPDATE fork_wanderer_maps SET direction = "pull" WHERE maskID = ?')->execute([$mask]);
+    $db->prepare('DELETE FROM fork_wanderer_pushed WHERE maskID = ?')->execute([$mask]);
+    $lowID = (int) twSig($db, $mask, 'low111')['id'];
+    $far = (int) q($db, 'SELECT IF(initialID = ?, secondaryID, initialID) far FROM wormholes WHERE maskID = ? AND ? IN (initialID, secondaryID)', [$lowID, $mask, $lowID])[0]['far'];
+    $farSys = (int) q($db, 'SELECT systemID FROM signatures WHERE id = ?', [$far])[0]['systemID'];
+    check('(the far side has no signature on the map)', wsig($F, $farSys, 'QQQ-111'), null);
+    wanderer_sync_mask($db, linkRow($db, $mask));
+    $db->prepare('UPDATE signatures SET signatureID = "qqq111" WHERE id = ?')->execute([$far]);
+    $db->prepare('UPDATE fork_wanderer_maps SET direction = "both" WHERE maskID = ?')->execute([$mask]);
+    for ($i = 0; $i < 2; $i++) both($db, $mask, 'change');
+    check("scanned in Tripwire on an import link, then both ways: sent", wsig($F, $farSys, 'QQQ-111') !== null, true);
 } finally {
     cleanup($db, $mask);
     wanderer_transport(null, true);

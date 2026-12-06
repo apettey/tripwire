@@ -13,27 +13,37 @@
 require_once(__DIR__ . '/push.php');
 
 /**
- * Both ways, the push's first look at a link whose import half is kept (switched from an import link): what the import
- * brought in or linked is linked for the push too, as seen on the map. Else the push took what Wanderer users removed
- * meanwhile (the import still holding it: missing once, or a held removal) for something new of Tripwire's and wrote it
- * back. Only when the push has no rows yet. $desired: wanderer_push_desired().
+ * Both ways, what the push must not write as new: objects the import brought in or linked, still in the form it got them
+ * from Wanderer (the same signature IDs), that Wanderer no longer lists (wanderer_push_plan checks that) while the import
+ * already sees them missing, or on the push's first look at a link whose import half was kept (switched from an import
+ * link): a Wanderer user removed them, and the import removes them from Tripwire in its own time. A pilot's change in
+ * Tripwire (another signature ID, a side scanned) is another form: written as usual. $desired: wanderer_push_desired();
+ * $sigs: its Tripwire signature rows; $first: the push has no rows yet. Returns ["kind:key" => true].
  */
-function wanderer_both_seed(PDO $db, $mask, array $desired) {
-    $holes = $sigs = [];
+function wanderer_both_gone(PDO $db, $mask, array $desired, array $sigs, $first) {
+    $code = function ($id) use ($sigs) { return isset($sigs[$id]) ? wanderer_sig_id($sigs[$id]['signatureID']) : null; };
+    $sigForm = $holeForm = [];   // Tripwire id => true, when in the import's form and to be held back
     foreach (wanderer_mapping($db, $mask) as $m) {
-        if ($m['dismissed'] || !$m['ids']) continue;
-        if ($m['kind'] === 'sig') { $sigs[$m['ids'][0]] = true; continue; }
-        if ($m['kind'] !== 'hole' && $m['kind'] !== 'whsig') continue;
-        $holes[$m['ids'][0]] = true;
-        foreach (array_slice($m['ids'], 1) as $id) if ($id > 0) $sigs[$id] = true;
+        if ($m['dismissed'] || !$m['ids'] || !($first || $m['missing'] > 0)) continue;
+        $st = $m['state'] ?? [];
+        if ($m['kind'] === 'sig' || $m['kind'] === 'whsig') {
+            $id = (int) ($m['ids'][$m['kind'] === 'sig' ? 0 : 1] ?? 0);
+            if ($id > 0 && ($st['sig'] ?? null) !== null && $code($id) === strtolower((string) $st['sig'])) $sigForm[$id] = true;
+        } elseif ($m['kind'] === 'hole') {
+            $same = true;
+            foreach ([1 => 'sigA', 2 => 'sigB'] as $i => $f) {
+                $id = (int) ($m['ids'][$i] ?? 0);
+                $mine = $id > 0 ? $code($id) : null;
+                $theirs = ($st[$f] ?? null) === null ? null : strtolower((string) $st[$f]);
+                if ($mine !== $theirs) $same = false;
+                elseif ($id > 0 && $mine !== null) $sigForm[$id] = true;
+            }
+            if ($same) $holeForm[(int) $m['ids'][0]] = true;
+        }
     }
-    if (!$holes && !$sigs) return;
-    foreach ($desired['tw'] as $mk => [$kind, $id]) {
-        if (!isset(($kind === 'hole' ? $holes : $sigs)[$id])) continue;
-        [$pk, $key] = explode(':', $mk, 2);
-        $obj = $desired[$pk === 'conn' ? 'conns' : 'sigs'][$key];
-        wanderer_push_save($db, $mask, $pk, $key, ['origin' => 'adopted', 'seen' => 1, 'state' => $obj['state']]);
-    }
+    $out = [];
+    foreach ($desired['tw'] as $mk => [$kind, $id]) if (isset(($kind === 'hole' ? $holeForm : $sigForm)[$id])) $out[$mk] = true;
+    return $out;
 }
 
 /**

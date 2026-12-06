@@ -67,9 +67,10 @@ No new tip: the existing Mask Admin > Wanderer tip leads to the same page, where
   signature ID (a pilot scans in Tripwire, a Wanderer user jumps it).
 - "Sync now" is cleared as soon as a both-ways run starts, also one that fails.
 - Switching between a one-way direction and both ways on the same map keeps the staying half's mappings (what an import
-  link brought in stays the sync's: W marked, kept alive). From an import link, the push's first look links what the
-  import has as on the map (`wanderer_both_seed`), so what Wanderer users removed meanwhile (the import still holding it)
-  isn't written back.
+  link brought in stays the sync's: W marked, kept alive). What the import has, in the form it got from Wanderer, and
+  Wanderer no longer lists, is not written back by the push while the import already sees it missing or on the push's
+  first look after a switch (`wanderer_both_gone`): a Wanderer user removed it, and the import removes it from Tripwire.
+  What a pilot changed in Tripwire meanwhile (another signature ID, a side scanned) goes out.
 - W marks only on what came from Wanderer.
 - `wanderer_sync.worker.php`: a both-ways link runs on Wanderer events, on a change of the mask's chain and at the
   interval (also when live: time-based changes don't move the fingerprint); with writes left over, 10 s later; the

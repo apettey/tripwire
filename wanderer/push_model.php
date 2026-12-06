@@ -283,7 +283,8 @@ function wanderer_push_index(array $systems, array $signatures) {
  * state as what was pushed ('rebase'). $opts['both'] (a link both ways, wanderer/both.php): what Wanderer has already is
  * linked without writing ('link'): it is either from Wanderer (the import brought it to Tripwire) or was there on both
  * sides before; from then on only changes go either way. $opts['protect'] (mapping keys => true): gone from Tripwire but
- * not removed from Wanderer (wanderer_both_protect).
+ * not removed from Wanderer (wanderer_both_protect). $opts['gone'] (mapping keys => true): not on the map, not written as
+ * new (wanderer_both_gone).
  */
 function wanderer_push_plan(array $desired, array $mapping, array $w, $now = null, array $opts = []) {
     $now = $now ?? time();
@@ -327,6 +328,8 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
                 else $holding[$obj['systemID']] = true;
                 continue;
             }
+            // both ways: removed in Wanderer, still the import's (wanderer_both_gone): not written back
+            if (!$row && !$there && isset($opts['gone'][$mk])) continue;
             if (!$row) {
                 $actions[] = ['op' => $there ? ($both ? 'link' : 'adopt') : 'create', 'kind' => $kind, 'key' => $key, 'obj' => $obj, 'wid' => $wid, 'have' => $there['have'] ?? []];
                 $stand();
