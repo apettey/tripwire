@@ -1,6 +1,15 @@
 {
   "features": [
     {
+      "pr": 211,
+      "date": "2026-12-06",
+      "title": "Wanderer sync: several maps per mask",
+      "description": "Sharing a chain with allies who map in their own Wanderer? A mask admin can now link up to 5 Wanderer maps: Mask Admin > Wanderer > Add a map... Each map has its own direction (import, send, or both ways), status and buttons.\n\nWhat one map brings in goes out to the maps Tripwire sends to, and a hole stays while any linked map still has it. With several maps the W marks read W1, W2...; hover one to see which map it came from.",
+      "images": [
+        { "src": "whats-new/img/pr-211-wanderer-multi-map.png", "caption": "Mask Admin > Wanderer with two linked maps, W1 and W2" }
+      ]
+    },
+    {
       "pr": 208,
       "date": "2026-12-06",
       "title": "Wanderer sync both ways",
