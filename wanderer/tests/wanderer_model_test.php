@@ -368,6 +368,179 @@ check('site became hole: adopt then forget', [in_array('adopt:hole:c-new', $got,
 $adopt = array_values(array_filter($plan, function ($a) { return $a['op'] === 'adopt'; }))[0];
 check('adopt keeps origin created', $adopt['target']['origin'] ?? null, 'created');
 
+// ---- unlinked signatures (Wanderer pilots seldom link a signature to its connection): no duplicate holes ----
+// Home (31002238) with holes to X (31000376) and Y (31000007); Z (31000100) on the map with no connection
+$H = 31002238; $X = 31000376; $Y = 31000007; $Z = 31000100;
+$usnap = function (array $conns, array $sigs) use ($H, $X, $Y, $Z) {
+    $systems = [];
+    foreach ([$H, $X, $Y, $Z] as $i => $id) $systems[] = ['solar_system_id' => $id, 'original_name' => 'S' . $i, 'status' => 0, 'visible' => true];
+    $c = [];
+    foreach ($conns as $id => [$a, $b]) $c[] = ['id' => $id, 'solar_system_source' => $a, 'solar_system_target' => $b, 'type' => 0, 'time_status' => 0,
+        'mass_status' => 0, 'ship_size_type' => 2, 'inserted_at' => '2026-12-06T10:00:00.000000Z', 'updated_at' => '2026-12-06T10:00:00.000000Z'];
+    $s = [];
+    foreach ($sigs as $id => $sig) $s[] = $sig + ['id' => $id, 'kind' => 'Cosmic Signature', 'group' => 'Wormhole', 'type' => null, 'linked_system_id' => null,
+        'inserted_at' => '2026-12-06T10:00:00.000000Z', 'updated_at' => '2026-12-06T10:00:00.000000Z'];
+    return wanderer_model(['data' => ['systems' => $systems, 'connections' => $c]], ['data' => $s], null, 'Test');
+};
+$why = function ($model) { return array_map(function ($d) { return $d['why']; }, $model['dropped']); };
+$uops = function ($plan) { return array_map(function ($a) { return $a['op'] . ':' . $a['kind'] . ':' . $a['key']; }, $plan); };
+$noTw = ['sigs' => [], 'holes' => [], 'notes' => [], 'structures' => []];
+// What the apply would leave: every create in Tripwire and in the mapping (origin created)
+$simulate = function (array $model, array $plan) {
+    $tw = ['sigs' => [], 'holes' => [], 'notes' => [], 'structures' => []];
+    $mapping = [];
+    $n = 1000;
+    foreach ($plan as $a) {
+        if ($a['op'] !== 'create') continue;
+        $o = $a['obj'];
+        $st = $o['state'];
+        if ($a['kind'] === 'hole' || $a['kind'] === 'whsig') {
+            [$sa, $sysA, $sb, $sysB] = $a['kind'] === 'hole' ? [$st['sigA'], $o['a'], $st['sigB'], $o['b']] : [$st['sig'], $o['systemID'], null, $st['dest']];
+            $tw['holes'][$n] = ['id' => $n, 'initialID' => $n + 1, 'secondaryID' => $n + 2, 'type' => $st['type'], 'parent' => $st['parent'], 'life' => $st['life'], 'mass' => $st['mass']];
+            $tw['sigs'][$n + 1] = ['id' => $n + 1, 'signatureID' => $sa, 'systemID' => $sysA, 'type' => 'wormhole'];
+            $tw['sigs'][$n + 2] = ['id' => $n + 2, 'signatureID' => $sb, 'systemID' => $sysB, 'type' => 'wormhole'];
+            $ids = [$n, $n + 1, $n + 2];
+        } elseif ($a['kind'] === 'sig') {
+            $tw['sigs'][$n] = ['id' => $n, 'signatureID' => $st['sig'], 'systemID' => $o['systemID'], 'type' => $st['type']];
+            $ids = [$n];
+        } else continue;
+        $mapping[$a['kind'] . ':' . $a['key']] = ['kind' => $a['kind'], 'key' => (string) $a['key'], 'ids' => $ids, 'origin' => 'created', 'quiet' => false, 'dismissed' => false, 'state' => $st];
+        $n += 10;
+    }
+    return [$tw, $mapping];
+};
+
+// Paired 1:1: X has one blank side (the hole from Home) and one unlinked wormhole signature: it is that side
+$um = $usnap(['cHX' => [$H, $X]], ['sX1' => ['solar_system_id' => $X, 'eve_id' => 'AAA-111', 'type' => 'K162']]);
+check('paired: the hole gets the signature ID', [$um['holes']['cHX']['state']['sigA'], $um['holes']['cHX']['state']['sigB'], $um['holes']['cHX']['sigKeys']], [null, 'aaa111', [null, 'sX1']]);
+check('paired: its type as a linked one gives it', [$um['holes']['cHX']['state']['type'], $um['holes']['cHX']['state']['parent']], ['????', 'initial']);
+check('paired: no lone hole to "unknown"', [array_keys($um['whsigs']), $why($um), $um['dropped']['sX1']['obj']['state']['sig']], [[], ['sX1' => 'paired'], 'aaa111']);
+$linked = $usnap(['cHX' => [$H, $X]], ['sX1' => ['solar_system_id' => $X, 'eve_id' => 'AAA-111', 'type' => 'K162', 'linked_system_id' => $H]]);
+check('paired: the same as when a pilot links it in Wanderer', [$linked['holes']['cHX']['state'], $linked['holes']['cHX']['sigKeys']], [$um['holes']['cHX']['state'], $um['holes']['cHX']['sigKeys']]);
+
+// Ambiguous: Home has two blank sides and two unlinked signatures; X one blank side and two signatures
+$um2 = $usnap(['cHX' => [$H, $X], 'cHY' => [$H, $Y]], ['sH1' => ['solar_system_id' => $H, 'eve_id' => 'BBB-222'], 'sH2' => ['solar_system_id' => $H, 'eve_id' => 'CCC-333'],
+    'sX1' => ['solar_system_id' => $X, 'eve_id' => 'DDD-444'], 'sX2' => ['solar_system_id' => $X, 'eve_id' => 'EEE-555'],
+    'sZ1' => ['solar_system_id' => $Z, 'eve_id' => 'FFF-666'], 'site' => ['solar_system_id' => $H, 'eve_id' => 'GGG-777', 'group' => 'Data Site', 'name' => 'Ruins']]);
+check('ambiguous: left out, the sides stay blank', [array_keys($um2['whsigs']), $why($um2), $um2['holes']['cHX']['state']['sigA'], $um2['holes']['cHX']['state']['sigB']],
+    [['sZ1'], ['sH1' => 'ambiguous', 'sH2' => 'ambiguous', 'sX1' => 'ambiguous', 'sX2' => 'ambiguous'], null, null]);
+check('ambiguous: sites untouched', array_keys($um2['sigs']), ['site']);
+check('ambiguous: first plan creates the holes, the site and only the lone signature with no blank side', $uops(wanderer_plan($um2, [], $noTw)),
+    ['create:hole:cHX', 'create:hole:cHY', 'create:whsig:sZ1', 'create:sig:site']);
+// a side linked in Wanderer leaves no blank side there: X's other unlinked signature is a lone hole as before
+$um3 = $usnap(['cHX' => [$H, $X]], ['sX1' => ['solar_system_id' => $X, 'eve_id' => 'AAA-111', 'linked_system_id' => $H], 'sX2' => ['solar_system_id' => $X, 'eve_id' => 'HHH-888'],
+    'sH1' => ['solar_system_id' => $H, 'eve_id' => 'III-999', 'linked_system_id' => $X]]);
+check('no blank side: a new unlinked signature still creates', $uops(wanderer_plan($um3, [], $noTw)), ['create:hole:cHX', 'create:whsig:sX2']);
+
+// Stable: the run after does nothing, and a pilot linking the signature in Wanderer later changes nothing
+foreach (['paired' => $um, 'ambiguous' => $um2, 'no blank side' => $um3] as $name => $model) {
+    $p1 = wanderer_plan($model, [], $noTw);
+    [$stw, $smap] = $simulate($model, $p1);
+    check("stable re-plan ($name): no actions", wanderer_plan($model, $smap, $stw), []);
+}
+[$stw, $smap] = $simulate($um, wanderer_plan($um, [], $noTw));
+check('stable: linked in Wanderer later: no actions', wanderer_plan($linked, $smap, $stw), []);
+
+// An inferred side fills a blank side in Tripwire but never replaces a pilot's ID (the pairing is a guess)
+$bare = $usnap(['cHX' => [$H, $X]], []);
+$infRow = ['hole:cHX' => ['kind' => 'hole', 'key' => 'cHX', 'ids' => [1, 2, 3], 'origin' => 'adopted', 'quiet' => false, 'dismissed' => false, 'state' => $bare['holes']['cHX']['state']]];
+$infTw = ['sigs' => [2 => ['id' => 2, 'signatureID' => null, 'systemID' => $H, 'type' => 'wormhole'], 3 => ['id' => 3, 'signatureID' => 'def456', 'systemID' => $X, 'type' => 'wormhole']],
+    'holes' => [1 => ['id' => 1, 'initialID' => 2, 'secondaryID' => 3, 'type' => null, 'parent' => null, 'life' => 'stable', 'mass' => 'stable']], 'notes' => [], 'structures' => []];
+$upd = function ($plan) { return array_map(function ($a) { return $a['op'] . ':' . implode(',', $a['fields'] ?? []); }, $plan); };
+check('inferred side: a pilot ID in Tripwire stays', $upd(wanderer_plan($um, $infRow, $infTw)), ['update:type,parent']);
+$infTw['sigs'][3]['signatureID'] = '???';
+check('inferred side: a blank one is filled', $upd(wanderer_plan($um, $infRow, $infTw)), ['update:sigB,type,parent']);
+
+// Tripwire has the hole Home - X already, both sides scanned by pilots (abc123 at Home, def456 at X)
+$twHX = ['sigs' => [2 => ['id' => 2, 'signatureID' => 'abc123', 'systemID' => $H, 'type' => 'wormhole'], 3 => ['id' => 3, 'signatureID' => 'def456', 'systemID' => $X, 'type' => 'wormhole']],
+    'holes' => [1 => ['id' => 1, 'initialID' => 2, 'secondaryID' => 3, 'type' => null, 'parent' => null, 'life' => 'stable', 'mass' => 'stable']], 'notes' => [], 'structures' => []];
+// (the production case: no linked signature, Home's unlinked signature with Tripwire's ID; Home has another hole too)
+$prod = $usnap(['cHX' => [$H, $X], 'cHY' => [$H, $Y]], ['sH1' => ['solar_system_id' => $H, 'eve_id' => 'ABC-123'], 'sH2' => ['solar_system_id' => $H, 'eve_id' => 'JJJ-000']]);
+$pp = wanderer_plan($prod, [], $twHX);
+check('prevent: the connection adopts Tripwire\'s hole, no duplicate whsig', $uops($pp), ['adopt:hole:cHX', 'create:hole:cHY']);
+$prod1 = $usnap(['cHX' => [$H, $X]], ['sH1' => ['solar_system_id' => $H, 'eve_id' => 'ABC-123']]);
+check('prevent: paired 1:1 adopts by its ID', array_map(function ($a) { return [$a['op'], $a['key'], $a['target'] ?? null]; }, wanderer_plan($prod1, [], $twHX)), [['adopt', 'cHX', ['hole' => 1]]]);
+// (the model keeps the signature: the connection's Home side is linked to another signature): the plan skips it
+$keep = $usnap(['cHX' => [$H, $X]], ['sH0' => ['solar_system_id' => $H, 'eve_id' => 'ZZZ-999', 'linked_system_id' => $X], 'sH1' => ['solar_system_id' => $H, 'eve_id' => 'ABC-123']]);
+check('prevent: a whsig with the ID of a hole side a connection adopted: no create', $uops(wanderer_plan($keep, [], $twHX)), ['adopt:hole:cHX']);
+check('prevent: also when re-planned with the hole mapped', $uops(wanderer_plan($keep, ['hole:cHX' => ['kind' => 'hole', 'key' => 'cHX', 'ids' => [1, 2, 3], 'origin' => 'adopted', 'quiet' => false, 'dismissed' => false, 'state' => $keep['holes']['cHX']['state']]], $twHX)), []);
+check('prevent: the same ID in another system still creates', $uops(wanderer_plan($usnap([], ['sZ1' => ['solar_system_id' => $Z, 'eve_id' => 'ABC-123']]), [], $twHX)), ['create:whsig:sZ1']);
+
+// Heal: production has the duplicate already (the sync created sH1 as a hole Home -> unknown with abc123)
+$dupTw = $twHX;
+$dupTw['holes'][50] = ['id' => 50, 'initialID' => 51, 'secondaryID' => 52, 'type' => null, 'parent' => null, 'life' => 'stable', 'mass' => 'stable'];
+$dupTw['sigs'][51] = ['id' => 51, 'signatureID' => 'abc123', 'systemID' => $H, 'type' => 'wormhole'];
+$dupTw['sigs'][52] = ['id' => 52, 'signatureID' => null, 'systemID' => WANDERER_UNKNOWN_GENERIC, 'type' => 'wormhole'];
+$dupRow = function ($model, $origin) { return ['kind' => 'whsig', 'key' => 'sH1', 'ids' => [50, 51, 52], 'origin' => $origin, 'quiet' => false, 'dismissed' => false,
+    'state' => $model['whsigs']['sH1']['state'] ?? ['sig' => 'abc123', 'type' => null, 'parent' => null, 'dest' => WANDERER_UNKNOWN_GENERIC, 'life' => 'stable', 'eol' => null,
+        'lifeLength' => WANDERER_HOLE_LIFE, 'mass' => 'stable', 'timeStatus' => 5]]; };
+$hp = wanderer_plan($keep, ['whsig:sH1' => $dupRow($keep, 'created')], $dupTw);
+check('heal: a created whsig duplicating a claimed hole side is deleted (last)', $uops($hp), ['adopt:hole:cHX', 'delete:whsig:sH1']);
+check('heal: marked, with its mapping row', [end($hp)['heal'] ?? null, end($hp)['row']['ids']], [true, [50, 51, 52]]);
+check('heal: an adopted duplicate is never deleted', array_filter(wanderer_plan($keep, ['whsig:sH1' => $dupRow($keep, 'adopted')], $dupTw), function ($a) { return $a['op'] === 'delete'; }), []);
+// next run: the whsig is unmapped and skipped (Tripwire's hole, without the duplicate)
+check('heal: the run after skips it', $uops(wanderer_plan($keep, ['hole:cHX' => ['kind' => 'hole', 'key' => 'cHX', 'ids' => [1, 2, 3], 'origin' => 'adopted', 'quiet' => false, 'dismissed' => false, 'state' => $keep['holes']['cHX']['state']]], $twHX)), []);
+// two created duplicates of each other (nothing else has the ID): the first key stays
+$twoTw = ['sigs' => [], 'holes' => [], 'notes' => [], 'structures' => []];
+$twoMap = [];
+foreach (['sA' => 60, 'sB' => 70] as $k => $base) {
+    $twoTw['holes'][$base] = ['id' => $base, 'initialID' => $base + 1, 'secondaryID' => $base + 2, 'type' => null, 'parent' => null, 'life' => 'stable', 'mass' => 'stable'];
+    $twoTw['sigs'][$base + 1] = ['id' => $base + 1, 'signatureID' => 'kkk111', 'systemID' => $Z, 'type' => 'wormhole'];
+    $twoTw['sigs'][$base + 2] = ['id' => $base + 2, 'signatureID' => null, 'systemID' => WANDERER_UNKNOWN_GENERIC, 'type' => 'wormhole'];
+}
+$twoModel = $usnap([], ['sA' => ['solar_system_id' => $Z, 'eve_id' => 'KKK-111'], 'sB' => ['solar_system_id' => $Z, 'eve_id' => 'KKK-111']]);
+foreach (['sA' => 60, 'sB' => 70] as $k => $base) $twoMap['whsig:' . $k] = ['kind' => 'whsig', 'key' => $k, 'ids' => [$base, $base + 1, $base + 2], 'origin' => 'created', 'quiet' => false, 'dismissed' => false, 'state' => $twoModel['whsigs'][$k]['state']];
+check('heal: two created duplicates of each other: one stays', $uops(wanderer_plan($twoModel, $twoMap, $twoTw)), ['delete:whsig:sB']);
+// left out by the model now (paired / ambiguous): what the sync created for it goes at once, not counted for the holds
+$dropTw = $twHX;
+$dropMap = [];
+foreach (['sH1' => 'abc123', 'sH2' => 'jjj000'] as $k => $code) {
+    $b = $k === 'sH1' ? 50 : 80;
+    $dropTw['holes'][$b] = ['id' => $b, 'initialID' => $b + 1, 'secondaryID' => $b + 2, 'type' => null, 'parent' => null, 'life' => 'stable', 'mass' => 'stable'];
+    $dropTw['sigs'][$b + 1] = ['id' => $b + 1, 'signatureID' => $code, 'systemID' => $H, 'type' => 'wormhole'];
+    $dropTw['sigs'][$b + 2] = ['id' => $b + 2, 'signatureID' => null, 'systemID' => WANDERER_UNKNOWN_GENERIC, 'type' => 'wormhole'];
+    $dropMap['whsig:' . $k] = ['kind' => 'whsig', 'key' => $k, 'ids' => [$b, $b + 1, $b + 2], 'origin' => 'created', 'quiet' => false, 'dismissed' => false,
+        'state' => ['sig' => $code, 'type' => null, 'parent' => null, 'dest' => WANDERER_UNKNOWN_GENERIC, 'life' => 'stable', 'eol' => null, 'lifeLength' => WANDERER_HOLE_LIFE, 'mass' => 'stable', 'timeStatus' => 5]];
+}
+check('heal: dropped (ambiguous) created whsigs deleted at once', $uops(wanderer_plan($prod, $dropMap, $dropTw)), ['adopt:hole:cHX', 'create:hole:cHY', 'delete:whsig:sH1', 'delete:whsig:sH2']);
+check('heal: dropped (paired) created whsig deleted', $uops(wanderer_plan($prod1, ['whsig:sH1' => $dropMap['whsig:sH1']], $dropTw)), ['adopt:hole:cHX', 'delete:whsig:sH1']);
+$adoptedDrop = $dropMap;
+$adoptedDrop['whsig:sH2']['origin'] = 'adopted';
+$movedTw = $dropTw;
+$movedTw['sigs'][52]['systemID'] = $Z;   // a pilot set sH1's far side to a real system
+check('heal: dropped but adopted, or its far side set by a pilot: only forgotten', $uops(wanderer_plan($prod, $adoptedDrop, $movedTw)), ['forget:whsig:sH1', 'forget:whsig:sH2', 'adopt:hole:cHX', 'create:hole:cHY']);
+check('heal: dropped and its mapping gone: stable after', $uops(wanderer_plan($prod, ['hole:cHX' => ['kind' => 'hole', 'key' => 'cHX', 'ids' => [1, 2, 3], 'origin' => 'adopted', 'quiet' => false, 'dismissed' => false, 'state' => $prod['holes']['cHX']['state']]], $twHX)), ['create:hole:cHY']);
+// both ways: a left-out signature the sync has a mapping for stays (removing it in Tripwire would make the push remove
+// Wanderer's signature), unless the ID stays in Tripwire on another signature (a true duplicate)
+check('both ways: dropped, unique ID: kept', $uops(wanderer_plan($prod, ['whsig:sH2' => $dropMap['whsig:sH2']], $dropTw, ['both' => true])), ['adopt:hole:cHX', 'create:hole:cHY']);
+check('both ways: dropped, a true duplicate: removed', $uops(wanderer_plan($prod, $dropMap, $dropTw, ['both' => true])), ['adopt:hole:cHX', 'create:hole:cHY', 'delete:whsig:sH1']);
+$goneTw = $dropTw;
+unset($goneTw['holes'][80], $goneTw['sigs'][81], $goneTw['sigs'][82]);
+check('dropped, cleaned up from Tripwire: not brought back', $uops(wanderer_plan($prod, ['whsig:sH2' => $dropMap['whsig:sH2'] + ['expiresAt' => 1]], $goneTw + ['userDeleted' => null], ['both' => true])), ['forget:whsig:sH2', 'adopt:hole:cHX', 'create:hole:cHY']);
+// one way, no Tripwire hole for the pair: the connection takes over the old lone hole with the inferred ID (no delete)
+$soloTw = $noTw;
+$soloTw['holes'][50] = $dropTw['holes'][50]; $soloTw['sigs'][51] = $dropTw['sigs'][51]; $soloTw['sigs'][52] = $dropTw['sigs'][52];
+check('paired, no hole for the pair: the old lone hole is taken over', array_map(function ($a) { return [$a['op'], $a['key'], $a['target'] ?? null]; }, wanderer_plan($prod1, ['whsig:sH1' => $dropMap['whsig:sH1']], $soloTw)),
+    [['forget', 'sH1', null], ['adopt', 'cHX', ['sig' => 51, 'side' => 'a', 'hole' => 50, 'origin' => 'created']]]);
+// many heal deletes at once are not held as a broken answer
+$manyConns = ['cHX' => [$H, $X], 'cHY' => [$H, $Y]];
+$manySigs = [];
+$manyTw = $noTw;
+$manyMap = [];
+for ($i = 0; $i < 8; $i++) {
+    $k = 'm' . $i;
+    $code = 'mmm' . str_pad((string) $i, 3, '0', STR_PAD_LEFT);
+    $manySigs[$k] = ['solar_system_id' => $H, 'eve_id' => strtoupper(substr($code, 0, 3)) . '-' . substr($code, 3)];
+    $b = 200 + 10 * $i;
+    $manyTw['holes'][$b] = ['id' => $b, 'initialID' => $b + 1, 'secondaryID' => $b + 2, 'type' => null, 'parent' => null, 'life' => 'stable', 'mass' => 'stable'];
+    $manyTw['sigs'][$b + 1] = ['id' => $b + 1, 'signatureID' => $code, 'systemID' => $H, 'type' => 'wormhole'];
+    $manyTw['sigs'][$b + 2] = ['id' => $b + 2, 'signatureID' => null, 'systemID' => WANDERER_UNKNOWN_GENERIC, 'type' => 'wormhole'];
+    $manyMap['whsig:' . $k] = ['kind' => 'whsig', 'key' => $k, 'ids' => [$b, $b + 1, $b + 2], 'origin' => 'created', 'quiet' => false, 'dismissed' => false,
+        'state' => ['sig' => $code, 'type' => null, 'parent' => null, 'dest' => WANDERER_UNKNOWN_GENERIC, 'life' => 'stable', 'eol' => null, 'lifeLength' => WANDERER_HOLE_LIFE, 'mass' => 'stable', 'timeStatus' => 5]];
+}
+$mp = array_count_values(array_map(function ($a) { return $a['op']; }, wanderer_plan($usnap($manyConns, $manySigs), $manyMap, $manyTw)));
+check('heal: 8 deletes at once, no hold', $mp, ['create' => 2, 'delete' => 8]);
+
 // ---- URL checks (SSRF) ----
 wanderer_resolver(function ($host) {
     return ['wanderer.ltd' => ['203.0.113.10'], 'evil.example' => ['10.0.0.5'], 'rebind.example' => ['198.51.100.7', '127.0.0.1'], 'v6.example' => ['2001:db8::1']][$host] ?? [];

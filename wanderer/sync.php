@@ -114,6 +114,7 @@ function wanderer_sync_mask(PDO $db, array $row, $reason = 'interval', ?array $p
         // expire on either side). What Wanderer had (also what both had) is kept alive as for an import link.
         $present = [];
         foreach (['holes' => 'hole', 'whsigs' => 'whsig', 'sigs' => 'sig'] as $list => $kind) foreach ($model[$list] as $key => $o) $present[$kind . ':' . $key] = true;
+        foreach ($model['dropped'] as $key => $d) $present['whsig:' . $key] = true;   // (both ways, kept: see wanderer_plan)
         $alive = wanderer_mapping($db, $link);
         if ($push !== null) {
             $sent = wanderer_both_sent($db, $link);   // (again: the import may have linked what the push just created)

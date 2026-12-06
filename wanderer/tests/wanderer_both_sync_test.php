@@ -539,8 +539,66 @@ try {
     pilotDeletesHole($db, $mask, $offHole);
     for ($i = 0; $i < 3; $i++) both($db, $mask, 'change');
     check("a pilot's delete of a lone wormhole signature leading off the map: removed from Wanderer", [wsig($F, HOME, 'OFF-111'), twSig($db, $mask, 'off111')], [null, null]);
+
+    // ---- unlinked signatures (Wanderer pilots seldom link a signature to its connection), both ways: no duplicate hole
+    // in Tripwire, nothing written back to Wanderer for them, and the duplicate an earlier import made goes ----
+    $mask3 = '999990049.0';
+    cleanup($db, $mask3);
+    $F0 = $F;
+    $now = gmdate('Y-m-d\TH:i:s') . '.000000Z';
+    $F['systems'] = array_map(function ($id) use ($F0) { foreach ($F0['systems'] as $s) if ($s['solar_system_id'] === $id) return ['visible' => true] + $s; },
+        [HOME, J2, 31000007]);
+    $F['connections'] = [];
+    foreach (['c0000000-0000-4000-8000-0000000000b1' => [HOME, J2], 'c0000000-0000-4000-8000-0000000000b2' => [HOME, 31000007]] as $cid => [$a, $b]) {
+        $F['connections'][] = ['id' => $cid, 'solar_system_source' => $a, 'solar_system_target' => $b, 'type' => 0, 'time_status' => 0, 'mass_status' => 0,
+            'ship_size_type' => 2, 'wormhole_type' => null, 'inserted_at' => $now, 'updated_at' => $now];
+    }
+    $F['signatures'] = [];
+    foreach (['51000000-0000-4000-8000-0000000000b1' => [HOME, 'ABC-123'], '51000000-0000-4000-8000-0000000000b2' => [HOME, 'JJJ-000'],
+        '51000000-0000-4000-8000-0000000000b3' => [J2, 'DEF-456']] as $sid => [$sys, $eve]) {
+        $F['signatures'][] = ['id' => $sid, 'solar_system_id' => $sys, 'eve_id' => $eve, 'kind' => 'Cosmic Signature', 'group' => 'Wormhole', 'type' => null,
+            'name' => null, 'description' => null, 'custom_info' => null, 'linked_system_id' => null, 'deleted' => false, 'inserted_at' => $now, 'updated_at' => $now];
+    }
+    $ins3 = function ($sid, $sys) use ($db, $mask3) {
+        $db->prepare('INSERT INTO signatures (signatureID, systemID, type, name, lifeTime, lifeLeft, lifeLength, createdByID, createdByName, modifiedByID, modifiedByName, modifiedTime, maskID)
+            VALUES (?, ?, "wormhole", NULL, NOW(), NOW() + INTERVAL 1 DAY, 86400, 990201, "Scout", 990201, "Scout", NOW() - INTERVAL 1 MINUTE, ?)')->execute([$sid, $sys, $mask3]);
+        return (int) $db->lastInsertId();
+    };
+    $hole3 = function ($a, $b) use ($db, $mask3) {
+        $db->prepare('INSERT INTO wormholes (initialID, secondaryID, type, parent, life, mass, maskID) VALUES (?, ?, NULL, NULL, "stable", "stable", ?)')->execute([$a, $b, $mask3]);
+        return (int) $db->lastInsertId();
+    };
+    // the pilots' hole HOME - J2, and the duplicate an earlier import created for ABC-123 (a hole from HOME to "unknown")
+    $pilot3 = $hole3($ins3('abc123', HOME), $ins3('def456', J2));
+    $dA = $ins3('abc123', HOME);
+    $dB = $ins3(null, WANDERER_UNKNOWN_GENERIC);
+    $dup3 = $hole3($dA, $dB);
+    $db->prepare('INSERT INTO fork_wanderer_maps (maskID, baseUrl, mapSlug, direction, token, tokenHint, intervalMin, enabled, live, firstImportAt, updatedAt) VALUES (?, ?, ?, "both", ?, ?, 2, 1, 0, UTC_TIMESTAMP(), UTC_TIMESTAMP())')
+        ->execute([$mask3, 'https://wanderer.test', 'otherworld-chain', wanderer_seal($F['token']), '1234']);
+    wanderer_save_mapping($db, (int) linkRow($db, $mask3)['linkID'], 'whsig', '51000000-0000-4000-8000-0000000000b1', [$dup3, $dA, $dB], 'created', false,
+        ['sig' => 'abc123', 'type' => null, 'parent' => null, 'dest' => WANDERER_UNKNOWN_GENERIC, 'life' => 'stable', 'eol' => null, 'lifeLength' => WANDERER_HOLE_LIFE, 'mass' => 'stable', 'timeStatus' => 5]);
+    $holes3 = function () use ($db, $mask3) {
+        return array_map(function ($r) { return [(int) $r['a'], $r['sa'], (int) $r['b'], $r['sb']]; }, q($db, 'SELECT a.systemID a, a.signatureID sa, b.systemID b, b.signatureID sb FROM wormholes w
+            JOIN signatures a ON a.id = w.initialID JOIN signatures b ON b.id = w.secondaryID WHERE w.maskID = ? ORDER BY w.id', [$mask3]));
+    };
+    $wsigs = function () use (&$F) { return array_values(array_map(function ($s) { return $s['eve_id']; }, array_filter($F['signatures'], function ($s) { return !$s['deleted']; }))); };
+    $writes = [];
+    for ($i = 0; $i < 3; $i++) { $r = wanderer_both_mask($db, linkRow($db, $mask3), 'interval'); check("unlinked both ways: run $i ok", [$r['ok'], $r['counts']['errors'], $r['push']['errors'] ?? 0], [true, 0, 0]); }
+    // (the push links ABC-123 to J2 in Wanderer, as the pilots' hole has it; HOME then has one blank side and one unlinked
+    // signature left: JJJ-000 is taken as that side)
+    check('unlinked both ways: one hole per connection in Tripwire, the duplicate gone', $holes3(), [[HOME, 'abc123', J2, 'def456'], [HOME, 'jjj000', 31000007, null]]);
+    check('unlinked both ways: ABC-123 once in Tripwire', count(q($db, 'SELECT id FROM signatures WHERE maskID = ? AND signatureID = "abc123"', [$mask3])), 1);
+    check('unlinked both ways: Wanderer keeps its signatures, no copies', $wsigs(), ['ABC-123', 'JJJ-000', 'DEF-456']);
+    check('unlinked both ways: no new signature written to Wanderer, ABC-123 linked as Tripwire has it',
+        [array_values(array_filter($writes, function ($x) { return strpos($x, 'POST signatures') === 0; })), (int) wsig($F, HOME, 'ABC-123')['linked_system_id']], [[], J2]);
+    $writes = [];
+    $r = wanderer_both_mask($db, linkRow($db, $mask3), 'interval');
+    check('unlinked both ways: the run after changes nothing', [$writes, $r['counts']['created'], $r['counts']['updated'], $r['counts']['removed'], $r['push']['created'], $r['push']['updated']], [[], 0, 0, 0, 0, 0]);
+    cleanup($db, $mask3);
+    $F = $F0;
 } finally {
     cleanup($db, $mask);
+    cleanup($db, '999990049.0');
     wanderer_transport(null, true);
 }
 
