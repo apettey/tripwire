@@ -1,8 +1,9 @@
 <?php
 // Fork-owned: Wanderer map sync (docs: docker/README.md#wanderer-map-sync, changes/2026-12-04-wanderer-map-sync).
 //
-// A mask admin links a Wanderer map (wanderer.ltd or a self-hosted Wanderer) to the mask in Mask Admin > Wanderer, in
-// one of three directions (fork_wanderer_maps.direction):
+// A mask admin links Wanderer maps (wanderer.ltd or a self-hosted Wanderer; up to WANDERER_MAX_LINKS per mask, each a
+// row of fork_wanderer_maps with its own linkID) to the mask in Mask Admin > Wanderer, each in one of three directions
+// (fork_wanderer_maps.direction):
 //   'pull' (import, Wanderer -> Tripwire): wanderer_sync.worker.php keeps the mask's map in step with Wanderer, whether
 //          or not anyone has Tripwire open: a full snapshot (systems with connections, signatures, structures) every few
 //          minutes, and at once when Wanderer's event stream (SSE, where the map offers it) says something changed.
@@ -17,12 +18,20 @@
 //          other side already has, so what one half writes doesn't come back as a change. Structures and system notes
 //          come from Wanderer only.
 // Shared: http.php (requests with the SSRF guard), public/wanderer.php (Mask Admin endpoint).
+//
+// Several links of one mask: each keeps its own mappings (fork_wanderer_objects / fork_wanderer_pushed, by linkID) and
+// status, and runs on its own schedule; runs of one mask take turns (the mask's lock), so two never write its chain at
+// once. What an import link brings in is an ordinary part of the chain for the mask's other links: a push link sends it
+// to its map too (a relay), and an import link finding it in Tripwire adopts it rather than adding a copy. The chain is
+// the union of the maps: an object stays in Tripwire while any import link still has it from its own map
+// (wanderer_kept_by_other), and a removal from Tripwire goes out to the push links' maps as any other.
 
 require_once(__DIR__ . '/model.php');
 require_once(__DIR__ . '/http.php');
 
 const WANDERER_DDL = [
     "CREATE TABLE IF NOT EXISTS `fork_wanderer_maps` (
+      `linkID` int unsigned NOT NULL AUTO_INCREMENT,
       `maskID` decimal(12,1) NOT NULL,
       `baseUrl` varchar(255) NOT NULL,
       `mapSlug` varchar(100) NOT NULL,
@@ -53,10 +62,11 @@ const WANDERER_DDL = [
       `createdBy` varchar(100) NOT NULL DEFAULT '',
       `updatedBy` varchar(100) NOT NULL DEFAULT '',
       `updatedAt` datetime NOT NULL,
-      PRIMARY KEY (`maskID`)
+      PRIMARY KEY (`linkID`),
+      KEY `maskID` (`maskID`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
     "CREATE TABLE IF NOT EXISTS `fork_wanderer_objects` (
-      `maskID` decimal(12,1) NOT NULL,
+      `linkID` int unsigned NOT NULL,
       `kind` varchar(10) NOT NULL,
       `wandererKey` varchar(64) NOT NULL,
       `ids` varchar(64) NOT NULL DEFAULT '',
@@ -68,12 +78,12 @@ const WANDERER_DDL = [
       `expiresAt` int unsigned DEFAULT NULL,
       `state` text NOT NULL,
       `updatedAt` datetime NOT NULL,
-      PRIMARY KEY (`maskID`, `kind`, `wandererKey`)
+      PRIMARY KEY (`linkID`, `kind`, `wandererKey`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
     // Push (Tripwire -> Wanderer): what the push wrote to (or found on) the Wanderer map, by Tripwire's natural key
     // (push_model.php): kind 'sys' (key system id), 'conn' (key "low:high" system ids), 'sig' (key "system:abc123")
     "CREATE TABLE IF NOT EXISTS `fork_wanderer_pushed` (
-      `maskID` decimal(12,1) NOT NULL,
+      `linkID` int unsigned NOT NULL,
       `kind` varchar(8) NOT NULL,
       `pushKey` varchar(40) NOT NULL,
       `wandererID` varchar(64) NOT NULL DEFAULT '',
@@ -85,7 +95,7 @@ const WANDERER_DDL = [
       `dismissed` tinyint(1) NOT NULL DEFAULT 0,
       `state` text NOT NULL,
       `updatedAt` datetime NOT NULL,
-      PRIMARY KEY (`maskID`, `kind`, `pushKey`)
+      PRIMARY KEY (`linkID`, `kind`, `pushKey`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
 ];
 
@@ -101,6 +111,7 @@ const WANDERER_COLUMNS = [
 ];
 
 const WANDERER_DIRECTIONS = ['pull', 'push', 'both'];
+const WANDERER_MAX_LINKS = 5;             // Wanderer maps one mask may link
 
 const WANDERER_INTERVALS = [1, 2, 5, 10, 15];
 const WANDERER_DEFAULT_URL = 'https://wanderer.ltd';
@@ -157,7 +168,35 @@ function wanderer_ensure_schema(PDO $db) {
     if ($done) return;
     foreach (WANDERER_DDL as $ddl) $db->exec($ddl);
     wanderer_add_columns($db);
+    wanderer_migrate_links($db);
     $done = true;
+}
+
+/**
+ * Tables from before several maps per mask (one link per mask, keyed by maskID): each link gets its linkID, and its
+ * mappings are keyed by it. Every step checks whether it is still to do, so a migration cut short finishes on the next
+ * start; a named lock keeps two processes from running it at once.
+ */
+function wanderer_migrate_links(PDO $db) {
+    $has = function ($table, $column) use ($db) { return (bool) $db->query("SHOW COLUMNS FROM `$table` LIKE '$column'")->fetch(); };
+    if ($has('fork_wanderer_maps', 'linkID') && !$has('fork_wanderer_objects', 'maskID') && !$has('fork_wanderer_pushed', 'maskID')) return;
+    $got = $db->query("SELECT GET_LOCK(CONCAT(LEFT(DATABASE(), 40), '.wanderer-schema'), 30)")->fetchColumn();
+    if ((int) $got !== 1) throw new RuntimeException('Wanderer sync: the table upgrade is running elsewhere');
+    try {
+        if (!$has('fork_wanderer_maps', 'linkID')) {
+            $db->exec('ALTER TABLE `fork_wanderer_maps` DROP PRIMARY KEY, ADD COLUMN `linkID` int unsigned NOT NULL AUTO_INCREMENT PRIMARY KEY FIRST, ADD KEY `maskID` (`maskID`)');
+        }
+        foreach (['fork_wanderer_objects' => 'wandererKey', 'fork_wanderer_pushed' => 'pushKey'] as $table => $key) {
+            if (!$has($table, 'maskID')) continue;
+            if (!$has($table, 'linkID')) $db->exec("ALTER TABLE `$table` ADD COLUMN `linkID` int unsigned NOT NULL DEFAULT 0 FIRST");
+            // (one link per mask until now: the mask names it)
+            $db->exec("UPDATE `$table` t JOIN `fork_wanderer_maps` m ON m.maskID = t.maskID SET t.linkID = m.linkID WHERE t.linkID = 0");
+            $db->exec("DELETE FROM `$table` WHERE linkID = 0");   // of no link (left over)
+            $db->exec("ALTER TABLE `$table` DROP PRIMARY KEY, ADD PRIMARY KEY (`linkID`, `kind`, `$key`), DROP COLUMN `maskID`, ALTER COLUMN `linkID` DROP DEFAULT");
+        }
+    } finally {
+        $db->query("SELECT RELEASE_LOCK(CONCAT(LEFT(DATABASE(), 40), '.wanderer-schema'))");
+    }
 }
 
 /** Adds WANDERER_COLUMNS a table lacks. Two processes may both see a column missing: the second's "duplicate column"
@@ -211,10 +250,24 @@ function wanderer_token_hint($token) {
 
 // ---- Config rows ----
 
-function wanderer_map_row(PDO $db, $maskID) {
-    $stmt = $db->prepare('SELECT * FROM fork_wanderer_maps WHERE maskID = ?');
+/** A link (row of fork_wanderer_maps), or null. $maskID: only when it is that mask's */
+function wanderer_link_row(PDO $db, $linkID, $maskID = null) {
+    $stmt = $db->prepare('SELECT * FROM fork_wanderer_maps WHERE linkID = ?');
+    $stmt->execute([(int) $linkID]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+    return $row && ($maskID === null || (string) $row['maskID'] === (string) $maskID) ? $row : null;
+}
+
+/** A mask's links, oldest first */
+function wanderer_mask_links(PDO $db, $maskID) {
+    $stmt = $db->prepare('SELECT * FROM fork_wanderer_maps WHERE maskID = ? ORDER BY linkID');
     $stmt->execute([(string) $maskID]);
-    return $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+    return $stmt->fetchAll(PDO::FETCH_ASSOC);
+}
+
+/** How a link is named in logs: "mask 123.4 link 5" */
+function wanderer_link_label(array $row) {
+    return 'mask ' . $row['maskID'] . ' link ' . (int) $row['linkID'];
 }
 
 /** A map slug or id as Wanderer's URLs take it ("my-map" or a UUID), or null */
@@ -237,7 +290,7 @@ function wanderer_public_state(?array $row, $now = null) {
     $iso = function ($v) { return $v === null || $v === '' ? null : str_replace(' ', 'T', (string) $v) . 'Z'; };
     $counts = json_decode((string) ($row['lastCounts'] ?? ''), true);
     return [
-        'baseUrl' => $row['baseUrl'], 'mapSlug' => $row['mapSlug'], 'direction' => wanderer_direction($row), 'tokenHint' => $row['tokenHint'], 'hasToken' => $row['token'] !== '',
+        'linkID' => (int) $row['linkID'], 'baseUrl' => $row['baseUrl'], 'mapSlug' => $row['mapSlug'], 'direction' => wanderer_direction($row), 'tokenHint' => $row['tokenHint'], 'hasToken' => $row['token'] !== '',
         'intervalMin' => (int) $row['intervalMin'], 'enabled' => (bool) $row['enabled'], 'live' => (bool) $row['live'],
         'mapName' => $row['mapName'], 'mode' => $row['mode'], 'sseStatus' => $row['sseStatus'],
         'lastEventAt' => $iso($row['lastEventAt']), 'lastRunAt' => $iso($row['lastRunAt']), 'lastSuccessAt' => $iso($row['lastSuccessAt']),
@@ -275,34 +328,50 @@ function wanderer_utc($unix = null) {
     return gmdate('Y-m-d H:i:s', $unix === null ? time() : (int) $unix);
 }
 
-/** Requests "Sync now": the worker picks it up within seconds */
-function wanderer_request_run(PDO $db, $maskID) {
-    $db->prepare('UPDATE fork_wanderer_maps SET requestedAt = UTC_TIMESTAMP() WHERE maskID = ?')->execute([(string) $maskID]);
+/** Requests "Sync now" of a link: the worker picks it up within seconds */
+function wanderer_request_run(PDO $db, $linkID) {
+    $db->prepare('UPDATE fork_wanderer_maps SET requestedAt = UTC_TIMESTAMP() WHERE linkID = ?')->execute([(int) $linkID]);
 }
 
 /**
  * The marks the browser shows on synced signatures and holes (refresh.php): {map, synced, s: {sigRowID: 1 created |
- * 2 adopted | 3 created by the quiet first import}}; null when the mask has no link. Cheap: one indexed read.
+ * 2 adopted | 3 created by the quiet first import}, l: {sigRowID: index in maps}, maps: [{map, synced}]}: map and synced
+ * are the first linked map's (the one with marks, if any), l and maps say which map each mark is from (several maps).
+ * null when the mask has no link that imports. Cheap: two indexed reads.
  */
 function wanderer_marks(PDO $db, $maskID) {
     try {
-        $stmt = $db->prepare('SELECT * FROM fork_wanderer_maps WHERE maskID = ?');   // (*: also before the direction column exists)
+        $stmt = $db->prepare('SELECT * FROM fork_wanderer_maps WHERE maskID = ? ORDER BY linkID');   // (*: also before the direction column exists)
         $stmt->execute([(string) $maskID]);
-        $map = $stmt->fetch(PDO::FETCH_ASSOC);
-        if (!$map || wanderer_direction($map) === 'push') return null;   // a push link imports nothing: no W marks
-        // both ways: only what came from Wanderer (created); what Tripwire's pilots had is theirs, even once linked
-        $both = wanderer_direction($map) === 'both';
-        $stmt = $db->prepare("SELECT kind, ids, origin, quiet FROM fork_wanderer_objects WHERE maskID = ? AND dismissed = 0 AND kind IN ('hole', 'whsig', 'sig')");
-        $stmt->execute([(string) $maskID]);
-        $s = [];
-        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
-            $ids = array_map('intval', array_filter(explode(',', (string) $r['ids']), 'strlen'));
-            if ($both && $r['origin'] === 'adopted') continue;
-            $v = $r['origin'] === 'adopted' ? 2 : ((int) $r['quiet'] ? 3 : 1);
-            if ($r['kind'] === 'sig') { if (isset($ids[0])) $s[$ids[0]] = $v; }
-            else foreach (array_slice($ids, 1) as $id) $s[$id] = $v;
+        $links = [];
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $map) {
+            if (wanderer_direction($map) !== 'push') $links[(int) $map['linkID']] = $map;   // a push link imports nothing: no W marks
         }
-        return ['map' => (string) $map['mapName'], 'synced' => $map['lastSuccessAt'] ? str_replace(' ', 'T', $map['lastSuccessAt']) . 'Z' : null, 's' => (object) $s];
+        if (!$links) return null;
+        $stmt = $db->prepare("SELECT linkID, kind, ids, origin, quiet FROM fork_wanderer_objects WHERE linkID IN (" . implode(',', array_keys($links)) . ") AND dismissed = 0 AND kind IN ('hole', 'whsig', 'sig') ORDER BY linkID");
+        $stmt->execute();
+        $s = $l = $maps = $index = [];
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $map = $links[(int) $r['linkID']];
+            // both ways: only what came from Wanderer (created); what Tripwire's pilots had is theirs, even once linked
+            if (wanderer_direction($map) === 'both' && $r['origin'] === 'adopted') continue;
+            $ids = array_map('intval', array_filter(explode(',', (string) $r['ids']), 'strlen'));
+            $v = $r['origin'] === 'adopted' ? 2 : ((int) $r['quiet'] ? 3 : 1);
+            foreach ($r['kind'] === 'sig' ? array_slice($ids, 0, 1) : array_slice($ids, 1) as $id) {
+                if (isset($s[$id])) continue;   // (on two maps: the first link's)
+                if (!isset($index[(int) $r['linkID']])) {   // (maps: the ones some mark is from)
+                    $index[(int) $r['linkID']] = count($maps);
+                    $maps[] = ['map' => (string) $map['mapName'], 'synced' => $map['lastSuccessAt'] ? str_replace(' ', 'T', $map['lastSuccessAt']) . 'Z' : null];
+                }
+                $s[$id] = $v;
+                $l[$id] = $index[(int) $r['linkID']];
+            }
+        }
+        if (!$maps) {
+            $first = reset($links);
+            $maps[] = ['map' => (string) $first['mapName'], 'synced' => $first['lastSuccessAt'] ? str_replace(' ', 'T', $first['lastSuccessAt']) . 'Z' : null];
+        }
+        return ['map' => $maps[0]['map'], 'synced' => $maps[0]['synced'], 's' => (object) $s, 'l' => (object) $l, 'maps' => $maps];
     } catch (Throwable $e) {
         return null;   // no table yet
     }

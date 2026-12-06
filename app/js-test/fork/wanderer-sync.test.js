@@ -5,7 +5,7 @@ include('app/js/fork/wanderer-sync');
 const NOW = Date.parse('2026-12-04T22:40:00Z');
 function link(extra) {
 	return Object.assign({
-		baseUrl: 'https://wanderer.ltd', mapSlug: 'otherworld-chain', tokenHint: 'abcd', hasToken: true, intervalMin: 2, enabled: true, live: true,
+		linkID: 7, baseUrl: 'https://wanderer.ltd', mapSlug: 'otherworld-chain', tokenHint: 'abcd', hasToken: true, intervalMin: 2, enabled: true, live: true,
 		mapName: 'Otherworld Chain', mode: 'polling', sseStatus: '', lastEventAt: null, lastRunAt: '2026-12-04T22:37:00Z', lastSuccessAt: '2026-12-04T22:37:00Z',
 		lastError: '', lastErrorAt: null, failures: 0, counts: { created: 7, adopted: 2, updated: 0, removed: 0, dismissed: 0, errors: 0, systems: 6, connections: 3, gates: 1, anomalies: 1,
 			structuresRead: true, first: true, changedAt: '2026-12-04T22:37:00Z', byKind: { hole: { created: 2, adopted: 1 }, sig: { created: 1, adopted: 1 } } },
@@ -110,12 +110,44 @@ describe('wanderer-sync (Mask Admin > Wanderer)', () => {
 	it('never puts the token in the form, only its hint', () => {
 		const html = wandererSync.formHtml({ link: link(), intervals: [2, 5], defaults: { baseUrl: 'https://wanderer.ltd', intervalMin: 2 } });
 		assert.ok(html.indexOf("placeholder='saved, ends ...abcd'") > 0);
-		assert.ok(/id='ws-token'[^>]*type|type='password' id='ws-token'/.test(html));
+		assert.ok(/type='password' id='ws-token-7'/.test(html), 'ids per link');
 		assert.ok(html.indexOf("<option value='2' selected>") > 0);
-		assert.ok(html.indexOf('Disconnect') > 0 && html.indexOf('Sync now') > 0);
+		assert.ok(html.indexOf('Save') > 0 && html.indexOf('Cancel') > 0);
 		const fresh = wandererSync.formHtml({ link: null, intervals: [1, 2], defaults: { baseUrl: 'https://wanderer.ltd', intervalMin: 2 } });
-		assert.ok(fresh.indexOf('Save and import') > 0 && fresh.indexOf('Sync now') < 0);
+		assert.ok(fresh.indexOf('Save and import') > 0 && fresh.indexOf('Cancel') < 0 && fresh.indexOf("id='ws-url-new'") > 0);
 		assert.ok(fresh.indexOf("value='https://wanderer.ltd'") > 0);
+	});
+
+	describe('several maps', () => {
+		const base = { csrf: 'x', intervals: [1, 2, 5], defaults: { baseUrl: 'https://wanderer.ltd', intervalMin: 2 }, serverEnabled: true, maxLinks: 3 };
+		it('takes answers with links (and the one link of an older answer)', () => {
+			assert.deepStrictEqual(wandererSync.linksOf({ links: [link()] }).map(l => l.linkID), [7]);
+			assert.deepStrictEqual(wandererSync.linksOf({ link: link() }).map(l => l.linkID), [7]);
+			assert.deepStrictEqual(wandererSync.linksOf({ link: null }), []);
+			assert.deepStrictEqual(wandererSync.linksOf(null), []);
+		});
+		it('shows one box per map, with its own buttons and form, then "Add a map"', () => {
+			const html = wandererSync.pageHtml(Object.assign({}, base, { links: [link(), link({ linkID: 8, mapName: 'Bravo', mapSlug: 'bravo', direction: 'push', mode: 'push' })] }), NOW, () => 'J115405');
+			assert.ok(html.indexOf("data-link='7'") > 0 && html.indexOf("data-link='8'") > 0 && html.indexOf("data-link='new'") > 0);
+			assert.ok(html.indexOf('Otherworld Chain (Wanderer -&gt; Tripwire)') > 0 && html.indexOf('Bravo (Tripwire -&gt; Wanderer)') > 0);
+			assert.strictEqual(html.split("class='ws-now'").length, 3, 'Sync now per map');
+			assert.ok(html.indexOf("id='ws-token-8'") > 0 && html.indexOf("id='ws-token-new'") > 0);
+			assert.ok(html.indexOf('Add a map...') > 0);
+			assert.ok(html.indexOf('ends ...abcd') > 0 && html.indexOf('secret') < 0, 'never the token');
+		});
+		it('opens the form at once when nothing is linked, and says when the most are linked', () => {
+			const none = wandererSync.pageHtml(Object.assign({}, base, { links: [] }), NOW);
+			assert.ok(none.indexOf('No map linked yet') > 0 && none.indexOf('Add a map...') < 0 && none.indexOf("<div class='ws-form-box'>") > 0);
+			const full = wandererSync.pageHtml(Object.assign({}, base, { links: [link(), link({ linkID: 8 }), link({ linkID: 9 })] }), NOW);
+			assert.ok(full.indexOf("data-link='new'") < 0 && full.indexOf('3 maps are linked, the most') > 0);
+		});
+		it('names a paused link so', () => {
+			assert.strictEqual(wandererSync.linkTitle(link({ enabled: false, direction: 'both' })), 'Otherworld Chain (both ways, paused)');
+			assert.strictEqual(wandererSync.linkTitle(link({ mapName: '' })), 'otherworld-chain (Wanderer -> Tripwire)');
+		});
+		it('asks keep or remove per link (radio names do not clash)', () => {
+			assert.ok(wandererSync.disconnectHtml(link({ linkID: 8 })).indexOf("name='ws-keep-8'") > 0);
+		});
 	});
 
 	it('asks keep or remove on disconnect, keep by default', () => {

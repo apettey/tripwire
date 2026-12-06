@@ -69,6 +69,32 @@ describe('wanderer-marks', () => {
 		assert.ok(/>W<\/span>$/.test(badge));
 	});
 
+	it('says which map a mark is from when several are linked', () => {
+		const two = { map: 'Alpha', synced: '2026-12-04T22:31:05Z', s: { 101: 1, 102: 1, 201: 2 }, l: { 101: 0, 102: 0, 201: 1 },
+			maps: [{ map: 'Alpha', synced: '2026-12-04T22:31:05Z' }, { map: 'Bravo <B>', synced: '2026-12-04T22:35:00Z' }] };
+		const now = Date.parse('2026-12-04T23:00:00Z');
+		assert.deepStrictEqual(wandererMarks.mapOf([201], two), { map: 'Bravo <B>', synced: '2026-12-04T22:35:00Z', n: 2, of: 2 });
+		assert.deepStrictEqual(wandererMarks.mapOf([999, 101], two), { map: 'Alpha', synced: '2026-12-04T22:31:05Z', n: 1, of: 2 }, 'the first id that has one');
+		assert.strictEqual(wandererMarks.label(two, [201]), 'W2');
+		assert.strictEqual(wandererMarks.label(two, [101]), 'W1');
+		assert.ok(wandererMarks.title(2, two, now, [201]).startsWith('From Wanderer: Bravo <B> (map 2 of 2), synced 22:35 EVE.'));
+		const badge = wandererMarks.badge(1, two, now, '', [201]);
+		assert.ok(/>W2<\/span>$/.test(badge) && badge.indexOf('Bravo &lt;B&gt;') > 0);
+		// one map (and answers from before several maps): plain W, the map's name
+		assert.strictEqual(wandererMarks.label(STATE, [101]), 'W');
+		assert.deepStrictEqual(wandererMarks.mapOf([101], STATE), { map: 'Otherworld <Chain>', synced: '2026-12-04T22:31:05Z', n: 1, of: 1 });
+		assert.strictEqual(wandererMarks.receive({ signatures: {}, wanderer: two }), true);
+		assert.deepStrictEqual(wandererMarks.state.l, two.l);
+		assert.strictEqual(wandererMarks.state.maps.length, 2);
+	});
+
+	it('gives the badge the hole it is for', () => {
+		const r = chainResult();
+		const seen = [];
+		wandererMarks.flag(r, id => (id === 11 ? 1 : 0), (mark, wh) => { seen.push([mark, wh]); return 'W'; });
+		assert.deepStrictEqual(seen, [[1, 11]]);
+	});
+
 	it('flags the far node and line of a hole from Wanderer only (not Tripwire holes or EVE-Scout links)', () => {
 		const r = chainResult();
 		const n = wandererMarks.flag(r, id => (id === 11 ? 1 : 0), () => "<span class='wanderer-badge'>W</span>");

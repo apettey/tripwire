@@ -55,10 +55,10 @@ function wanderer_push_tw_rows(PDO $db, $maskID) {
     return [$sigs, $holes];
 }
 
-/** Rows of fork_wanderer_pushed: "kind:key" => [...] (wanderer_push_plan's $mapping) */
-function wanderer_push_mapping(PDO $db, $maskID) {
-    $stmt = $db->prepare('SELECT kind, pushKey, wandererID, origin, seen, attempts, missing, missingSince, dismissed, state FROM fork_wanderer_pushed WHERE maskID = ?');
-    $stmt->execute([(string) $maskID]);
+/** A link's rows of fork_wanderer_pushed: "kind:key" => [...] (wanderer_push_plan's $mapping) */
+function wanderer_push_mapping(PDO $db, $linkID) {
+    $stmt = $db->prepare('SELECT kind, pushKey, wandererID, origin, seen, attempts, missing, missingSince, dismissed, state FROM fork_wanderer_pushed WHERE linkID = ?');
+    $stmt->execute([(int) $linkID]);
     $out = [];
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
         $state = json_decode((string) $r['state'], true);
@@ -71,18 +71,18 @@ function wanderer_push_mapping(PDO $db, $maskID) {
 }
 
 /** Saves a mapping row ($set: the columns to write; a new row gets the defaults for the rest) */
-function wanderer_push_save(PDO $db, $maskID, $kind, $key, array $set) {
+function wanderer_push_save(PDO $db, $linkID, $kind, $key, array $set) {
     $cols = ['wandererID' => '', 'origin' => 'created', 'seen' => 0, 'attempts' => 0, 'missing' => 0, 'missingSince' => null, 'dismissed' => 0, 'state' => '{}'];
     foreach ($set as $k => $v) $cols[$k] = $k === 'state' ? json_encode($v) : $v;
     $names = array_keys($cols);
     $update = implode(', ', array_map(function ($c) { return "`$c` = VALUES(`$c`)"; }, array_keys($set))) ?: '`kind` = `kind`';
-    $db->prepare('INSERT INTO fork_wanderer_pushed (maskID, kind, pushKey, `' . implode('`, `', $names) . '`, updatedAt) VALUES (?, ?, ?' . str_repeat(', ?', count($names)) . ', UTC_TIMESTAMP())
+    $db->prepare('INSERT INTO fork_wanderer_pushed (linkID, kind, pushKey, `' . implode('`, `', $names) . '`, updatedAt) VALUES (?, ?, ?' . str_repeat(', ?', count($names)) . ', UTC_TIMESTAMP())
             ON DUPLICATE KEY UPDATE ' . $update . ', updatedAt = VALUES(updatedAt)')
-        ->execute(array_merge([(string) $maskID, $kind, (string) $key], array_values($cols)));
+        ->execute(array_merge([(int) $linkID, $kind, (string) $key], array_values($cols)));
 }
 
-function wanderer_push_forget(PDO $db, $maskID, $kind, $key) {
-    $db->prepare('DELETE FROM fork_wanderer_pushed WHERE maskID = ? AND kind = ? AND pushKey = ?')->execute([(string) $maskID, $kind, (string) $key]);
+function wanderer_push_forget(PDO $db, $linkID, $kind, $key) {
+    $db->prepare('DELETE FROM fork_wanderer_pushed WHERE linkID = ? AND kind = ? AND pushKey = ?')->execute([(int) $linkID, $kind, (string) $key]);
 }
 
 /** An answer that ends the run (the server or the token is the problem, not this one object) */
@@ -92,10 +92,10 @@ function wanderer_push_fatal(array $r) {
 }
 
 /**
- * Carries out wanderer_push_plan()'s actions for a mask. Returns the counts ['created', 'adopted', 'updated', 'removed',
+ * Carries out wanderer_push_plan()'s actions for a link. Returns the counts ['created', 'adopted', 'updated', 'removed',
  * 'dismissed', 'errors', 'pending' (left for the next run), 'byKind' => [...], 'fatal' => null | the answer that stopped it].
  */
-function wanderer_push_apply(PDO $db, $maskID, $base, $slug, $token, array $actions) {
+function wanderer_push_apply(PDO $db, $linkID, $base, $slug, $token, array $actions) {
     $path = '/api/maps/' . rawurlencode($slug);
     $counts = ['created' => 0, 'adopted' => 0, 'updated' => 0, 'removed' => 0, 'dismissed' => 0, 'errors' => 0, 'pending' => 0, 'byKind' => [], 'fatal' => null];
     $bump = function ($op, $kind) use (&$counts) {
@@ -103,9 +103,9 @@ function wanderer_push_apply(PDO $db, $maskID, $base, $slug, $token, array $acti
         $counts['byKind'][$kind][$op] = ($counts['byKind'][$kind][$op] ?? 0) + 1;
     };
     $writes = 0;
-    $fail = function ($a, array $r) use (&$counts, $maskID) {
+    $fail = function ($a, array $r) use (&$counts, $linkID) {
         $counts['errors']++;
-        wanderer_log('mask ' . $maskID . ': push ' . $a['op'] . ' ' . $a['kind'] . ' ' . $a['key'] . ' failed: ' . ($r['error'] ?? 'no answer') . ' (HTTP ' . (int) $r['status'] . ')');
+        wanderer_log('link ' . (int) $linkID . ': push ' . $a['op'] . ' ' . $a['kind'] . ' ' . $a['key'] . ' failed: ' . ($r['error'] ?? 'no answer') . ' (HTTP ' . (int) $r['status'] . ')');
         if (wanderer_push_fatal($r)) $counts['fatal'] = $r;
     };
 
@@ -114,27 +114,27 @@ function wanderer_push_apply(PDO $db, $maskID, $base, $slug, $token, array $acti
         $row = $a['row'] ?? null;
         switch ($a['op']) {
             case 'seen':
-                wanderer_push_save($db, $maskID, $a['kind'], $a['key'], ['seen' => 1, 'missing' => 0, 'missingSince' => null, 'attempts' => 0, 'wandererID' => $a['wid'] !== '' ? $a['wid'] : $row['wid']]);
+                wanderer_push_save($db, $linkID, $a['kind'], $a['key'], ['seen' => 1, 'missing' => 0, 'missingSince' => null, 'attempts' => 0, 'wandererID' => $a['wid'] !== '' ? $a['wid'] : $row['wid']]);
                 break;
             case 'miss':
-                wanderer_push_save($db, $maskID, $a['kind'], $a['key'], ['missing' => min(250, (int) $row['missing'] + 1),
+                wanderer_push_save($db, $linkID, $a['kind'], $a['key'], ['missing' => min(250, (int) $row['missing'] + 1),
                     'missingSince' => gmdate('Y-m-d H:i:s', !empty($row['missingSince']) ? (int) $row['missingSince'] : time())]);
                 break;
             case 'dismiss':
-                wanderer_push_save($db, $maskID, $a['kind'], $a['key'], ['dismissed' => 1, 'state' => $a['obj']['state']]);
+                wanderer_push_save($db, $linkID, $a['kind'], $a['key'], ['dismissed' => 1, 'state' => $a['obj']['state']]);
                 $bump('dismissed', $a['kind']);
                 break;
             case 'forget':
-                wanderer_push_forget($db, $maskID, $a['kind'], $a['key']);
+                wanderer_push_forget($db, $linkID, $a['kind'], $a['key']);
                 break;
             case 'link':
                 // (both ways) on the map already: linked as it is, nothing written
-                wanderer_push_save($db, $maskID, $a['kind'], $a['key'], ['origin' => 'adopted', 'seen' => 1, 'state' => $a['obj']['state'], 'wandererID' => (string) ($a['wid'] ?? '')]);
+                wanderer_push_save($db, $linkID, $a['kind'], $a['key'], ['origin' => 'adopted', 'seen' => 1, 'state' => $a['obj']['state'], 'wandererID' => (string) ($a['wid'] ?? '')]);
                 $bump('adopted', $a['kind']);
                 break;
             case 'rebase':
                 // changed in Tripwire to what Wanderer has already: nothing to write
-                wanderer_push_save($db, $maskID, $a['kind'], $a['key'], ['state' => $a['obj']['state'], 'wandererID' => $a['wid'] !== '' ? $a['wid'] : $row['wid']]);
+                wanderer_push_save($db, $linkID, $a['kind'], $a['key'], ['state' => $a['obj']['state'], 'wandererID' => $a['wid'] !== '' ? $a['wid'] : $row['wid']]);
                 break;
         }
     }
@@ -159,14 +159,14 @@ function wanderer_push_apply(PDO $db, $maskID, $base, $slug, $token, array $acti
     foreach ($batch as $a) {
         $row = $a['row'] ?? null;
         if ($a['op'] === 'update') {
-            wanderer_push_save($db, $maskID, $a['kind'], $a['key'], ['state' => $a['obj']['state']]);
+            wanderer_push_save($db, $linkID, $a['kind'], $a['key'], ['state' => $a['obj']['state']]);
             $bump('updated', $a['kind']);
         } elseif ($a['op'] === 'adopt') {
-            wanderer_push_save($db, $maskID, $a['kind'], $a['key'], ['origin' => 'adopted', 'seen' => 1, 'state' => $a['obj']['state'], 'wandererID' => (string) ($a['wid'] ?? '')]);
+            wanderer_push_save($db, $linkID, $a['kind'], $a['key'], ['origin' => 'adopted', 'seen' => 1, 'state' => $a['obj']['state'], 'wandererID' => (string) ($a['wid'] ?? '')]);
             $bump('adopted', $a['kind']);
         } else {
             // a system the push adds keeps its origin when it was the push's before (written again)
-            wanderer_push_save($db, $maskID, $a['kind'], $a['key'], ['origin' => $row['origin'] ?? 'created', 'seen' => 0, 'attempts' => min(250, (int) ($row['attempts'] ?? 0) + 1),
+            wanderer_push_save($db, $linkID, $a['kind'], $a['key'], ['origin' => $row['origin'] ?? 'created', 'seen' => 0, 'attempts' => min(250, (int) ($row['attempts'] ?? 0) + 1),
                 'missing' => 0, 'state' => $a['obj']['state']]);
             if (!$row) $bump('created', $a['kind']);
         }
@@ -188,13 +188,13 @@ function wanderer_push_apply(PDO $db, $maskID, $base, $slug, $token, array $acti
         $got = (string) ($r['json']['data']['id'] ?? '');
         if ($got !== '') $wid = $got;
         if ($a['op'] === 'update') {
-            wanderer_push_save($db, $maskID, 'sig', $a['key'], ['state' => $a['obj']['state'], 'wandererID' => $wid]);
+            wanderer_push_save($db, $linkID, 'sig', $a['key'], ['state' => $a['obj']['state'], 'wandererID' => $wid]);
             $bump('updated', 'sig');
         } elseif ($a['op'] === 'adopt') {
-            wanderer_push_save($db, $maskID, 'sig', $a['key'], ['origin' => 'adopted', 'seen' => 1, 'state' => $a['obj']['state'], 'wandererID' => $wid]);
+            wanderer_push_save($db, $linkID, 'sig', $a['key'], ['origin' => 'adopted', 'seen' => 1, 'state' => $a['obj']['state'], 'wandererID' => $wid]);
             $bump('adopted', 'sig');
         } else {
-            wanderer_push_save($db, $maskID, 'sig', $a['key'], ['origin' => $row['origin'] ?? 'created', 'seen' => 0, 'attempts' => min(250, (int) ($row['attempts'] ?? 0) + 1),
+            wanderer_push_save($db, $linkID, 'sig', $a['key'], ['origin' => $row['origin'] ?? 'created', 'seen' => 0, 'attempts' => min(250, (int) ($row['attempts'] ?? 0) + 1),
                 'missing' => 0, 'state' => $a['obj']['state'], 'wandererID' => $wid]);
             if (!$row) $bump('created', 'sig');
         }
@@ -209,7 +209,7 @@ function wanderer_push_apply(PDO $db, $maskID, $base, $slug, $token, array $acti
             [$src, $tgt] = explode(':', $a['key']);
             $target = '/connections?' . http_build_query(['solar_system_source' => $src, 'solar_system_target' => $tgt]);
         } elseif ($wid === '') {
-            wanderer_push_forget($db, $maskID, $a['kind'], $a['key']);   // no id to remove it by (not on the map any more)
+            wanderer_push_forget($db, $linkID, $a['kind'], $a['key']);   // no id to remove it by (not on the map any more)
             continue;
         } else {
             $target = ['sig' => '/signatures/', 'conn' => '/connections/', 'sys' => '/systems/'][$a['kind']] . rawurlencode($wid);
@@ -220,30 +220,31 @@ function wanderer_push_apply(PDO $db, $maskID, $base, $slug, $token, array $acti
         // answers 422 (not 404). Left in the mapping: the next snapshot shows whether it is gone (forgotten) or not (again)
         if ($r['error'] !== null && $a['kind'] === 'sig' && (int) $r['status'] === 422) continue;
         if ($r['error'] !== null && (int) $r['status'] !== 404) { $fail($a, $r); if ($counts['fatal']) return $counts; continue; }
-        wanderer_push_forget($db, $maskID, $a['kind'], $a['key']);
+        wanderer_push_forget($db, $linkID, $a['kind'], $a['key']);
         $bump('removed', $a['kind']);
     }
     return $counts;
 }
 
 /**
- * One push run for a mask (row of fork_wanderer_maps, direction 'push'). Returns as wanderer_sync_mask: ['ok' => bool,
- * 'counts' => [...] | 'error' => text]. Shares the import's per-mask lock, so it never overlaps a run or Mask Admin's
- * changes to the link.
+ * One push run for a link (row of fork_wanderer_maps, direction 'push'). Returns as wanderer_sync_mask: ['ok' => bool,
+ * 'counts' => [...] | 'error' => text]. Shares the import's per-mask lock, so it never overlaps a run of the mask's
+ * links or Mask Admin's changes to them.
  */
 function wanderer_push_mask(PDO $db, array $row, $reason = 'interval') {
     $mask = (string) $row['maskID'];
+    $link = (int) $row['linkID'];
     $lock = 'wanderer.' . $mask;
     $got = $db->prepare('SELECT GET_LOCK(CONCAT(LEFT(DATABASE(), 40), ".", ?), 0)');
     $got->execute([$lock]);
     if ((int) $got->fetchColumn() !== 1) return ['ok' => false, 'error' => 'already running', 'busy' => true];
     try {
-        $fresh = wanderer_map_row($db, $mask);
+        $fresh = wanderer_link_row($db, $link, $mask);
         if (!$fresh || !(int) $fresh['enabled'] || $fresh['baseUrl'] !== $row['baseUrl'] || $fresh['mapSlug'] !== $row['mapSlug'] || wanderer_direction($fresh) !== 'push') {
             return ['ok' => false, 'error' => 'the link changed', 'busy' => true];
         }
         $row = $fresh;
-        if ($row['requestedAt'] !== null) $db->prepare('UPDATE fork_wanderer_maps SET requestedAt = NULL WHERE maskID = ?')->execute([$mask]);
+        if ($row['requestedAt'] !== null) $db->prepare('UPDATE fork_wanderer_maps SET requestedAt = NULL WHERE linkID = ?')->execute([$link]);
         $p = wanderer_push_run($db, $row);
         if (!$p['ok']) return wanderer_record_failure($db, $row, $p['status'], $p['error']) + ['fingerprint' => $p['fingerprint']];
         $counts = $p['counts'];
@@ -254,11 +255,11 @@ function wanderer_push_mask(PDO $db, array $row, $reason = 'interval') {
         // pending writes (over the per-run cap) are planned again at once; else the next full check after the interval
         $next = time() + ($counts['pending'] ? WANDERER_PUSH_GAP : 60 * (int) $row['intervalMin']);
         $db->prepare('UPDATE fork_wanderer_maps SET mapName = ?, lastRunAt = UTC_TIMESTAMP(), lastSuccessAt = UTC_TIMESTAMP(), lastError = ?, failures = 0,
-                lastCounts = ?, nextRunAt = ?, firstImportAt = COALESCE(firstImportAt, UTC_TIMESTAMP()), mode = \'push\' WHERE maskID = ?')
-            ->execute([$p['mapName'], $p['problem'], json_encode($stored), wanderer_utc($next), $mask]);
+                lastCounts = ?, nextRunAt = ?, firstImportAt = COALESCE(firstImportAt, UTC_TIMESTAMP()), mode = \'push\' WHERE linkID = ?')
+            ->execute([$p['mapName'], $p['problem'], json_encode($stored), wanderer_utc($next), $link]);
         return ['ok' => true, 'counts' => $counts, 'fingerprint' => $p['fingerprint']];
     } catch (Throwable $e) {
-        wanderer_log('mask ' . $mask . ': push failed: ' . $e->getMessage());
+        wanderer_log(wanderer_link_label($row) . ': push failed: ' . $e->getMessage());
         return wanderer_record_failure($db, $row, 0, 'Internal error while pushing (see the server log)');
     } finally {
         $db->prepare('SELECT RELEASE_LOCK(CONCAT(LEFT(DATABASE(), 40), ".", ?))')->execute([$lock]);
@@ -274,6 +275,7 @@ function wanderer_push_mask(PDO $db, array $row, $reason = 'interval') {
  */
 function wanderer_push_run(PDO $db, array $row, array $opts = []) {
     $mask = (string) $row['maskID'];
+    $link = (int) $row['linkID'];
     // before reading the chain: a change made while this run reads is then seen by the next one
     $fingerprint = wanderer_push_fingerprint($db, $mask);
     $token = wanderer_unseal($row['token']);
@@ -287,16 +289,16 @@ function wanderer_push_run(PDO $db, array $row, array $opts = []) {
     $name = $row['mapName'];
     if ($name === '') $name = wanderer_fetch_name($row['baseUrl'], $row['mapSlug'], $token) ?? $row['mapSlug'];
     $w = wanderer_push_index($snap['systems'], $snap['signatures']);
-    $mapping = wanderer_push_mapping($db, $mask);
-    if (!empty($opts['both'])) $opts['gone'] = wanderer_both_gone($db, $mask, $desired, $sigs, $w);
+    $mapping = wanderer_push_mapping($db, $link);
+    if (!empty($opts['both'])) $opts['gone'] = wanderer_both_gone($db, $link, $desired, $sigs, $w);
     if (!empty($opts['both'])) $opts['protect'] = wanderer_both_protect($db, $row, $desired, $mapping, $w);
     $actions = wanderer_push_plan($desired, $mapping, $w, time(), $opts);
     $held = $actions && $actions[0]['op'] === 'hold';
     $sigsHeld = $actions && $actions[0]['op'] === 'holdsigs' ? (int) $actions[0]['key'] : 0;
     $counts = $held ? ['created' => 0, 'adopted' => 0, 'updated' => 0, 'removed' => 0, 'dismissed' => 0, 'errors' => 0, 'pending' => 0, 'byKind' => [], 'fatal' => null]
-        : wanderer_push_apply($db, $mask, $row['baseUrl'], $row['mapSlug'], $token, $actions);
+        : wanderer_push_apply($db, $link, $row['baseUrl'], $row['mapSlug'], $token, $actions);
     // both ways: what didn't go out, so the import doesn't take Wanderer's value over it (Tripwire wins a tie)
-    $unsent = !empty($opts['both']) && !$held ? wanderer_push_unsent($desired, wanderer_push_mapping($db, $mask), $w) : [];
+    $unsent = !empty($opts['both']) && !$held ? wanderer_push_unsent($desired, wanderer_push_mapping($db, $link), $w) : [];
     if ($counts['fatal']) {
         $f = $counts['fatal'];
         unset($counts['fatal']);

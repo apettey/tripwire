@@ -2,11 +2,12 @@
 // Fork-owned: Wanderer map sync worker (see docker/README.md#wanderer-map-sync and wanderer/wanderer.inc.php).
 //
 // Long-running CLI process (supervisord [program:wanderer-sync]); the only process that reads Wanderer maps (the web
-// request only ever does "Test connection"). For every mask with an enabled link it
+// request only ever does "Test connection"). For every enabled link (a mask may link several maps; runs of one mask take
+// turns, the mask's lock) it
 //   - keeps one event stream (SSE) open when the map offers one and "Use live updates" is on: any map event schedules a
 //     snapshot sync 5 s later (more events in that time: still one; at most one every 30 s), and a full snapshot runs at
 //     least every 15 minutes;
-//   - otherwise (no stream, or while it is down) syncs every N minutes (the mask's interval);
+//   - otherwise (no stream, or while it is down) syncs every N minutes (the link's interval);
 //   - runs at once on "Sync now" (Mask Admin sets requestedAt; picked up within 2 s).
 // A run reads /systems (with connections), /signatures and /structures and reconciles them (wanderer/sync.php). A
 // failing map backs off (up to 30 minutes) without holding up the others; streams are non-blocking (curl_multi).
@@ -67,14 +68,19 @@ function ws_leader(PDO $db) {
     return (int) $db->query("SELECT GET_LOCK(CONCAT(LEFT(DATABASE(), 40), '.wanderer-sync'), 0)")->fetchColumn() === 1;
 }
 
-/** $event: an event came in (lastEventAt); $eventID: its id, kept as the resume point only when it looks like one */
-function ws_status(PDO $db, $mask, $mode, $sseStatus, $event = false, $eventID = null) {
+/** A link's stream status. $event: an event came in (lastEventAt); $eventID: its id, kept as the resume point only when it looks like one */
+function ws_status(PDO $db, $link, $mode, $sseStatus, $event = false, $eventID = null) {
     $validID = $eventID !== null && preg_match('/^[0-9A-Za-z]{10,40}$/', $eventID);
-    $sql = 'UPDATE fork_wanderer_maps SET mode = ?, sseStatus = ?' . ($event ? ', lastEventAt = UTC_TIMESTAMP()' : '') . ($validID ? ', lastEventID = ?' : '') . ' WHERE maskID = ?';
+    $sql = 'UPDATE fork_wanderer_maps SET mode = ?, sseStatus = ?' . ($event ? ', lastEventAt = UTC_TIMESTAMP()' : '') . ($validID ? ', lastEventID = ?' : '') . ' WHERE linkID = ?';
     $args = [$mode, mb_substr((string) $sseStatus, 0, 120)];
     if ($validID) $args[] = $eventID;
-    $args[] = (string) $mask;
+    $args[] = (int) $link;
     $db->prepare($sql)->execute($args);
+}
+
+/** "mask 123.4 link 5" ($row: the link, when the pass still has it) */
+function ws_label(?array $row, $link) {
+    return $row ? wanderer_link_label($row) : 'link ' . (int) $link;
 }
 
 function ws_run() {
@@ -88,16 +94,17 @@ function ws_run() {
     $lastHeartbeat = time();
     $leader = null;
     $backoff = 0;
-    $debounce = [];     // mask => unix time of the snapshot an event asked for
-    $sseRetry = [];     // mask => unix time to try the stream again
-    $sseFails = [];     // mask => dropped streams in a row
-    $openedAt = [];     // mask => unix time the stream's first byte came
-    $dropRunAt = [];    // mask => unix time a dropped stream last asked for a snapshot
-    $live = [];         // mask => stream connected
-    $opened = [];       // mask => updatedAt of the config the stream was opened with
-    $pushedFp = [];     // push links: mask => the chain's fingerprint the last push run read
-    $pushDue = [];      // push links: mask => unix time a change asked for a run
-    $bothRows = [];     // links both ways (also in $rows): mask => true
+    // (all keyed by linkID; the streams too)
+    $debounce = [];     // link => unix time of the snapshot an event asked for
+    $sseRetry = [];     // link => unix time to try the stream again
+    $sseFails = [];     // link => dropped streams in a row
+    $openedAt = [];     // link => unix time the stream's first byte came
+    $dropRunAt = [];    // link => unix time a dropped stream last asked for a snapshot
+    $live = [];         // link => stream connected
+    $opened = [];       // link => updatedAt of the config the stream was opened with
+    $pushedFp = [];     // push links: link => its mask's chain fingerprint the last push run read
+    $pushDue = [];      // push links: link => unix time a change asked for a run
+    $bothRows = [];     // links both ways (also in $rows): link => true
     $totals = ['runs' => 0, 'failed' => 0, 'events' => 0];
     wanderer_between_requests(function () use ($streams) { $streams->pump(); });
 
@@ -122,16 +129,22 @@ function ws_run() {
                 $rows = [];
                 $pushRows = [];
                 $bothRows = [];
-                foreach ($db->query('SELECT * FROM fork_wanderer_maps WHERE enabled = 1')->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                foreach ($db->query('SELECT * FROM fork_wanderer_maps WHERE enabled = 1 ORDER BY linkID')->fetchAll(PDO::FETCH_ASSOC) as $r) {
                     $dir = wanderer_direction($r);
-                    if ($dir === 'push') $pushRows[(string) $r['maskID']] = $r;
-                    else $rows[(string) $r['maskID']] = $r;
-                    if ($dir === 'both') $bothRows[(string) $r['maskID']] = true;
+                    if ($dir === 'push') $pushRows[(int) $r['linkID']] = $r;
+                    else $rows[(int) $r['linkID']] = $r;
+                    if ($dir === 'both') $bothRows[(int) $r['linkID']] = true;
                 }
+                // a mask's chain fingerprint, read once per pass (several links of a mask share it)
+                $fps = [];
+                $fpOf = function ($mask) use ($db, &$fps) {
+                    if (!isset($fps[$mask])) $fps[$mask] = wanderer_push_fingerprint($db, $mask);
+                    return $fps[$mask];
+                };
                 foreach (array_keys($pushedFp + $pushDue) as $m) if (!isset($pushRows[$m]) && !isset($bothRows[$m])) unset($pushedFp[$m], $pushDue[$m]);
                 // Both ways: a change in Tripwire asks for a run as a Wanderer event does (not while the link backs off)
                 foreach ($bothRows as $m => $_) {
-                    $fp = wanderer_push_fingerprint($db, $m);
+                    $fp = $fpOf((string) $rows[$m]['maskID']);
                     if (array_key_exists($m, $pushedFp) && $fp === $pushedFp[$m]) continue;
                     $next = $rows[$m]['nextRunAt'] === null ? 0 : strtotime($rows[$m]['nextRunAt'] . ' UTC');
                     if ((int) $rows[$m]['failures'] > 0 && $next > $now) continue;
@@ -183,24 +196,24 @@ function ws_run() {
                     else {
                         $c = $result['counts'];
                         if ($c['created'] || $c['updated'] || $c['removed'] || $c['adopted'] || $c['missing'] || $c['held'] || $reason !== 'interval') {
-                            ws_log("mask $m ($reason): created {$c['created']}, adopted {$c['adopted']}, updated {$c['updated']}, removed {$c['removed']}" . ($c['missing'] && !$c['held'] ? ", {$c['missing']} missing (removed if still gone next time)" : '')
+                            ws_log(ws_label($rows[$m] ?? $pushRows[$m] ?? null, $m) . " ($reason): created {$c['created']}, adopted {$c['adopted']}, updated {$c['updated']}, removed {$c['removed']}" . ($c['missing'] && !$c['held'] ? ", {$c['missing']} missing (removed if still gone next time)" : '')
                                 . ($c['held'] ? ', removals held: ' . wanderer_held_text($c['held']) : '') . ($c['errors'] ? ", {$c['errors']} errors" : ''));
                         }
                         if (isset($result['push'])) {
                             $pc = $result['push'];
                             if ($pc['created'] || $pc['adopted'] || $pc['updated'] || $pc['removed'] || $pc['dismissed'] || $pc['errors']) {
-                                ws_log("mask $m push ($reason): created {$pc['created']}, linked {$pc['adopted']}, updated {$pc['updated']}, removed {$pc['removed']}"
+                                ws_log(ws_label($rows[$m] ?? $pushRows[$m] ?? null, $m) . " push ($reason): created {$pc['created']}, linked {$pc['adopted']}, updated {$pc['updated']}, removed {$pc['removed']}"
                                     . ($pc['dismissed'] ? ", {$pc['dismissed']} left alone (deleted in Wanderer)" : '') . ($pc['errors'] ? ", {$pc['errors']} errors" : ''));
                             }
                         }
-                        if (!empty($live[$m]) && !isset($bothRows[$m])) $db->prepare('UPDATE fork_wanderer_maps SET nextRunAt = ? WHERE maskID = ?')->execute([wanderer_utc(time() + WANDERER_LIVE_RECONCILE), $m]);
+                        if (!empty($live[$m]) && !isset($bothRows[$m])) $db->prepare('UPDATE fork_wanderer_maps SET nextRunAt = ? WHERE linkID = ?')->execute([wanderer_utc(time() + WANDERER_LIVE_RECONCILE), $m]);
                     }
                 }
 
                 // Push links: a change of the mask's chain (its fingerprint) asks for a run; "Sync now" and the interval too.
                 // A link that keeps failing waits for its backoff (nextRunAt) whatever changes meanwhile.
                 foreach ($pushRows as $m => $r) {
-                    $fp = wanderer_push_fingerprint($db, $m);
+                    $fp = $fpOf((string) $r['maskID']);
                     if (!array_key_exists($m, $pushedFp) || $fp !== $pushedFp[$m]) { if (!isset($pushDue[$m])) $pushDue[$m] = $now + WANDERER_PUSH_DEBOUNCE; }
                     if (time() - $passStart >= WS_RUNS_BUDGET) continue;
                     $lastRun = $r['lastRunAt'] === null ? 0 : strtotime($r['lastRunAt'] . ' UTC');
@@ -221,7 +234,7 @@ function ws_run() {
                     if (!$result['ok']) { $totals['failed']++; continue; }
                     $c = $result['counts'];
                     if ($c['created'] || $c['adopted'] || $c['updated'] || $c['removed'] || $c['dismissed'] || $c['errors'] || $reason === 'requested') {
-                        ws_log("mask $m push ($reason): created {$c['created']}, adopted {$c['adopted']}, updated {$c['updated']}, removed {$c['removed']}"
+                        ws_log(ws_label($rows[$m] ?? $pushRows[$m] ?? null, $m) . " push ($reason): created {$c['created']}, adopted {$c['adopted']}, updated {$c['updated']}, removed {$c['removed']}"
                             . ($c['dismissed'] ? ", {$c['dismissed']} left alone (deleted in Wanderer)" : '') . ($c['pending'] ? ", {$c['pending']} for the next run" : '')
                             . ($c['errors'] ? ", {$c['errors']} errors" : ''));
                     }
@@ -234,7 +247,7 @@ function ws_run() {
                     $live[$m] = true;
                     $openedAt[$m] = time();   // the backoff starts over only once it stays up (WS_STREAM_STEADY)
                     ws_status($db, $m, 'live', 'Connected');
-                    ws_log("mask $m: live updates connected");
+                    ws_log(ws_label($rows[$m] ?? $pushRows[$m] ?? null, $m) . ": live updates connected");
                 } elseif ($h['type'] === 'event') {
                     $ev = $h['event'];
                     if ($ev['event'] === 'connected') continue;
@@ -247,7 +260,7 @@ function ws_run() {
                         $ref = wanderer_sse_refusal($h['status'], $h['body']);
                         $sseRetry[$m] = time() + $ref['retry'];
                         ws_status($db, $m, 'polling', $ref['status']);
-                        ws_log("mask $m: " . $ref['status'] . ' (HTTP ' . $h['status'] . ')');
+                        ws_log(ws_label($rows[$m] ?? $pushRows[$m] ?? null, $m) . ": " . $ref['status'] . ' (HTTP ' . $h['status'] . ')');
                     } else {
                         if (!empty($h['opened']) && time() - ($openedAt[$m] ?? time()) >= WS_STREAM_STEADY) $sseFails[$m] = 0;
                         unset($openedAt[$m]);
@@ -255,7 +268,7 @@ function ws_run() {
                         $wait = min(300, 5 * (2 ** min(6, $sseFails[$m] - 1)));
                         $sseRetry[$m] = time() + $wait;
                         ws_status($db, $m, 'polling', 'Live updates dropped; reconnecting');
-                        ws_log("mask $m: stream closed (" . ($h['error'] ?: 'by the server') . "), reconnecting in {$wait}s");
+                        ws_log(ws_label($rows[$m] ?? $pushRows[$m] ?? null, $m) . ": stream closed (" . ($h['error'] ?: 'by the server') . "), reconnecting in {$wait}s");
                         // anything missed while it was down: the resume (last_event_id) replays it, and a snapshot catches the
                         // rest (at most once per the mask's interval, so a server that keeps dropping us doesn't cause a run each time)
                         $every = 60 * max(1, (int) ($rows[$m]['intervalMin'] ?? 2));

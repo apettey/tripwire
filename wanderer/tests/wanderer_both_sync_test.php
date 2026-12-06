@@ -30,6 +30,9 @@ function connect() {
     return $db;
 }
 function cleanup(PDO $db, $mask) {
+    foreach (['fork_wanderer_objects', 'fork_wanderer_pushed'] as $t) {   // (a link's rows: by its linkID)
+        try { $db->prepare("DELETE FROM $t WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?)")->execute([$mask]); } catch (Throwable $e) { /* table not there */ }
+    }
     foreach (['wormholes', 'signatures', 'fork_wanderer_pushed', 'fork_wanderer_objects', 'fork_wanderer_maps', 'fork_audit_log'] as $t) {
         try { $db->prepare("DELETE FROM $t WHERE maskID = ?")->execute([$mask]); } catch (Throwable $e) { /* table not there */ }
     }
@@ -165,7 +168,7 @@ try {
     $sentLife = q($db, 'SELECT id, lifeLeft FROM signatures WHERE id IN (?, ?, ?)', [$pqr, $stu, $site]);
     both($db, $mask);
     check('what Tripwire sent is not kept alive by Wanderer listing it (it expires in Tripwire, then leaves the map)', q($db, 'SELECT id, lifeLeft FROM signatures WHERE id IN (?, ?, ?)', [$pqr, $stu, $site]), $sentLife);
-    $sent = (int) q($db, 'SELECT COUNT(*) n FROM fork_wanderer_objects WHERE maskID = ? AND origin = "created"', [$mask])[0]['n'];
+    $sent = (int) q($db, 'SELECT COUNT(*) n FROM fork_wanderer_objects WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?) AND origin = "created"', [$mask])[0]['n'];
     check('imported: only what Tripwire lacked', $sent > 0 && $sent === $r['counts']['created'], true);
     $marks = wanderer_marks($db, $mask);
     $marked = array_map('intval', array_keys((array) ($marks['s'] ?? [])));
@@ -218,7 +221,7 @@ try {
 
     // ---- Tripwire's clean-up removes something from Wanderer (Wanderer was down, nothing kept it alive): not removed from
     // the map, and back in Tripwire ----
-    $db->prepare('UPDATE fork_wanderer_objects SET expiresAt = ? WHERE maskID = ? AND kind = "whsig"')->execute([time() - 60, $mask]);
+    $db->prepare('UPDATE fork_wanderer_objects SET expiresAt = ? WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?) AND kind = "whsig"')->execute([time() - 60, $mask]);
     $db->prepare('DELETE FROM wormholes WHERE maskID = ? AND initialID = ?')->execute([$mask, twSig($db, $mask, 'mno345')['id']]);
     $db->prepare('DELETE FROM signatures WHERE maskID = ? AND signatureID = ?')->execute([$mask, 'mno345']);
     $writes = [];
@@ -228,7 +231,7 @@ try {
     both($db, $mask);
     check('and then quiet', $writes, []);
     // the same for a hole both had (its two signatures are mapped by the import with the connection)
-    $db->prepare('UPDATE fork_wanderer_objects SET expiresAt = ? WHERE maskID = ? AND kind = "hole" AND wandererKey = ?')->execute([time() - 60, $mask, 'c0000000-0000-4000-8000-000000000001']);
+    $db->prepare('UPDATE fork_wanderer_objects SET expiresAt = ? WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?) AND kind = "hole" AND wandererKey = ?')->execute([time() - 60, $mask, 'c0000000-0000-4000-8000-000000000001']);
     $db->prepare('DELETE FROM wormholes WHERE id = ?')->execute([$h1]);
     $db->prepare('DELETE FROM signatures WHERE maskID = ? AND signatureID IN ("abc123", "xyz789")')->execute([$mask]);
     $writes = [];
@@ -413,15 +416,15 @@ try {
     check('switched to import: no both-ways run', wanderer_both_mask($db, linkRow($db, $mask))['busy'] ?? false, true);
 
     // ---- an import link switched to both ways keeps what it imported (Mask Admin keeps the import's mappings) ----
-    $db->prepare('DELETE FROM fork_wanderer_objects WHERE maskID = ?')->execute([$mask]);
-    $db->prepare('DELETE FROM fork_wanderer_pushed WHERE maskID = ?')->execute([$mask]);
+    $db->prepare('DELETE FROM fork_wanderer_objects WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?)')->execute([$mask]);
+    $db->prepare('DELETE FROM fork_wanderer_pushed WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?)')->execute([$mask]);
     $db->prepare('UPDATE fork_wanderer_maps SET firstImportAt = NULL, lastCounts = NULL, plannedAt = NULL WHERE maskID = ?')->execute([$mask]);
     check('import ok', wanderer_sync_mask($db, linkRow($db, $mask))['ok'], true);
-    $imported = q($db, 'SELECT kind, wandererKey, origin FROM fork_wanderer_objects WHERE maskID = ? ORDER BY kind, wandererKey', [$mask]);
+    $imported = q($db, 'SELECT kind, wandererKey, origin FROM fork_wanderer_objects WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?) ORDER BY kind, wandererKey', [$mask]);
     $db->prepare('UPDATE fork_wanderer_maps SET direction = "both", firstImportAt = NULL, lastCounts = NULL, plannedAt = NULL WHERE maskID = ?')->execute([$mask]);
     $writes = [];
     check('then both ways: ok', both($db, $mask)['ok'], true);
-    check("what was imported stays the sync's (W marked)", q($db, 'SELECT kind, wandererKey, origin FROM fork_wanderer_objects WHERE maskID = ? ORDER BY kind, wandererKey', [$mask]), $imported);
+    check("what was imported stays the sync's (W marked)", q($db, 'SELECT kind, wandererKey, origin FROM fork_wanderer_objects WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?) ORDER BY kind, wandererKey', [$mask]), $imported);
     $def = twSig($db, $mask, 'low111');
     $db->prepare('UPDATE signatures SET lifeLeft = NOW() + INTERVAL 10 MINUTE WHERE id = ?')->execute([$def['id']]);
     both($db, $mask);
@@ -430,10 +433,10 @@ try {
 
     // ---- switched to import and back while the import holds a Wanderer user's removal (missing once): not written back ----
     $db->prepare('UPDATE fork_wanderer_maps SET direction = "pull" WHERE maskID = ?')->execute([$mask]);
-    $db->prepare('DELETE FROM fork_wanderer_pushed WHERE maskID = ?')->execute([$mask]);   // (as Mask Admin's switch does)
+    $db->prepare('DELETE FROM fork_wanderer_pushed WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?)')->execute([$mask]);   // (as Mask Admin's switch does)
     setW($F, 'ZZZ-999', ['deleted' => true]);
     wanderer_sync_mask($db, linkRow($db, $mask));
-    check('(the import holds it: missing once)', [twSig($db, $mask, 'zzz999') !== null, (int) q($db, 'SELECT missing FROM fork_wanderer_objects WHERE maskID = ? AND kind = "sig" AND wandererKey = ?', [$mask, $zzz['id']])[0]['missing']], [true, 1]);
+    check('(the import holds it: missing once)', [twSig($db, $mask, 'zzz999') !== null, (int) q($db, 'SELECT missing FROM fork_wanderer_objects WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?) AND kind = "sig" AND wandererKey = ?', [$mask, $zzz['id']])[0]['missing']], [true, 1]);
     $db->prepare('UPDATE fork_wanderer_maps SET direction = "both" WHERE maskID = ?')->execute([$mask]);
     $writes = [];
     for ($i = 0; $i < 3; $i++) both($db, $mask);
@@ -441,7 +444,7 @@ try {
 
     // ---- on an import link a pilot scans a hole's far side Wanderer has no signature for, then it goes both ways: sent ----
     $db->prepare('UPDATE fork_wanderer_maps SET direction = "pull" WHERE maskID = ?')->execute([$mask]);
-    $db->prepare('DELETE FROM fork_wanderer_pushed WHERE maskID = ?')->execute([$mask]);
+    $db->prepare('DELETE FROM fork_wanderer_pushed WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?)')->execute([$mask]);
     $lowID = (int) twSig($db, $mask, 'low111')['id'];
     $far = (int) q($db, 'SELECT IF(initialID = ?, secondaryID, initialID) far FROM wormholes WHERE maskID = ? AND ? IN (initialID, secondaryID)', [$lowID, $mask, $lowID])[0]['far'];
     $farSys = (int) q($db, 'SELECT systemID FROM signatures WHERE id = ?', [$far])[0]['systemID'];
@@ -455,7 +458,7 @@ try {
     // ---- on an import link a pilot edits a site's signature ID and moves a hole's far side, then it goes both ways: the
     // new forms go out, the old ones leave the map, no copies in Tripwire ----
     $db->prepare('UPDATE fork_wanderer_maps SET direction = "pull" WHERE maskID = ?')->execute([$mask]);
-    $db->prepare('DELETE FROM fork_wanderer_pushed WHERE maskID = ?')->execute([$mask]);
+    $db->prepare('DELETE FROM fork_wanderer_pushed WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?)')->execute([$mask]);
     $F['signatures'][] = array_merge($zzz, ['id' => '51000000-0000-4000-8000-000000000097', 'eve_id' => 'SIT-100', 'name' => 'A site']);
     wanderer_sync_mask($db, linkRow($db, $mask));
     wanderer_sync_mask($db, linkRow($db, $mask));
@@ -476,7 +479,7 @@ try {
     // ---- on an import link Wanderer users rename a site, add a hole's far side and remove a hole's side, and it goes
     // both ways before the import has seen it: all three come in, none is undone on the map ----
     $db->prepare('UPDATE fork_wanderer_maps SET direction = "pull" WHERE maskID = ?')->execute([$mask]);
-    $db->prepare('DELETE FROM fork_wanderer_pushed WHERE maskID = ?')->execute([$mask]);
+    $db->prepare('DELETE FROM fork_wanderer_pushed WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?)')->execute([$mask]);
     $F['signatures'][] = array_merge($zzz, ['id' => '51000000-0000-4000-8000-000000000096', 'eve_id' => 'REN-100', 'name' => 'To be renamed']);
     wanderer_sync_mask($db, linkRow($db, $mask));
     $low = twSig($db, $mask, 'low111');
@@ -495,7 +498,7 @@ try {
     // ---- on an import link a pilot edits one signature's ID and deletes another; the first answer after the switch has
     // no systems: the switch waits for a real answer, then the edit and the delete go out ----
     $db->prepare('UPDATE fork_wanderer_maps SET direction = "pull" WHERE maskID = ?')->execute([$mask]);
-    $db->prepare('DELETE FROM fork_wanderer_pushed WHERE maskID = ?')->execute([$mask]);
+    $db->prepare('DELETE FROM fork_wanderer_pushed WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?)')->execute([$mask]);
     wanderer_sync_mask($db, linkRow($db, $mask));
     $db->prepare('UPDATE signatures SET signatureID = "sit102" WHERE maskID = ? AND signatureID = "sit101"')->execute([$mask]);
     pilotDeletes($db, $mask, 'ren101', HOME);
@@ -505,7 +508,7 @@ try {
     $writes = [];
     both($db, $mask, 'event');
     check('the first answer after the switch has no systems: nothing written, the switch not done yet',
-        [$writes, (int) q($db, 'SELECT COUNT(*) n FROM fork_wanderer_pushed WHERE maskID = ?', [$mask])[0]['n']], [[], 0]);
+        [$writes, (int) q($db, 'SELECT COUNT(*) n FROM fork_wanderer_pushed WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?)', [$mask])[0]['n']], [[], 0]);
     $noSystems = false;
     for ($i = 0; $i < 3; $i++) both($db, $mask, 'event');
     check("then a pilot's edit and delete made while import-only go out, no copies",

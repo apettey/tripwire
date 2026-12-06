@@ -1,5 +1,5 @@
 const wandererSync = {
-	// Mask Admin > Wanderer (fork feature): link the mask to a Wanderer map (wanderer.ltd or self-hosted); the server's
+	// Mask Admin > Wanderer (fork feature): link the mask to Wanderer maps (wanderer.ltd or self-hosted, up to 5); the server's
 	// wanderer_sync.worker.php then keeps the two in step, one way, whether or not anyone has Tripwire open: Wanderer ->
 	// Tripwire (direction "pull", import), Tripwire -> Wanderer ("push", export) or both ways ("both": push, then import). Mask admins only (public/wanderer.php). The Map API token is write-only: once saved it
 	// shows as "saved, ends ...abcd". The page polls the status every 5 s while it is open.
@@ -9,7 +9,7 @@ const wandererSync = {
 	URL: "wanderer.php",
 	WINDOW: "wanderer",
 	POLL_MS: 5000,
-	data: null,		// last GET answer: {link, csrf, intervals, defaults, serverEnabled, now}
+	data: null,		// last GET answer: {links, maxLinks, csrf, intervals, defaults, serverEnabled, now}
 	busy: false,
 	pollTimer: null,
 
@@ -188,9 +188,10 @@ const wandererSync = {
 		return "";
 	},
 
-	formHtml: function(data) {
+	formHtml: function(data, key) {
 		const w = wandererSync;
 		const link = data && data.link;
+		const k = w.escape(key === undefined ? (link ? link.linkID : "new") : key);
 		const d = (data && data.defaults) || { baseUrl: "https://wanderer.ltd", intervalMin: 2 };
 		const interval = link ? link.intervalMin : d.intervalMin;
 		const intervals = (data && data.intervals) || [1, 2, 5, 10, 15];
@@ -198,18 +199,18 @@ const wandererSync = {
 		const push = w.isPush(link);
 		const both = w.isBoth(link);
 		return "<table class='ws-form" + (push ? " ws-push" : "") + (both ? " ws-both" : "") + "'>"
-			+ "<tr><th><label for='ws-url'>Wanderer address</label></th><td><input type='text' id='ws-url' class='ws-url' maxlength='255' value='" + w.escape(link ? link.baseUrl : d.baseUrl) + "'>"
+			+ "<tr><th><label for='ws-url-" + k + "'>Wanderer address</label></th><td><input type='text' id='ws-url-" + k + "' class='ws-url' maxlength='255' value='" + w.escape(link ? link.baseUrl : d.baseUrl) + "'>"
 			+ " <span class='ws-dim'>wanderer.ltd or your own Wanderer</span></td></tr>"
-			+ "<tr><th><label for='ws-slug'>Map</label></th><td><input type='text' id='ws-slug' class='ws-slug' maxlength='200' value='" + w.escape(link ? link.mapSlug : "") + "' placeholder='my-map'>"
+			+ "<tr><th><label for='ws-slug-" + k + "'>Map</label></th><td><input type='text' id='ws-slug-" + k + "' class='ws-slug' maxlength='200' value='" + w.escape(link ? link.mapSlug : "") + "' placeholder='my-map'>"
 			+ " <span class='ws-dim'>the map's slug or id (pasting its address works too)</span></td></tr>"
-			+ "<tr><th><label for='ws-token'>Map API token</label></th><td><input type='password' id='ws-token' class='ws-token' maxlength='200' autocomplete='off' placeholder='" + w.escape(tokenHint || "paste the token") + "'>"
+			+ "<tr><th><label for='ws-token-" + k + "'>Map API token</label></th><td><input type='password' id='ws-token-" + k + "' class='ws-token' maxlength='200' autocomplete='off' placeholder='" + w.escape(tokenHint || "paste the token") + "'>"
 			+ " <span class='ws-dim'>Wanderer: map settings &gt; Public API. " + (tokenHint ? "Leave empty to keep the saved one." : "Stored encrypted, never shown again.") + "</span></td></tr>"
-			+ "<tr><th><label for='ws-direction'>Direction</label></th><td><select id='ws-direction' class='ws-direction'>"
+			+ "<tr><th><label for='ws-direction-" + k + "'>Direction</label></th><td><select id='ws-direction-" + k + "' class='ws-direction'>"
 			+ "<option value='pull'" + (push || both ? "" : " selected") + ">Wanderer -&gt; Tripwire (import the Wanderer map)</option>"
 			+ "<option value='push'" + (push ? " selected" : "") + ">Tripwire -&gt; Wanderer (send this mask's chain to Wanderer)</option>"
 			+ "<option value='both'" + (both ? " selected" : "") + ">Both ways (Tripwire wins when both change the same thing)</option>"
-			+ "</select> <span class='ws-dim'>import &lt;-&gt; push starts the link afresh; to or from both ways keeps what the sync knows</span></td></tr>"
-			+ "<tr><th><label for='ws-interval'>Sync every</label></th><td><select id='ws-interval' class='ws-interval'>"
+			+ "</select>" + (link ? " <span class='ws-dim'>import &lt;-&gt; push starts the link afresh; to or from both ways keeps what the sync knows</span>" : "") + "</td></tr>"
+			+ "<tr><th><label for='ws-interval-" + k + "'>Sync every</label></th><td><select id='ws-interval-" + k + "' class='ws-interval'>"
 			+ intervals.map(function(m) { return "<option value='" + m + "'" + (m === interval ? " selected" : "") + ">" + m + " min</option>"; }).join("")
 			+ "</select> <span class='ws-dim ws-pull-only'><span class='ws-not-both'>when live updates aren't available</span><span class='ws-both-only'>a full check; Tripwire's changes go out within seconds</span></span><span class='ws-dim ws-push-only'>a full check; changes go out within seconds</span></td></tr>"
 			+ "<tr class='ws-pull-only'><th></th><td><label><input type='checkbox' class='ws-live'" + (!link || link.live ? " checked" : "") + "> Use live updates when available</label>"
@@ -218,8 +219,7 @@ const wandererSync = {
 			+ "<span class='ws-pull-only ws-not-both'>this mask's map in step with Wanderer</span><span class='ws-both-only'>this mask's map and Wanderer in step</span><span class='ws-push-only'>the Wanderer map in step with this mask</span></label></td></tr>"
 			+ "</table>"
 			+ "<p class='ws-buttons'><button type='button' class='ws-test'>Test connection</button> <button type='button' class='ws-save'>" + w.saveLabel(link, w.direction(link && link.direction)) + "</button>"
-			+ (link ? " <button type='button' class='ws-now'>Sync now</button> <button type='button' class='ws-disconnect'>Disconnect...</button>" : "") + "</p>"
-			+ "<p class='ws-result' aria-live='polite'></p>";
+			+ (link ? " <button type='button' class='ws-cancel'>Cancel</button>" : "") + "</p>";
 	},
 
 	/** The Save button: "Save" for a link, else what saving starts */
@@ -235,18 +235,69 @@ const wandererSync = {
 		return "Saved. The first import starts within seconds; it raises no alerts.";
 	},
 
+	/** A link as statusRows and formHtml take it: the page's answer with this one link */
+	view: function(data, link) {
+		return Object.assign({}, data || {}, { link: link || null });
+	},
+
+	/** The links of a GET answer (also one from before several maps: {link}) */
+	linksOf: function(data) {
+		if (!data) { return []; }
+		if (Array.isArray(data.links)) { return data.links; }
+		return data.link ? [data.link] : [];
+	},
+
+	/** A link's heading: its map's name, and which way it goes */
+	linkTitle: function(link) {
+		const w = wandererSync;
+		const way = w.isPush(link) ? "Tripwire -> Wanderer" : (w.isBoth(link) ? "both ways" : "Wanderer -> Tripwire");
+		return (link.mapName || link.mapSlug) + " (" + way + (link.enabled ? "" : ", paused") + ")";
+	},
+
+	statusHtml: function(data, link, now, systemName) {
+		const w = wandererSync;
+		const rows = w.statusRows(w.view(data, link), now, systemName);
+		return rows.length ? "<table class='ws-status-table'>" + rows.map(function(r) { return "<tr><th>" + w.escape(r[0]) + "</th><td>" + r[1] + "</td></tr>"; }).join("") + "</table>" : "";
+	},
+
+	/** One linked map: heading, status, its buttons, and its form (hidden until Change) */
+	linkHtml: function(data, link, now, systemName) {
+		const w = wandererSync;
+		return "<div class='ws-link' data-link='" + w.escape(link.linkID) + "'>"
+			+ "<h4>" + w.escape(w.linkTitle(link)) + "</h4>"
+			+ "<div class='ws-status'>" + w.statusHtml(data, link, now, systemName) + "</div>"
+			+ "<p class='ws-actions'><button type='button' class='ws-now'>Sync now</button> <button type='button' class='ws-edit'>Change...</button> <button type='button' class='ws-disconnect'>Disconnect...</button></p>"
+			+ "<div class='ws-form-box hidden'>" + w.formHtml(w.view(data, link)) + "</div>"
+			+ "<p class='ws-result' aria-live='polite'></p></div>";
+	},
+
+	/** The form for another map ("Add a map"; open at once when nothing is linked yet) */
+	newLinkHtml: function(data) {
+		const w = wandererSync;
+		const links = w.linksOf(data);
+		const max = (data && data.maxLinks) || 5;
+		if (links.length >= max) { return "<p class='ws-dim ws-add-note'>" + max + " maps are linked, the most a mask may have: disconnect one to link another.</p>"; }
+		return "<div class='ws-link ws-new' data-link='new'>"
+			+ (links.length ? "<p class='ws-actions'><button type='button' class='ws-add'>Add a map...</button></p>" : "")
+			+ "<div class='ws-form-box" + (links.length ? " hidden" : "") + "'>" + (links.length ? "<h4>Another Wanderer map</h4>" : "") + w.formHtml(w.view(data, null), "new") + "</div>"
+			+ "<p class='ws-result' aria-live='polite'></p></div>";
+	},
+
 	pageHtml: function(data, now, systemName) {
 		const w = wandererSync;
-		const rows = w.statusRows(data, now, systemName);
+		const links = w.linksOf(data);
 		return "<h3>Wanderer map sync</h3>"
-			+ "<p class='ws-dim'>Keeps this mask's chain and a <a href='https://wanderer.ltd' target='_blank' rel='noopener noreferrer'>Wanderer</a> map in step. "
+			+ "<p class='ws-dim'>Keeps this mask's chain and <a href='https://wanderer.ltd' target='_blank' rel='noopener noreferrer'>Wanderer</a> maps in step. "
 			+ "<b>Wanderer -&gt; Tripwire:</b> holes, signatures, structures and system notes come from Wanderer and are marked W; everything Tripwire has on its own stays and nothing is sent to Wanderer. "
 			+ "<b>Tripwire -&gt; Wanderer:</b> holes and signatures go to the Wanderer map seconds after they change here, with the systems they need; what Wanderer has on its own stays and nothing is imported. "
 			+ "One way, edits on the receiving side stay until the source changes the same thing. "
 			+ "<b>Both ways:</b> holes and signatures go both ways, and so do removals; system notes and structures only come from Wanderer. When both sides change the same thing, Tripwire's wins.</p>"
+			+ "<p class='ws-dim'><b>Several maps:</b> link up to " + w.escape((data && data.maxLinks) || 5) + " (on wanderer.ltd or your own Wanderer). What one map brings in goes out to the maps Tripwire sends to, "
+			+ "and a hole stays while any linked map still has it.</p>"
 			+ (data && data.serverEnabled === false ? "<p class='ws-bad'>The Wanderer sync is turned off on this server.</p>" : "")
-			+ "<div class='ws-status'>" + (rows.length ? "<table class='ws-status-table'>" + rows.map(function(r) { return "<tr><th>" + w.escape(r[0]) + "</th><td>" + r[1] + "</td></tr>"; }).join("") + "</table>" : "<p class='ws-dim'>No map linked yet.</p>") + "</div>"
-			+ "<div class='ws-form-box'>" + w.formHtml(data) + "</div>";
+			+ (links.length ? "" : "<p class='ws-dim'>No map linked yet.</p>")
+			+ links.map(function(l) { return w.linkHtml(data, l, now, systemName); }).join("")
+			+ w.newLinkHtml(data);
 	},
 
 	disconnectHtml: function(link) {
@@ -254,10 +305,11 @@ const wandererSync = {
 			return "<div class='ws-confirm'><p>Stop sending this mask's chain to <b>" + wandererSync.escape(link.mapName || link.mapSlug) + "</b>? What was sent stays on the Wanderer map.</p>"
 				+ "<p><button type='button' class='ws-disconnect-yes'>Disconnect</button> <button type='button' class='ws-disconnect-no'>Cancel</button></p></div>";
 		}
+		const name = "ws-keep-" + wandererSync.escape(link.linkID);
 		return "<div class='ws-confirm'><p>Stop syncing <b>" + wandererSync.escape(link.mapName || link.mapSlug) + "</b>?"
 			+ (wandererSync.isBoth(link) ? " What was sent stays on the Wanderer map." : "") + "</p>"
-			+ "<p><label><input type='radio' name='ws-keep' value='keep' checked> Keep the imported data (it becomes ordinary Tripwire data)</label><br>"
-			+ "<label><input type='radio' name='ws-keep' value='remove'> Remove what the sync created (things that were in Tripwire before stay)</label></p>"
+			+ "<p><label><input type='radio' name='" + name + "' value='keep' checked> Keep the imported data (it becomes ordinary Tripwire data)</label><br>"
+			+ "<label><input type='radio' name='" + name + "' value='remove'> Remove what the sync created (things that were in Tripwire before stay; so does what another linked map still has)</label></p>"
 			+ "<p><button type='button' class='ws-disconnect-yes'>Disconnect</button> <button type='button' class='ws-disconnect-no'>Cancel</button></p></div>";
 	},
 
@@ -265,18 +317,35 @@ const wandererSync = {
 
 	$window: function() { return $("#dialog-admin .window [data-window='" + wandererSync.WINDOW + "']"); },
 
+	/** A link's box ("new": the form for another map) */
+	$box: function(key) { return wandererSync.$window().find(".ws-link[data-link='" + key + "']"); },
+
+	/** The link of a box ({linkID, ...} from the last answer), or null for the new one */
+	linkOfBox: function($box) {
+		const key = $box.attr("data-link");
+		return wandererSync.linksOf(wandererSync.data).filter(function(l) { return String(l.linkID) === key; })[0] || null;
+	},
+
 	sysName: function(id) {
 		return typeof tripwire !== "undefined" && tripwire.systems && tripwire.systems[id] ? tripwire.systems[id].name : "";
 	},
 
-	result: function(text, bad) {
-		wandererSync.$window().find(".ws-result").toggleClass("ws-bad", !!bad).text(text || "");
+	result: function($box, text, bad) {
+		$box.find(".ws-result").toggleClass("ws-bad", !!bad).text(text || "");
+	},
+
+	/** The ids of the linked maps, to tell whether a fresh answer needs the page drawn again */
+	idsOf: function(data) {
+		return wandererSync.linksOf(data).map(function(l) { return l.linkID; }).join(",");
 	},
 
 	renderStatus: function() {
 		const w = wandererSync;
-		const rows = w.statusRows(w.data, Date.now(), w.sysName);
-		w.$window().find(".ws-status").html(rows.length ? "<table class='ws-status-table'>" + rows.map(function(r) { return "<tr><th>" + w.escape(r[0]) + "</th><td>" + r[1] + "</td></tr>"; }).join("") + "</table>" : "<p class='ws-dim'>No map linked yet.</p>");
+		w.linksOf(w.data).forEach(function(l) {
+			const $box = w.$box(l.linkID);
+			$box.find(".ws-status").html(w.statusHtml(w.data, l, Date.now(), w.sysName));
+			$box.find("h4").first().text(w.linkTitle(l));
+		});
 	},
 
 	render: function() {
@@ -287,9 +356,9 @@ const wandererSync = {
 	load: function(full) {
 		const w = wandererSync;
 		return $.ajax({ url: w.URL, type: "GET", data: { mode: "get" }, dataType: "JSON", cache: false }).done(function(data) {
-			const linkedBefore = !!(w.data && w.data.link);
+			const before = w.idsOf(w.data);
 			w.data = data;
-			if (full || linkedBefore !== !!data.link) { w.render(); } else { w.renderStatus(); }
+			if (full || before !== w.idsOf(data)) { w.render(); } else { w.renderStatus(); }
 		}).fail(function(xhr) {
 			w.stopPoll();
 			w.$window().html("<h3>Wanderer map sync</h3><p class='ws-bad'>" + w.escape((xhr && xhr.responseJSON && xhr.responseJSON.error) || "Couldn't load (HTTP " + (xhr ? xhr.status : "?") + ")") + "</p>");
@@ -302,10 +371,12 @@ const wandererSync = {
 			headers: { "X-CSRF-Token": w.data ? w.data.csrf : "", "X-Requested-With": "XMLHttpRequest" } });
 	},
 
-	form: function() {
-		const $w = wandererSync.$window();
-		return { baseUrl: $w.find(".ws-url").val(), mapSlug: $w.find(".ws-slug").val(), token: $w.find(".ws-token").val(), direction: wandererSync.direction($w.find(".ws-direction").val()),
-			intervalMin: parseInt($w.find(".ws-interval").val(), 10), live: $w.find(".ws-live").is(":checked"), enabled: $w.find(".ws-enabled").is(":checked") };
+	form: function($box) {
+		const link = wandererSync.linkOfBox($box);
+		const f = { baseUrl: $box.find(".ws-url").val(), mapSlug: $box.find(".ws-slug").val(), token: $box.find(".ws-token").val(), direction: wandererSync.direction($box.find(".ws-direction").val()),
+			intervalMin: parseInt($box.find(".ws-interval").val(), 10), live: $box.find(".ws-live").is(":checked"), enabled: $box.find(".ws-enabled").is(":checked") };
+		if (link) { f.linkID = link.linkID; }
+		return f;
 	},
 
 	/** What Test connection shows for wanderer.php's {test} answer: {ok, text}. Wanderer refusing comes back as
@@ -316,14 +387,14 @@ const wandererSync = {
 			+ (t.structuresReadable ? "" : " (structures not readable)") + ". Nothing was changed." };
 	},
 
-	run: function(body, working, done) {
+	run: function($box, body, working, done) {
 		const w = wandererSync;
 		if (w.busy) { return; }
 		w.busy = true;
-		w.result(working);
+		w.result($box, working);
 		w.$window().find("button").prop("disabled", true);
 		w.post(body).done(done).fail(function(xhr) {
-			w.result((xhr && xhr.responseJSON && xhr.responseJSON.error) || "Request failed (HTTP " + (xhr ? xhr.status : "?") + ")", true);
+			w.result($box, (xhr && xhr.responseJSON && xhr.responseJSON.error) || "Request failed (HTTP " + (xhr ? xhr.status : "?") + ")", true);
 		}).always(function() {
 			w.busy = false;
 			w.$window().find("button").prop("disabled", false);
@@ -334,69 +405,109 @@ const wandererSync = {
 		const w = wandererSync;
 		const sel = "#dialog-admin .window [data-window='" + w.WINDOW + "']";
 		const $doc = $(document);
+		const boxOf = function(el) { return $(el).closest(".ws-link"); };
 		$doc.on("click", sel + " .ws-test", function() {
-			const f = w.form();
-			const msg = w.validate(f, !!(w.data && w.data.link && w.data.link.hasToken));
-			if (msg) { w.result(msg, true); return; }
-			w.run(Object.assign({ mode: "test" }, f), "Asking Wanderer...", function(r) {
+			const $box = boxOf(this);
+			const link = w.linkOfBox($box);
+			const f = w.form($box);
+			const msg = w.validate(f, !!(link && link.hasToken));
+			if (msg) { w.result($box, msg, true); return; }
+			w.run($box, Object.assign({ mode: "test" }, f), "Asking Wanderer...", function(r) {
 				const m = w.testMessage(r && r.test);
-				w.result(m.text, !m.ok);
+				w.result($box, m.text, !m.ok);
 			});
 		});
 		$doc.on("click", sel + " .ws-save", function() {
-			const f = w.form();
-			const msg = w.validate(f, !!(w.data && w.data.link && w.data.link.hasToken));
-			if (msg) { w.result(msg, true); return; }
-			const first = !(w.data && w.data.link);
-			w.run(Object.assign({ mode: "save" }, f), "Saving...", function(data) {
+			const $box = boxOf(this);
+			const link = w.linkOfBox($box);
+			const f = w.form($box);
+			const msg = w.validate(f, !!(link && link.hasToken));
+			if (msg) { w.result($box, msg, true); return; }
+			const first = !link;
+			const another = first && w.linksOf(w.data).length > 0;
+			w.run($box, Object.assign({ mode: "save" }, f), "Saving...", function(data) {
 				w.data = data;
 				w.render();
-				w.result(first ? w.savedText(f.direction) : "Saved.");
+				w.result(w.$box(data.linkID), first ? w.savedText(f.direction) : "Saved.");
 				if (first && typeof forkUsage !== "undefined") {
 					if (f.direction === "push") { forkUsage.track("wandererSync", "connected_push"); }
 					else if (f.direction === "both") { forkUsage.track("wandererSync", "connected_both"); }
 					else { forkUsage.track("wandererSync", "connected"); }
+					if (another) { forkUsage.track("wandererSync", "added_map"); }
 				}
 			});
 		});
 		$doc.on("change", sel + " .ws-direction", function() {
+			const $box = boxOf(this);
 			const direction = w.direction($(this).val());
-			w.$window().find(".ws-form").toggleClass("ws-push", direction === "push").toggleClass("ws-both", direction === "both");
-			w.$window().find(".ws-save").text(w.saveLabel(w.data && w.data.link, direction));
+			$box.find(".ws-form").toggleClass("ws-push", direction === "push").toggleClass("ws-both", direction === "both");
+			$box.find(".ws-save").text(w.saveLabel(w.linkOfBox($box), direction));
+		});
+		$doc.on("click", sel + " .ws-edit", function() {
+			const $box = boxOf(this);
+			$box.find(".ws-form-box").toggleClass("hidden");
+		});
+		$doc.on("click", sel + " .ws-add", function() {
+			const $box = boxOf(this);
+			$box.find(".ws-form-box").removeClass("hidden");
+			$(this).closest(".ws-actions").addClass("hidden");
+		});
+		$doc.on("click", sel + " .ws-cancel", function() {
+			const $box = boxOf(this);
+			const link = w.linkOfBox($box);
+			if (link) { $box.find(".ws-form-box").replaceWith("<div class='ws-form-box hidden'>" + w.formHtml(w.view(w.data, link)) + "</div>"); }
+			w.result($box, "");
 		});
 		$doc.on("click", sel + " .ws-now", function() {
-			w.run({ mode: "sync-now" }, "Asking for a sync...", function(data) {
+			const $box = boxOf(this);
+			const link = w.linkOfBox($box);
+			if (!link) { return; }
+			w.run($box, { mode: "sync-now", linkID: link.linkID }, "Asking for a sync...", function(data) {
 				w.data = data;
 				w.renderStatus();
-				w.result("A sync starts within seconds.");
+				w.result($box, "A sync starts within seconds.");
 				if (typeof forkUsage !== "undefined") { forkUsage.track("wandererSync", "synced_now"); }
 			});
 		});
 		$doc.on("click", sel + " .ws-remove-held", function() {
+			const $box = boxOf(this);
+			const link = w.linkOfBox($box);
 			const count = parseInt($(this).attr("data-count"), 10);
-			if (!(count > 0) || !window.confirm(w.heldQuestion(count))) { return; }
-			w.run({ mode: "remove-held", count: count }, "Asking for the removal...", function(data) {
+			if (!link || !(count > 0) || !window.confirm(w.heldQuestion(count))) { return; }
+			w.run($box, { mode: "remove-held", linkID: link.linkID, count: count }, "Asking for the removal...", function(data) {
 				w.data = data;
 				w.renderStatus();
-				w.result("They are removed within seconds.");
+				w.result($box, "They are removed within seconds.");
 			});
 		});
 		$doc.on("click", sel + " .ws-disconnect", function() {
-			if (!w.data || !w.data.link) { return; }
-			w.$window().find(".ws-buttons").after(w.disconnectHtml(w.data.link));
+			const $box = boxOf(this);
+			const link = w.linkOfBox($box);
+			if (!link) { return; }
+			$box.find(".ws-actions").after(w.disconnectHtml(link));
 			$(this).prop("disabled", true);
 		});
-		$doc.on("click", sel + " .ws-disconnect-no", function() { w.$window().find(".ws-confirm").remove(); w.$window().find(".ws-disconnect").prop("disabled", false); });
+		$doc.on("click", sel + " .ws-disconnect-no", function() {
+			const $box = boxOf(this);
+			$box.find(".ws-confirm").remove();
+			$box.find(".ws-disconnect").prop("disabled", false);
+		});
 		$doc.on("click", sel + " .ws-disconnect-yes", function() {
-			const remove = w.$window().find("input[name='ws-keep']:checked").val() === "remove";
-			const wasPush = w.isPush(w.data && w.data.link);
-			const wasBoth = w.isBoth(w.data && w.data.link);
-			w.run({ mode: "disconnect", remove: remove }, remove ? "Removing what the sync created..." : "Disconnecting...", function(data) {
+			const $box = boxOf(this);
+			const link = w.linkOfBox($box);
+			if (!link) { return; }
+			const remove = $box.find("input[name='ws-keep-" + link.linkID + "']:checked").val() === "remove";
+			const wasPush = w.isPush(link);
+			const wasBoth = w.isBoth(link);
+			const name = link.mapName || link.mapSlug;
+			w.run($box, { mode: "disconnect", linkID: link.linkID, remove: remove }, remove ? "Removing what the sync created..." : "Disconnecting...", function(data) {
 				w.data = data;
 				w.render();
-				w.result(remove ? "Disconnected; removed " + data.removed + " synced item(s)."
-					: (wasPush ? "Disconnected. What was sent stays on the Wanderer map." : "Disconnected. The imported data stays as ordinary Tripwire data"
-						+ (wasBoth ? "; what was sent stays on the Wanderer map." : ".")));
+				w.$window().find(".ws-disconnected").remove();
+				w.$window().find("h3").first().after("<p class='ws-result ws-disconnected' aria-live='polite'></p>");
+				w.$window().find(".ws-disconnected").text(name + ": " + (remove ? "disconnected; removed " + data.removed + " synced item(s)."
+					: (wasPush ? "disconnected. What was sent stays on the Wanderer map." : "disconnected. The imported data stays as ordinary Tripwire data"
+						+ (wasBoth ? "; what was sent stays on the Wanderer map." : "."))));
 				if (typeof forkUsage !== "undefined") { forkUsage.track("wandererSync", "disconnected"); }
 			});
 		});
