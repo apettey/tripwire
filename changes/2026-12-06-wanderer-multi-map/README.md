@@ -68,13 +68,18 @@ No new tip: the existing Mask Admin > Wanderer tip leads to the same page, where
 - Dev mock: a second map `second-chain` (token `dev-wanderer-map-token-5678`, "Second Chain": the same chain without
   the hole to J000007, plus a relic and a gas site of its own) with its own state; its `/mock/...` controls take
   `?map=second-chain`.
-- Tests: `wanderer/tests/wanderer_multi_sync_test.php` (dev database: limits, the upgrade from tables keyed by mask
+- Tests: `wanderer/tests/wanderer_multi_sync_test.php` (dev database: the upgrade from tables keyed by mask
   (also one cut short, on temporary tables), two imports adopting, relay to a push link, union and removal, matches
   across kinds, stale or missing maps not keeping, a heal keeping what another map has, marks per map, Disconnect
   keeping what another map has); the other Wanderer tests run per link (also #210's, merged); a model check that kept
   removals are never held; mocha for the page and the marks.
 - Known limit: "the same map once" compares the address and the slug or id as entered, so one map entered once by
   its slug and once by its id is not caught.
+- Known limit: an object one link's sync removed while the other link that has it was paused, hadn't synced for an
+  hour or briefly missed it is not brought back when that link runs again: it takes the removal for a pilot's (left
+  alone while its map keeps it; holes and signatures come back quietly when the audit log shows no pilot's delete).
+- Not covered by tests: the endpoint's 5-map cap, "linked already" and save locking (on the dev stack: "linked already"
+  answered, adding, changing and disconnecting a map worked).
 - Known limit: a hole two maps have keeps the first map's W number (a both-ways link marks only what came from Wanderer).
 - Checked on the dev stack: adding Second Chain next to Otherworld Chain (both ways) imported 2 sites and 2 notes and
   adopted the 6 objects Otherworld had already brought in; the both-ways link sent the 2 sites to Otherworld within
