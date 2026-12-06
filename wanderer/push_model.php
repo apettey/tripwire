@@ -452,8 +452,9 @@ function wanderer_push_sig_body(array $obj, ?array $fields = null, array $have =
     $body = $fields === null ? ['solar_system_id' => (int) $obj['systemID']] : [];
     foreach ($obj['state'] as $k => $v) {
         if ($fields !== null && !in_array($k, $fields, true)) continue;
-        // only the destination class is Tripwire's: the rest of Wanderer's custom_info stays
-        if ($k === 'custom_info') $v = wanderer_push_info($v, $have['custom_info'] ?? null);
+        // only the destination class is Tripwire's: the rest of Wanderer's custom_info stays (a create / adopt with no
+        // class known sends Wanderer's as it is, below)
+        if ($k === 'custom_info' && ($fields !== null || $v !== null)) $v = wanderer_push_info($v, $have['custom_info'] ?? null);
         if ($fields === null && ($v === null || $v === '') && isset($have[$k])) { $body[$k] = $have[$k]; continue; }
         // a field Tripwire no longer knows is cleared on update; on create it is left out
         if ($v === null) { if ($fields !== null) $body[$k] = $k === 'linked_system_id' ? null : ''; continue; }

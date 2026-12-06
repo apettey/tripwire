@@ -301,5 +301,10 @@ check('custom_info: the same class is no change (key order, other keys)', [wande
 check('custom_info: an update merges with what Wanderer has', wanderer_push_sig_body(['systemID' => HOME, 'state' => ['custom_info' => '{"destType":"ls"}']], ['custom_info'], ['custom_info' => '{"destType":"ns","time_status":1}']),
     ['custom_info' => '{"destType":"ls","time_status":1}']);
 
+check("custom_info: an adopt with no class known sends Wanderer's as it is", wanderer_push_sig_body(['systemID' => HOME, 'state' => ['custom_info' => null]], null, ['custom_info' => '{"k162Type":"c3","time_status":1}']),
+    ['solar_system_id' => HOME, 'custom_info' => '{"k162Type":"c3","time_status":1}']);
+check('custom_info: an adopt with a class merges it in', wanderer_push_sig_body(['systemID' => HOME, 'state' => ['custom_info' => '{"destType":"ls"}']], null, ['custom_info' => '{"k162Type":"c3","time_status":1}']),
+    ['solar_system_id' => HOME, 'custom_info' => '{"destType":"ls","time_status":1}']);
+
 echo ($failures ? "FAILED $failures of $count" : "OK: $count checks") . "\n";
 exit($failures ? 1 : 0);

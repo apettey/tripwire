@@ -62,7 +62,7 @@ No new tip: the existing Mask Admin > Wanderer tip leads to the same page, where
 - Linking a signature Tripwire has as "unknown" fills in Wanderer's type and name.
 - The push (also one way) writes only the destination class into a signature's `custom_info` and keeps the rest of
   Wanderer's (`wanderer_push_info`): replacing it lost a lone wormhole signature's EOL and mass, and both ways the import
-  then set the hole stable in Tripwire. The K162 side is also told when the type isn't known (from the hole's side).
+  then set the hole stable in Tripwire (adopting a signature Tripwire knows no class of sends Wanderer's as it is). The K162 side is also told when the type isn't known (from the hole's side).
 - Linking a hole Tripwire has one side of still fills in what Tripwire doesn't know: the far side's system and a blank
   signature ID (a pilot scans in Tripwire, a Wanderer user jumps it).
 - "Sync now" is cleared as soon as a both-ways run starts, also one that fails.
