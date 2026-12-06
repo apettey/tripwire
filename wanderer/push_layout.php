@@ -131,7 +131,8 @@ function wanderer_push_layout(array $actions, array $desired, array $mapping, ar
     foreach ($create as $id => $_) if (!isset($adj[$id])) $adj[$id] = [];
     if (!$adj) return $actions;
     // Home: the mask's, when it is in the chain or on the map; else the system marked Home on the map. Either stays home
-    // while it has no connection (on the map), so a group that left its chain is still known as such
+    // while it has no connection (on the map; the push never removes the mask's home), so a group that left its chain is
+    // still known as such
     $isHere = function ($id) use ($adj, $w) { return $id && (isset($adj[$id]) || isset($w['systems'][$id])); };
     $home = (int) $homeID;
     if (!$isHere($home)) $home = $isHere((int) ($w['home'] ?? 0)) ? (int) $w['home'] : $home;

@@ -210,6 +210,7 @@ check('a bare system a Wanderer user dragged since the push placed it (not pinne
 $oldBare = $mapBare; $oldBare['sys:' . J3]['state'] = [];
 check('one from before the layout off the grid Wanderer uses stays too; on the grid it goes', [ops(wanderer_push_plan($d3, $oldBare, $movedBare)), ops(wanderer_push_plan($d3, $oldBare, array_merge($bare, ['pos' => [J3 => [360, 75]]])))],
     [['forget sys ' . J3], ['delete sys ' . J3]]);
+check('the home of the mask is never removed as bare (left as it is)', ops(wanderer_push_plan($d3, $mapBare, $bare, null, ['home' => J3])), []);
 $notBare = $bare; $notBare['links'][J3] = 1;
 check('a Wanderer user connects it meanwhile: it stays (forgotten)', ops(wanderer_push_plan($d3, $mapBare, $notBare)), ['forget sys ' . J3]);
 $kept = $full; $kept['systems'][J3]['marked'] = true;

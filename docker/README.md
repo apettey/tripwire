@@ -1049,8 +1049,9 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   (a gate doesn't count; no solo systems: such a system isn't synced either way; one brought in before is let go of after
   two snapshots, left in Tripwire, and so is one (a site or a hole to an unknown system) gone from the map while its
   Tripwire signature is in a system with no
-  connection there, e.g. after the push took it off both ways; an answer without any wormhole connection is taken as
-  before, Wanderer lists `[]` on its errors). Structures -> the Structures panel (note "From Wanderer: ...").
+  connection there, e.g. after the push took it off both ways, also on an answer without any wormhole connection (the
+  last hole closed); otherwise an answer without any wormhole connection is taken as before, Wanderer lists `[]` on its
+  errors). Structures -> the Structures panel (note "From Wanderer: ...").
   A system's custom / temporary name, tag, status, labels, lock and description -> one "From Wanderer" system note per
   system (escaped; edited by a user, the sync leaves it alone; also for a system with no connection: it adds nothing to the
   chain and carries what Wanderer users marked on purpose). Not imported: gates and jump bridges, anomalies, system
@@ -1096,7 +1097,8 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   where they put it); Wanderer's `GET /systems` answers every system's position, so nothing lands on a box already on the
   map (20 px clear). The mask's chain is laid out like Tripwire's chain map, left to right: the group of connections with
   the mask's home system (Mask Admin > Discord's home when it is in the chain or on the map, else the system marked Home
-  in Wanderer, the lowest id of several; home also while it has no connection) is a tree from home, one
+  in Wanderer, the lowest id of several; home also while it has no connection, as long as it is on the map: the push
+  never removes the mask's home) is a tree from home, one
   column (210 px) per jump, one row (75 px, Wanderer's own spacing) per branch, children in system id order; other groups
   go to the side (right of home's group, one under the other; without a home the biggest group goes first, where it
   fits). A system added to a group with more than one system on the map goes next to the system it hangs from (the

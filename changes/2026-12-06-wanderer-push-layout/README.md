@@ -57,13 +57,14 @@ No tip: nothing to find; the map just looks right.
   are left out (`solo`); one brought in before is let go of after two snapshots (it stays in Tripwire), and so is one
   (a site, or a hole to an unknown system) gone from the map while its Tripwire signature is in a system with no wormhole
   connection there (both ways: the push
-  took it off as solo; it isn't taken as a Wanderer user's delete). Kept: that system's "From Wanderer" note and its structures (what Wanderer users marked on purpose, adds
+  took it off as solo; it isn't taken as a Wanderer user's delete; also on an answer without any wormhole connection, as
+  when the map's last hole closed: this only lets go). Kept: that system's "From Wanderer" note and its structures (what Wanderer users marked on purpose, adds
   nothing to the chain) and `stats.unconnected` (Mask Admin's "Not connected" count). An answer without any wormhole
   connection is taken as before (Wanderer lists `[]` on its errors).
 - **Layout** (`wanderer/push_layout.php`, pure): groups of the mask's connections (Tripwire's, plus the map's wormhole
   connections that stay). Home's group (Mask Admin > Discord's home system, else the system marked Home in Wanderer, the
   lowest id of several, when the Discord home is neither in the chain nor on the map; home stays home while it has no
-  connection) is a tree from home, left to right: a column (210 px) per jump, a row (75 px) per branch, children in system id order, a
+  connection, as long as it is on the map, and the push never removes the mask's home as bare) is a tree from home, left to right: a column (210 px) per jump, a row (75 px) per branch, children in system id order, a
   taken spot pushing that row and the rows under it down; other groups to the side of it (without a home, the biggest
   group where it fits). A new system in a group with more than one system on the map goes next to the system it hangs
   from. Nothing lands within 20 px of a box on the map. New systems are sent with their position and

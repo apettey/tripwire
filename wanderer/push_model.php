@@ -351,7 +351,8 @@ function wanderer_push_drop_solo(array $desired, array $mapping, array $w, array
  * push_layout.php), is removed ('delete' sys, its Wanderer id is the solar system id) once no connection (of any type) or
  * signature is left on it in Wanderer, in two snapshots in a row ('miss' first: the row's 'missing' counts them); while the push still
  * removes some of them this run, it waits for the next run; with others' connections or signatures it is only forgotten.
- * No system is removed while the answer lists no connections at all but the push has seen some (a broken answer).
+ * No system is removed while the answer lists no connections at all but the push has seen some (a broken answer), nor
+ * the mask's home ($opts['home']: its solar system id; it is left as it is).
  */
 function wanderer_push_plan(array $desired, array $mapping, array $w, $now = null, array $opts = []) {
     $now = $now ?? time();
@@ -493,7 +494,8 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
     foreach ($mapping as $mk => $row) {
         $id = (int) $row['key'];
         if ($row['kind'] !== 'sys' || isset($needed[$id]) || isset($holding[$id])) continue;
-        if ($sigsHeld) continue;   // its signatures aren't known this time: decided next run
+        if ($sigsHeld) continue;
+        if ($id === (int) ($opts['home'] ?? 0)) continue;   // the mask's home stays on the map (and the push's) without a connection   // its signatures aren't known this time: decided next run
         // (not one a Wanderer user moved: pinned, or dragged since the push placed it, wanderer_push_dragged)
         if (($row['origin'] ?? '') === 'created' && isset($w['systems'][$id]) && empty($w['systems'][$id]['marked']) && empty($row['state']['pin'])
             && !wanderer_push_dragged(is_array($row['state'] ?? null) ? $row['state'] : [], $w['pos'][$id] ?? null)) {

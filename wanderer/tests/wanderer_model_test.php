@@ -459,6 +459,8 @@ $zRow['sig:zSite']['missing'] = 0;
 check('gone, its system with no connection: missing once', $soloOps(wanderer_plan($zGone, $zRow, $zTw)), ['miss:sig:zSite']);
 $zRow['sig:zSite']['missing'] = 1;
 check('gone, its system with no connection, twice: let go of (not deleted from Tripwire)', $soloOps(wanderer_plan($zGone, $zRow, $zTw)), ['forget:sig:zSite']);
+$zNone = $usnap([], ['site' => ['solar_system_id' => $X, 'eve_id' => 'GGG-777', 'group' => 'Data Site', 'name' => 'Ruins']]);
+check('gone, on an answer with no wormhole connection at all (the last hole closed): let go of too, never deleted', $soloOps(wanderer_plan($zNone, $zRow, $zTw)), ['forget:sig:zSite']);
 $xTw = $zTw; $xTw['sigs'][70]['systemID'] = $X;
 check('gone from a connected system: deleted from Tripwire as before', $soloOps(wanderer_plan($zGone, $zRow, $xTw)), ['delete:sig:zSite']);
 // the same for a lone wormhole signature (a hole to "unknown" in Tripwire): its Tripwire side is ids[1]

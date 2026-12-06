@@ -603,6 +603,8 @@ try {
     $mask4 = '999990050.0';
     cleanup($db, $mask4);
     $F = fixture();
+    // (the map's own wormhole connections gone: the closing hole is its last one, the answer then lists none)
+    $F['connections'] = array_values(array_filter($F['connections'], function ($c) { return (int) ($c['type'] ?? 0) !== 0; }));
     $ins4 = function ($sid, $sys, $type = 'wormhole', $name = null) use ($db, $mask4) {
         $db->prepare('INSERT INTO signatures (signatureID, systemID, type, name, lifeTime, lifeLeft, lifeLength, createdByID, createdByName, modifiedByID, modifiedByName, modifiedTime, maskID)
             VALUES (?, ?, ?, ?, NOW(), NOW() + INTERVAL 1 DAY, 86400, 990201, "Scout", 990201, "Scout", NOW() - INTERVAL 1 MINUTE, ?)')->execute([$sid, $sys, $type, $name, $mask4]);

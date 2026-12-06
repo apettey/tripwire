@@ -325,9 +325,10 @@ function wanderer_push_run(PDO $db, array $row, array $opts = []) {
     if (!empty($opts['both'])) $opts['protect'] = wanderer_both_protect($db, $row, $desired, $mapping, $w);
     // (what goes out: signatures in a system with no connection don't, wanderer_push_drop_solo)
     $sent = wanderer_push_drop_solo($desired, $mapping, $w, $opts)[0]['stats'];
+    $opts['home'] = wanderer_push_home($db, $mask);
     $actions = wanderer_push_plan($desired, $mapping, $w, time(), $opts);
     $held = $actions && $actions[0]['op'] === 'hold';
-    if (!$held) $actions = wanderer_push_layout($actions, $desired, $mapping, $w, wanderer_push_home($db, $mask), $opts);
+    if (!$held) $actions = wanderer_push_layout($actions, $desired, $mapping, $w, $opts['home'], $opts);
     $sigsHeld = $actions && $actions[0]['op'] === 'holdsigs' ? (int) $actions[0]['key'] : 0;
     $counts = $held ? ['created' => 0, 'adopted' => 0, 'updated' => 0, 'removed' => 0, 'dismissed' => 0, 'moved' => 0, 'errors' => 0, 'pending' => 0, 'byKind' => [], 'fatal' => null]
         : wanderer_push_apply($db, $link, $row['baseUrl'], $row['mapSlug'], $token, $actions);
