@@ -1,5 +1,13 @@
 const automapState = {
-	pendingDecision: false
+	pendingDecision: false,
+	// fork: the last jump's outcome {at, from, to, result} for Check my browser (browser-check.js); listeners get it too
+	last: null,
+	listeners: [],
+	note: function(result, from, to) {
+		automapState.last = { at: Date.now(), from: from, to: to, result: result };
+		automapState.listeners.forEach(function(fn) { try { fn(automapState.last); } catch (e) { console.error(e); } });
+		return false;
+	}
 };
 
 tripwire.autoMapper = function(from, to) {
@@ -10,51 +18,51 @@ tripwire.autoMapper = function(from, to) {
 
     // Make sure the automapper is turned on & not disabled
     if (!$("#toggle-automapper").hasClass("active") || $("#toggle-automapper").hasClass("disabled"))
-        return false;
+        return automapState.note($("#toggle-automapper").hasClass("active") ? "not-tracking" : "off", from, to);
 
 	// Not waiting on a decision for the previous jump
 	if(automapState.pendingDecision) {
 		console.info('Not automapping because there is an automap dialog up');
-		return false;
+		return automapState.note("pending-dialog", from, to);
 	}
 
     // Make sure from and to are valid systems
     if (!tripwire.systems[from] || !tripwire.systems[to])
-        return false;
+        return automapState.note("unknown-system", from, to);
 
     // Make sure from and to are not the same system
     if (from == to)
-        return false;
+        return automapState.note("same-system", from, to);
 	
 	// Not into a special region e.g. abyssal space
 	if(tripwire.systems[from].regionID > 12000000 || tripwire.systems[to].regionID > 12000000) {
 		console.info('Not automapping into abyssal or other special space');
-		return false;
+		return automapState.note("special-region", from, to);
 	}
 	
 	// Not into a special system
 	const noMapSystems = [30000142, 30002187];	// Jita/Amarr
 	if(noMapSystems.indexOf(from) >= 0 || noMapSystems.indexOf(to) >= 0) {	
 		console.info('Not automapping into likely pod-out destination');
-		return false;
+		return automapState.note("jita-amarr", from, to);
 	}
 
     // Is pilot in a station?
     if (tripwire.client.EVE && tripwire.client.EVE.stationID) {
 		console.log('Automapper: Not recording because you are in a station');
-        return false;
+        return automapState.note("docked", from, to);
 	}
 	
     // Is pilot in a pod?
     if (tripwire.client.EVE && tripwire.client.EVE.shipTypeID && $.inArray(parseInt(tripwire.client.EVE.shipTypeID), pods) >= 0) {
     	console.log('Automapper: Not recording because you are in a pod');
-		return false;
+		return automapState.note("pod", from, to);
 	}
 	
     // Is this a gate?
     if (typeof(tripwire.map.shortest[from - 30000000]) != "undefined" && typeof(tripwire.map.shortest[from - 30000000][to - 30000000]) != "undefined") {
 		console.log('Automapper: Not recording because this jump is a stargate');
-        return false;
+        return automapState.note("gate", from, to);
 	}
 
      // Is this an existing connection?
@@ -67,14 +75,14 @@ tripwire.autoMapper = function(from, to) {
                     (initial.systemID == to && secondary.systemID == from))  ? wormhole : null;
                }).length > 0) {
 		console.log('Automapper: Not recording because the connection exists');
-       return false;
+       return automapState.note("connection-exists", from, to);
      }
 	 
 	 // Are both systems already in chain? Loops do happen but it's much more likely ESI missed a jump
 	 function inChain(systemID) { return chain.data.map.rows.filter(r => r.c[0].systemID == systemID).length > 0; }
 	if(inChain(from) && inChain(to)) {
 		console.info('Not automapping because both systems are already in chain');
-		return false;
+		return automapState.note("both-in-chain", from, to);
 	}	 
 
     var payload = {"signatures": {"add": [], "update": []}, "automap": { "character": tripwire.client.EVE.characterID, "from": from, "to": to } };
@@ -92,6 +100,7 @@ tripwire.autoMapper = function(from, to) {
         // A single re-jump candidate is only linked without asking when its Leads To / hole type match exactly
         if (wormholes.length > 1 || (rejump && !candidates[0].exact)) {
 			console.log('Automapper: Multiple sigs matched, asking which one to update');
+			automapState.note("picker", from, to);
             $("#dialog-select-signature").dialog({
                 autoOpen: true,
                 title: "Which Signature?",
@@ -174,6 +183,7 @@ tripwire.autoMapper = function(from, to) {
             var wormhole = wormholes[0];
             var signature = tripwire.client.signatures[wormhole.initialID];
             var signature2 = tripwire.client.signatures[wormhole.secondaryID];
+			automapState.note("linked", from, to);
 			console.log('Automapper: Single signature: w=' + JSON.stringify(wormhole) + ' s1=' + signature.id + '/' + signature.signatureID + ' s2=' + signature2.id + '/' + signature2.signatureID );
 
             payload.signatures.update.push({
@@ -187,6 +197,7 @@ tripwire.autoMapper = function(from, to) {
     } else {
         // Nothing matches, create a new wormhole
 		console.log('Automapper: No signatures match, creating a new unknown hole');
+		automapState.note("new-hole", from, to);
         payload.signatures.add.push(automapperRejump.newHole(from, to));
     }
 

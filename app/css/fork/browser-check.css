@@ -1,0 +1,60 @@
+/* Fork: Check my browser dialog and its pop-ups (app/js/fork/browser-check.js) */
+#dialog-browserCheck .bc-summary {
+	margin: 0 0 8px;
+	font-weight: bold;
+}
+#dialog-browserCheck .bc-summary.bc-fail { color: #ff7b63; }
+#dialog-browserCheck .bc-summary.bc-warn { color: #f0c050; }
+#dialog-browserCheck .bc-summary.bc-pass { color: #7fd17f; }
+#dialog-browserCheck .bc-table {
+	width: 100%;
+	border-collapse: collapse;
+}
+#dialog-browserCheck .bc-row td {
+	padding: 5px 6px;
+	vertical-align: top;
+	border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+#dialog-browserCheck .bc-status {
+	width: 58px;
+	font-weight: bold;
+	white-space: nowrap;
+}
+#dialog-browserCheck .bc-pass .bc-status { color: #7fd17f; }
+#dialog-browserCheck .bc-warn .bc-status { color: #f0c050; }
+#dialog-browserCheck .bc-fail .bc-status { color: #ff7b63; }
+#dialog-browserCheck .bc-info .bc-status { color: #8fb8e0; }
+#dialog-browserCheck .bc-text {
+	color: #ccc;
+}
+#dialog-browserCheck .bc-fix {
+	margin-top: 2px;
+	color: #e8e8e8;
+	font-style: italic;
+}
+#dialog-browserCheck .bc-report {
+	display: none;
+	width: 100%;
+	box-sizing: border-box;
+	margin-top: 8px;
+	font-family: monospace;
+	font-size: 11px;
+}
+.bc-notice .bc-notice-actions {
+	margin-top: 5px;
+}
+.bc-notice .bc-details,
+.bc-why .bc-details {
+	color: inherit !important;
+	font-weight: bold;
+	text-decoration: underline;
+	margin-left: 4px;
+}
+.bc-why {
+	margin-top: 4px;
+	font-size: 0.9em;
+}
+.bc-settings-hint {
+	font-size: 0.9em;
+	opacity: 0.8;
+}

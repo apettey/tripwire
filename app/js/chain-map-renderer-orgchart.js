@@ -17,7 +17,7 @@ const ChainMapRendererOrgchart = function(owner) {
 	/** Switch to this renderer. The renderer can be in a blank state; draw() will be called after */
 	this.switchTo = function() {
 		document.getElementById('chainGrid').style.display = '';
-		if(!_this.map) { google.charts.setOnLoadCallback(this.init); }
+		if(!_this.map && typeof google !== "undefined" && google.charts) { google.charts.setOnLoadCallback(this.init); }	// fork: no map while Google Charts is blocked
 	}
 	
 	/** Switch away from this renderer. All node divs should be removed from the DOM */

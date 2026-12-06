@@ -25,6 +25,9 @@ require_once(__DIR__ . '/csrf.inc.php'); // fork
 	<meta name="app_name" content="<?= APP_NAME ?>">
 	<meta name="version" content="<?= VERSION ?>">
 	<meta name="csrf-token" content="<?= htmlspecialchars(fork_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
+	<!-- fork: scripts and styles that fail to load (blocked by an ad blocker or antivirus), for Check my browser (app/js/fork/browser-check.js) -->
+	<script type="text/javascript">window.twLoadErrors = []; window.addEventListener("error", function(e) { var t = e.target; if (t && (t.tagName === "SCRIPT" || t.tagName === "LINK")) { window.twLoadErrors.push({ tag: t.tagName, url: String(t.src || t.href || ""), at: Date.now() }); } }, true);</script>
+	<script type="text/javascript">window.addEventListener("load", function() { setTimeout(function() { var ok = false; try { ok = browserCheck.state.ready === true; } catch (e) { ok = false; } if (ok) { return; } var d = document.createElement("div"); d.id = "tw-load-failed"; d.setAttribute("role", "alert"); d.style.cssText = "position:fixed;top:0;left:0;right:0;z-index:100000;padding:8px 12px;background:#7a1f12;color:#fff;font:13px Verdana,sans-serif;text-align:center"; d.textContent = "Part of Tripwire didn't load, so the map, tracking and the Auto-Mapper may not work. An ad blocker or antivirus web protection (ESET, Avast, Kaspersky, uBlock...) is probably blocking it: add this site to its exclusions (allow list), then reload."; document.body.appendChild(d); }, 10000); });</script>
 	<link rel="shortcut icon" href="//<?= CDN_DOMAIN ?>/images/favicon.png" />
 
 	<link rel="stylesheet" type="text/css" href="//<?= CDN_DOMAIN ?>/css/jquery.duration-picker.css">
@@ -1211,7 +1214,7 @@ require_once(__DIR__ . '/csrf.inc.php'); // fork
 
 		var passiveHitTimer;
 		function passiveHit() {
-			ga('send', 'pageview');
+			if (typeof ga === "function") { ga('send', 'pageview'); }	// fork: ga is undefined without analytics.inc.php
 			clearTimeout(passiveHitTimer);
 			passiveHitTimer = setTimeout("passiveHit()", 240000);
 		}
@@ -1251,7 +1254,7 @@ require_once(__DIR__ . '/csrf.inc.php'); // fork
 	<script type="text/javascript" src="//<?= CDN_DOMAIN ?>/js/lodash.js"></script>
 	<script type="text/javascript" src="https://www.gstatic.com/charts/loader.js"></script>
 	<!-- Google Charts -->
-	<script type="text/javascript">google.charts.load('current', {packages: ['corechart', 'orgchart']});</script>
+	<script type="text/javascript">if (window.google && google.charts) { google.charts.load('current', {packages: ['corechart', 'orgchart']}); }</script>
 	<script type="text/javascript" src="//<?= CDN_DOMAIN ?>/js/moment.min.js"></script>
 	<script type="text/javascript" src="//<?= CDN_DOMAIN ?>/js/intro.min.js"></script>
 	<script type="text/javascript" src="//<?= CDN_DOMAIN ?>/js/combine.js?v=<?= VERSION ?>"></script>

@@ -5,6 +5,7 @@ Every change to this fork gets an entry here. See [AGENTS.md](../AGENTS.md) for 
 
 | Date | Feature | Summary |
 | --- | --- | --- |
+| 2026-12-06 | [Check my browser: warnings when the browser blocks or pauses tracking](2026-12-06-browser-check/README.md) | One-time warnings when an ad blocker or antivirus blocks requests or scripts, the tab is paused, or a jump happens with the Auto-Mapper off; Settings > General / Ctrl+K "Check my browser" checklist with a copyable report; a blocked Google Charts no longer stops the app (and the Auto-Mapper) loading |
 | 2026-12-05 | [Wanderer sync: Test connection answers with the reason](2026-12-05-wanderer-test-answer/README.md) | Test connection no longer answers 502 when Wanderer refuses (looked like Tripwire was down); 200 with the reason, and a 401 for a map without a subscription asks whether it has an active subscription |
 | 2026-12-04 | [Wanderer map sync](2026-12-04-wanderer-map-sync/README.md) | Mask admins link a Wanderer map in Mask Admin > Wanderer; a server worker keeps the mask's chain in step (SSE live updates or polling), adopting existing holes and sigs, never touching Tripwire-native data, marking synced items W (Settings > Map Markers > Wanderer source marks); new third-party host wanderer.ltd |
 | 2026-12-04 | [Wormhole region tags](2026-12-04-wormhole-region-tags/README.md) | Every wormhole system on the chain map shows its region code; other regions than home's get a neutral grey tag, hover highlights the region; Settings > Map Markers > WH regions |
