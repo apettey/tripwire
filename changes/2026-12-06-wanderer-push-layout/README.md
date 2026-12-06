@@ -57,8 +57,9 @@ No tip: nothing to find; the map just looks right.
   are left out (`solo`); one brought in before is let go of after two snapshots (it stays in Tripwire), and so is one
   (a site, or a hole to an unknown system) gone from the map while its Tripwire signature is in a system with no wormhole
   connection there (both ways: the push
-  took it off as solo; it isn't taken as a Wanderer user's delete; also on an answer without any wormhole connection, as
-  when the map's last hole closed: this only lets go). Kept: that system's "From Wanderer" note and its structures (what Wanderer users marked on purpose, adds
+  took it off as solo; it isn't taken as a Wanderer user's delete; both ways also on an answer without any wormhole
+  connection that still lists signatures, as when the map's last hole closed: this only lets go; one way, and on an
+  answer with neither, the usual removal and its holds). Kept: that system's "From Wanderer" note and its structures (what Wanderer users marked on purpose, adds
   nothing to the chain) and `stats.unconnected` (Mask Admin's "Not connected" count). An answer without any wormhole
   connection is taken as before (Wanderer lists `[]` on its errors).
 - **Layout** (`wanderer/push_layout.php`, pure): groups of the mask's connections (Tripwire's, plus the map's wormhole

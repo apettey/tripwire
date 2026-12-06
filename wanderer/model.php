@@ -15,8 +15,8 @@
 //                                             map (no solo systems: such a system isn't synced either way, see
 //                                             wanderer_push_drop_solo); => true. Its notes and structures still come in
 //   connected  key = solar system id          the systems on a wormhole connection on the map (=> true; empty on an answer
-//                                             without any: then no signature is left out as solo, but one gone from the
-//                                             map is let go of, not deleted, see wanderer_plan)
+//                                             without any: then no signature is left out as solo; both ways, one gone
+//                                             from the map is let go of, not deleted, see wanderer_plan)
 // wanderer_plan() compares that with what the last sync stored (fork_wanderer_objects) and what Tripwire has now, and
 // says what to create, adopt, update, delete or leave alone. wanderer/apply.php does it.
 
@@ -804,9 +804,11 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
         // Tripwire keeps it as it is (not counted for the holds: nothing is removed)
         // (a sig row's Tripwire signature is ids[0]; a whsig row's, the side in Wanderer's system, ids[1])
         $own = $row['kind'] === 'sig' ? (int) ($row['ids'][0] ?? 0) : ($row['kind'] === 'whsig' ? (int) ($row['ids'][1] ?? 0) : 0);
-        // (also on an answer without any wormhole connection: this only lets go, never deletes; the push removes what it
-        // sent to a system that just lost its last hole in the same run)
-        $soloSys = $own && $still && isset($tw['sigs'][$own])
+        // An answer without any wormhole connection: only both ways (the push removes what it sent to a system that just
+        // lost the map's last hole in the same run), and only while the answer lists signatures (not a broken one, which
+        // the holds below are for); one way such an answer is taken as before
+        $noConn = !$model['connected'] && !empty($opts['both']) && (int) ($model['stats']['signatures'] ?? 0) > 0;
+        $soloSys = $own && $still && isset($tw['sigs'][$own]) && ($model['connected'] || $noConn)
             && !isset($model['connected'][(int) $tw['sigs'][$own]['systemID']]);
         if (($row['kind'] === 'sig' || $row['kind'] === 'whsig') && (isset($model['solo'][$row['key']]) || $soloSys)) {
             $actions[] = ['op' => (int) ($row['missing'] ?? 0) < 1 ? 'miss' : 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row];

@@ -1049,8 +1049,8 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   (a gate doesn't count; no solo systems: such a system isn't synced either way; one brought in before is let go of after
   two snapshots, left in Tripwire, and so is one (a site or a hole to an unknown system) gone from the map while its
   Tripwire signature is in a system with no
-  connection there, e.g. after the push took it off both ways, also on an answer without any wormhole connection (the
-  last hole closed); otherwise an answer without any wormhole connection is taken as before, Wanderer lists `[]` on its
+  connection there, e.g. after the push took it off both ways (both ways also on an answer without any wormhole
+  connection that lists signatures: the last hole closed); otherwise an answer without any wormhole connection is taken as before, Wanderer lists `[]` on its
   errors). Structures -> the Structures panel (note "From Wanderer: ...").
   A system's custom / temporary name, tag, status, labels, lock and description -> one "From Wanderer" system note per
   system (escaped; edited by a user, the sync leaves it alone; also for a system with no connection: it adds nothing to the
