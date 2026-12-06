@@ -44,7 +44,10 @@ No new tip: the existing Mask Admin > Wanderer tip leads to the same page, where
 - The push removes what it linked from Wanderer only when a pilot deleted it in Tripwire (audit log, a signature's or
   the hole's delete as Tripwire records it; without it, before Tripwire's clean-up time): Tripwire's own clean-up of
   something Wanderer has (after an outage) leaves it on the map, also both signatures of a hole, and the import brings it
-  back (`wanderer_both_protect`). What the push created is never brought back by the import (the push removes it).
+  back (`wanderer_both_protect`). A pilot's edit of another signature ID or system moves the object on the map (the old
+  form is removed). What the push created is never brought back by the import (the push removes it).
+- Wanderer answering a write with a server error doesn't stop the import: Wanderer's changes still come in, and the push
+  error is shown as the problem.
 - Linking a hole Tripwire has one side of still fills in what Tripwire doesn't know: the far side's system and a blank
   signature ID (a pilot scans in Tripwire, a Wanderer user jumps it).
 - "Sync now" is cleared as soon as a both-ways run starts, also one that fails.
@@ -61,7 +64,8 @@ No new tip: the existing Mask Admin > Wanderer tip leads to the same page, where
 - Tests: both-ways checks in `wanderer/tests/wanderer_model_test.php` and `wanderer_push_model_test.php`, the new
   `wanderer/tests/wanderer_both_sync_test.php` (dev database: first run, no echo either way, a tie, removals both ways,
   Tripwire's clean-up vs a pilot's delete (a site, a lone wormhole signature, a hole both had), what was sent not kept
-  alive, a far side learnt from Wanderer, an import link switched to both ways, W marks, a refused token), mocha.
+  alive, a far side learnt from Wanderer, a pilot editing a signature ID or a far side's system, a write answered 500,
+  an import link switched to both ways, W marks, a refused token), mocha.
 - Known limit: a pilot's edit made during a run (seconds), to a field Wanderer also changed, can lose to Wanderer's value.
 - Checked on the dev stack: switching the dev mask to "Both ways" linked the 6 objects both had without a write and
   brought in 9 from Wanderer; renaming a site in Wanderer came into Tripwire and setting a hole critical in Tripwire went

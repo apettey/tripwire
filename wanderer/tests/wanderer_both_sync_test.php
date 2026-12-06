@@ -30,7 +30,7 @@ function connect() {
     return $db;
 }
 function cleanup(PDO $db, $mask) {
-    foreach (['wormholes', 'signatures', 'fork_wanderer_pushed', 'fork_wanderer_objects', 'fork_wanderer_maps'] as $t) {
+    foreach (['wormholes', 'signatures', 'fork_wanderer_pushed', 'fork_wanderer_objects', 'fork_wanderer_maps', 'fork_audit_log'] as $t) {
         try { $db->prepare("DELETE FROM $t WHERE maskID = ?")->execute([$mask]); } catch (Throwable $e) { /* table not there */ }
     }
 }
@@ -63,15 +63,16 @@ const NEWJ = 31001234;   // not on the Wanderer map yet
 // The fake Wanderer: reads as the API answers them, writes through the dev mock's write code; every write is logged
 $F = fixture();
 $apiStatus = 200;
-$noSystems = false;
 $writes = [];
+$failWrites = false;   // Wanderer answers every write with a server error
 wanderer_resolver(function ($host) { return ['203.0.113.20']; });
-wanderer_transport(function ($url, $headers, $pin, $method = 'GET', $body = null) use (&$F, &$apiStatus, &$noSystems, &$writes) {
+wanderer_transport(function ($url, $headers, $pin, $method = 'GET', $body = null) use (&$F, &$apiStatus, &$noSystems, &$writes, &$failWrites) {
     if (!in_array('Authorization: Bearer ' . $F['token'], $headers, true)) return [401, '{"error":"Unauthorized (invalid token for map)"}', null];
     if ($apiStatus !== 200) return [$apiStatus, $apiStatus === 401 ? 'Unauthorized (map subscription not active)' : '{}', null];
     $path = parse_url($url, PHP_URL_PATH);
     parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
     if (!preg_match('~^/api/maps/otherworld-chain/(.+)$~', $path, $m)) return [404, '{}', null];
+    if ($method !== 'GET' && $failWrites) return [500, '{"error":"internal"}', null];
     if ($method !== 'GET') {
         $writes[] = $method . ' ' . $m[1];
         [$status, $answer] = wm_write($F, $method, $m[1], $query, $body === null ? null : json_decode($body, true));
@@ -252,6 +253,31 @@ try {
     $writes = [];
     both($db, $mask);
     check('and then quiet', array_values(array_filter($writes, function ($x) { return strpos($x, 'DELETE') === 0; })), []);
+
+    // ---- a pilot edits a linked signature's ID: the old one leaves the map, no copy in Tripwire ----
+    $db->prepare('UPDATE signatures SET signatureID = "def450" WHERE maskID = ? AND signatureID = "def456"')->execute([$mask]);
+    for ($i = 0; $i < 3; $i++) both($db, $mask, 'change');
+    check('a signature ID edited in Tripwire: renamed on the map, one row in Tripwire', [wsig($F, HOME, 'DEF-456'), wsig($F, HOME, 'DEF-450') !== null,
+        (int) q($db, 'SELECT COUNT(*) n FROM signatures WHERE maskID = ? AND signatureID IN ("def450", "def456")', [$mask])[0]['n']], [null, true, 1]);
+    // ---- a pilot moves a hole's far side to another system: the old connection leaves the map, no copy in Tripwire ----
+    $holes = (int) q($db, 'SELECT COUNT(*) n FROM wormholes WHERE maskID = ?', [$mask])[0]['n'];
+    $low = twSig($db, $mask, 'low111');
+    $far = q($db, 'SELECT IF(initialID = ?, secondaryID, initialID) far FROM wormholes WHERE maskID = ? AND ? IN (initialID, secondaryID)', [$low['id'], $mask, $low['id']])[0]['far'];
+    $db->prepare('UPDATE signatures SET systemID = 31000007 WHERE id = ?')->execute([$far]);
+    for ($i = 0; $i < 3; $i++) both($db, $mask, 'change');
+    check('a far side moved in Tripwire: the connection moves on the map, no new hole in Tripwire', [wconn($F, J2, 30002537), wconn($F, J2, 31000007) !== null,
+        (int) q($db, 'SELECT COUNT(*) n FROM wormholes WHERE maskID = ?', [$mask])[0]['n']], [null, true, $holes]);
+
+    // ---- Wanderer answers writes with a server error: Wanderer's changes still come in ----
+    $failWrites = true;
+    $sig('nnn111', HOME, 'data', 'Local Angel Shipyard');
+    setW($F, 'LOW-111', ['name' => 'Unstable Wormhole']);
+    setConn($F, J2, 30002537, ['mass_status' => 2]);
+    $r = both($db, $mask, 'change');
+    check('a write refused with 500: the import still runs', [$r['ok'], strpos(linkRow($db, $mask)['lastError'], 'Sending to Wanderer: Writing to Wanderer failed') === 0], [true, true]);
+    $failWrites = false;
+    both($db, $mask, 'change');
+    check('and the write goes out once Wanderer takes it', wsig($F, HOME, 'NNN-111') !== null, true);
 
     // ---- removals both ways ----
     // removed in Wanderer: gone from Tripwire, not sent back

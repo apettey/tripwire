@@ -1085,7 +1085,7 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
 - **Both ways.** One run per mask (the same lock) does the push, then the import, so when both sides changed the same
   field since the last run, Tripwire's value is on the map before the import reads it: **Tripwire wins**. A run starts
   on a Wanderer event (live updates or the poll interval, as an import link), on a change of the mask's chain (as a push
-  link: 3 s later, at most every 10 s) and at the interval (also with live updates: changes that come with time, like a
+  link: 3 s later, at most every 10 s; a write Wanderer answers with a server error doesn't stop the import) and at the interval (also with live updates: changes that come with time, like a
   hole's time left, don't move the chain's fingerprint); with more than 120 writes waiting, the next run 10 s later. No echo: the push writes no field Wanderer already has, and
   the import no field Tripwire already has; either only moves its baseline ("rebase"), so a change that came in is not
   sent back and one that went out does not come back. What both sides already have when linked (a hole between the same
@@ -1093,7 +1093,8 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   of still gets the other, and its far side's system and a blank signature ID are filled in). Removals go both ways, each with its own safety: deleted in Tripwire -> removed from the map
   by the push (what it sent; what it linked only when a pilot deleted it, told apart by the audit log, without it by
   the time Tripwire's clean-up would have removed it: Tripwire's clean-up of something Wanderer has, e.g. after
-  Wanderer was down and nothing kept it alive, leaves it on the map and the import brings it back); deleted in Wanderer
+  Wanderer was down and nothing kept it alive, leaves it on the map and the import brings it back; a pilot's edit of a
+  signature ID or system moves it on the map); deleted in Wanderer
   -> removed in Tripwire by the import (held as an import link's when many go at once). System notes and structures only
   come from Wanderer (they are not pushed). What Wanderer lists is kept alive in Tripwire as for an import link, except
   what the push created: Tripwire's own holes and signatures expire as usual (and the push then removes them from the

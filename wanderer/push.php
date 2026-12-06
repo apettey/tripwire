@@ -296,7 +296,10 @@ function wanderer_push_run(PDO $db, array $row, array $opts = []) {
         : wanderer_push_apply($db, $mask, $row['baseUrl'], $row['mapSlug'], $token, $actions);
     if ($counts['fatal']) {
         $f = $counts['fatal'];
-        return ['ok' => false, 'status' => $f['status'], 'error' => 'Writing to Wanderer failed: ' . ($f['error'] ?? 'no answer'), 'fingerprint' => $fingerprint];
+        unset($counts['fatal']);
+        // ('counts': what this run did write; both.php still imports after a server error on a write)
+        return ['ok' => false, 'status' => $f['status'], 'error' => 'Writing to Wanderer failed: ' . ($f['error'] ?? 'no answer'), 'fingerprint' => $fingerprint,
+            'writeFailed' => true, 'counts' => $counts + ['systems' => count($w['systems']), 'connections' => count($w['conns']), 'holes' => $desired['stats']['holes'], 'signatures' => $desired['stats']['signatures']]];
     }
     unset($counts['fatal']);
     $counts['systems'] = count($w['systems']);

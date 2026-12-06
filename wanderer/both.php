@@ -61,6 +61,12 @@ function wanderer_both_protect(PDO $db, array $row, array $desired, array $mappi
             $im = $holeOf[strtolower($m['key'])] ?? null;
         }
         if (!$im) continue;   // only the push knows it: removed as usual
+        // Tripwire still has the object the import mapped: a pilot edited it (another signature ID or system, which is
+        // another push key): its old form leaves the map as usual
+        $tid = (int) ($im['ids'][0] ?? 0);
+        $still = $db->prepare($im['kind'] === 'sig' ? 'SELECT 1 FROM signatures WHERE id = ? AND maskID = ?' : 'SELECT 1 FROM wormholes WHERE id = ? AND maskID = ?');
+        $still->execute([$tid, $mask]);
+        if ($still->fetchColumn()) continue;
         if ($deleted !== null) {
             // (Tripwire records deleting a wormhole signature as the wormhole's delete)
             $byPilot = $im['kind'] === 'sig' ? isset($deleted['sig'][strtolower($m['key'])])
@@ -94,6 +100,11 @@ function wanderer_both_mask(PDO $db, array $row, $reason = 'interval') {
             $fresh['requestedAt'] = null;
         }
         $p = wanderer_push_run($db, $fresh, ['both' => true]);
+        // Wanderer answered a write with a server error (it may do so for one object every time): the import still runs,
+        // so Wanderer's changes still come in and what came from it is kept alive; the push error is the status problem
+        if (!$p['ok'] && !empty($p['writeFailed']) && (int) $p['status'] >= 500) {
+            $p = ['ok' => true, 'counts' => $p['counts'], 'fingerprint' => $p['fingerprint'], 'problem' => $p['error'], 'held' => false];
+        }
         if (!$p['ok']) {
             return wanderer_record_failure($db, $fresh, $p['status'], 'Sending to Wanderer: ' . $p['error']) + ['fingerprint' => $p['fingerprint']];
         }

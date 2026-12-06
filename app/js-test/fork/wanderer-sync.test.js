@@ -213,6 +213,7 @@ describe('wanderer-sync (Mask Admin > Wanderer)', () => {
 			assert.ok(html.indexOf("<option value='both' selected>") > 0);
 			assert.ok(html.indexOf("<option value='pull' selected>") < 0);
 			assert.ok(html.indexOf("this mask's map and Wanderer in step") > 0);
+			assert.ok(html.indexOf("<span class='ws-dim'>import &lt;-&gt; push starts the link afresh; to or from both ways keeps what the sync knows</span>") > 0, 'the direction hint');
 			assert.strictEqual(wandererSync.saveLabel(null, 'both'), 'Save and sync');
 			assert.ok(wandererSync.savedText('both').indexOf('(no alerts)') > 0);
 		});

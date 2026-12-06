@@ -208,7 +208,7 @@ const wandererSync = {
 			+ "<option value='pull'" + (push || both ? "" : " selected") + ">Wanderer -&gt; Tripwire (import the Wanderer map)</option>"
 			+ "<option value='push'" + (push ? " selected" : "") + ">Tripwire -&gt; Wanderer (send this mask's chain to Wanderer)</option>"
 			+ "<option value='both'" + (both ? " selected" : "") + ">Both ways (Tripwire wins when both change the same thing)</option>"
-			+ "</select> <span class='ws-dim'>switching import between one way and the other it starts the link afreshlt;-between one way and the other it starts the link afreshgt; push starts the link afresh</span></td></tr>"
+			+ "</select> <span class='ws-dim'>import &lt;-&gt; push starts the link afresh; to or from both ways keeps what the sync knows</span></td></tr>"
 			+ "<tr><th><label for='ws-interval'>Sync every</label></th><td><select id='ws-interval' class='ws-interval'>"
 			+ intervals.map(function(m) { return "<option value='" + m + "'" + (m === interval ? " selected" : "") + ">" + m + " min</option>"; }).join("")
 			+ "</select> <span class='ws-dim ws-pull-only'>when live updates aren't available<span class='ws-both-only'>; Tripwire's changes go out within seconds</span></span><span class='ws-dim ws-push-only'>a full check; changes go out within seconds</span></td></tr>"
