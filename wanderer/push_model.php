@@ -141,10 +141,10 @@ function wanderer_push_dest($generic) {
  * What the Wanderer map should have for these Tripwire rows. $sigs: [id => ['id', 'signatureID', 'systemID', 'type', 'name',
  * 'lifeLeft']]; $holes: [id => ['id', 'initialID', 'secondaryID', 'type', 'parent', 'life', 'mass']]; $holeTypes: code =>
  * ['jump' => kg] (api/wormhole-types.json). Returns ['systems' => [id => true], 'conns' => [key => obj], 'sigs' => [key =>
- * obj], 'stats' => [...]]; an object is ['key', ..., 'state' => the fields written to Wanderer (null: not known, not sent)].
+ * obj], 'stats' => [...], 'tw' => ["conn:key" | "sig:key" => ['hole' | 'sig', Tripwire id]]]; an object is ['key', ..., 'state' => the fields written to Wanderer (null: not known, not sent)].
  */
 function wanderer_push_desired(array $sigs, array $holes, array $holeTypes, $now) {
-    $out = ['systems' => [], 'conns' => [], 'sigs' => [], 'stats' => ['holes' => 0, 'signatures' => 0, 'skipped' => 0]];
+    $out = ['systems' => [], 'conns' => [], 'sigs' => [], 'stats' => ['holes' => 0, 'signatures' => 0, 'skipped' => 0], 'tw' => []];
     $inHole = [];
     ksort($holes);   // the oldest hole wins where two share a pair of systems or a signature
     foreach ($holes as $h) {
@@ -169,6 +169,7 @@ function wanderer_push_desired(array $sigs, array $holes, array $holeTypes, $now
                     'wormhole_type' => $real,
                 ]];
                 $out['systems'][$a] = $out['systems'][$b] = true;
+                $out['tw']['conn:' . $key] = ['hole', (int) $h['id']];
             }
         }
         foreach ([[$sa, $b, 'initial'], [$sb, $a, 'secondary']] as [$s, $other, $side]) {
@@ -192,6 +193,7 @@ function wanderer_push_desired(array $sigs, array $holes, array $holeTypes, $now
                 'linked_system_id' => wanderer_push_real_system($other) && $other !== $sys ? $other : null,
                 'custom_info' => $info,
             ]];
+            $out['tw']['sig:' . $key] = ['sig', (int) $s['id']];
             $out['systems'][$sys] = true;
             $out['stats']['signatures']++;
         }
@@ -212,6 +214,7 @@ function wanderer_push_desired(array $sigs, array $holes, array $holeTypes, $now
             'name' => $group === 'Wormhole' ? '' : $name, 'type' => null,
             'description' => $group === 'Wormhole' && $name !== '' ? $name : null, 'linked_system_id' => null, 'custom_info' => null,
         ]];
+        $out['tw']['sig:' . $key] = ['sig', (int) $s['id']];
         $out['systems'][$sys] = true;
         $out['stats']['signatures']++;
     }

@@ -427,6 +427,17 @@ try {
     both($db, $mask);
     check('and kept alive while Wanderer lists it', strtotime(twSig($db, $mask, 'low111')['lifeLeft']) > time() + 3600, true);
     check('nothing of it sent back', array_values(array_filter($writes, function ($x) { return strpos($x, 'DELETE') === 0 || strpos($x, 'PUT') === 0; })), []);
+
+    // ---- switched to import and back while the import holds a Wanderer user's removal (missing once): not written back ----
+    $db->prepare('UPDATE fork_wanderer_maps SET direction = "pull" WHERE maskID = ?')->execute([$mask]);
+    $db->prepare('DELETE FROM fork_wanderer_pushed WHERE maskID = ?')->execute([$mask]);   // (as Mask Admin's switch does)
+    setW($F, 'ZZZ-999', ['deleted' => true]);
+    wanderer_sync_mask($db, linkRow($db, $mask));
+    check('(the import holds it: missing once)', [twSig($db, $mask, 'zzz999') !== null, (int) q($db, 'SELECT missing FROM fork_wanderer_objects WHERE maskID = ? AND kind = "sig" AND wandererKey = ?', [$mask, $zzz['id']])[0]['missing']], [true, 1]);
+    $db->prepare('UPDATE fork_wanderer_maps SET direction = "both" WHERE maskID = ?')->execute([$mask]);
+    $writes = [];
+    for ($i = 0; $i < 3; $i++) both($db, $mask);
+    check('switched to both ways: the removal stands (not written back, gone from Tripwire)', [$writes, wsig($F, HOME, 'ZZZ-999'), twSig($db, $mask, 'zzz999')], [[], null, null]);
 } finally {
     cleanup($db, $mask);
     wanderer_transport(null, true);

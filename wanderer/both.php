@@ -13,6 +13,30 @@
 require_once(__DIR__ . '/push.php');
 
 /**
+ * Both ways, the push's first look at a link whose import half is kept (switched from an import link): what the import
+ * brought in or linked is linked for the push too, as seen on the map. Else the push took what Wanderer users removed
+ * meanwhile (the import still holding it: missing once, or a held removal) for something new of Tripwire's and wrote it
+ * back. Only when the push has no rows yet. $desired: wanderer_push_desired().
+ */
+function wanderer_both_seed(PDO $db, $mask, array $desired) {
+    $holes = $sigs = [];
+    foreach (wanderer_mapping($db, $mask) as $m) {
+        if ($m['dismissed'] || !$m['ids']) continue;
+        if ($m['kind'] === 'sig') { $sigs[$m['ids'][0]] = true; continue; }
+        if ($m['kind'] !== 'hole' && $m['kind'] !== 'whsig') continue;
+        $holes[$m['ids'][0]] = true;
+        foreach (array_slice($m['ids'], 1) as $id) if ($id > 0) $sigs[$id] = true;
+    }
+    if (!$holes && !$sigs) return;
+    foreach ($desired['tw'] as $mk => [$kind, $id]) {
+        if (!isset(($kind === 'hole' ? $holes : $sigs)[$id])) continue;
+        [$pk, $key] = explode(':', $mk, 2);
+        $obj = $desired[$pk === 'conn' ? 'conns' : 'sigs'][$key];
+        wanderer_push_save($db, $mask, $pk, $key, ['origin' => 'adopted', 'seen' => 1, 'state' => $obj['state']]);
+    }
+}
+
+/**
  * Both ways, after the import, with its snapshot (read after the push wrote). What the push wrote and the snapshot lists
  * is on the map: marked seen with its Wanderer id. What the import just brought into Tripwire (or linked) and the push has
  * no row for: linked for the push too, as the push's 'link' would. Else a Wanderer user deleting either before the next
