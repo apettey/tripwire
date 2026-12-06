@@ -63,6 +63,7 @@ function visible(array $F, $id) {
 const HOME = 31002238;   // J115405, the fixture's home (locked, status Home)
 const J2 = 31000376;     // J160941
 const NEWJ = 31001234;   // not on the Wanderer map yet
+const SOLO = 31001300;   // a system Tripwire has only a site in
 
 // The fake Wanderer: reads as the API answers them, writes through the dev mock's write code; every write is logged
 $F = fixture();
@@ -111,6 +112,7 @@ try {
     $site = $sig('mno777', HOME, 'data', 'Unsecured Frontier Enclave Relay');
     $hole($sig('jkl333', HOME), $sig(null, 5), 'D845', 'initial');
     $sig(null, HOME, 'unknown');
+    $sig('sol999', SOLO, 'relic', 'Lonely ruins');   // a site in a system with no hole: not synced (no solo systems)
     $before = q($db, 'SELECT id, signatureID, systemID, type, name, modifiedTime FROM signatures WHERE maskID = ? ORDER BY id', [$mask]);
 
     $db->prepare('INSERT INTO fork_wanderer_maps (maskID, baseUrl, mapSlug, direction, token, tokenHint, intervalMin, enabled, live, updatedAt) VALUES (?, ?, ?, "push", ?, ?, 2, 1, 0, UTC_TIMESTAMP())')
@@ -135,6 +137,13 @@ try {
     check('the new hole is on the map, from the side it was scanned', [$conn['solar_system_source'], $conn['solar_system_target'], $conn['wormhole_type'], $conn['ship_size_type'], $conn['mass_status']],
         [NEWJ, J2, 'H296', 4, 0]);
     check('the new system is on the map', visible($F, NEWJ), true);
+    $at = function ($id) use (&$F) { foreach ($F['systems'] as $s) if ($s['solar_system_id'] === $id) return [$s['position_x'], $s['position_y']]; return null; };
+    // J2 (200, 0) is where it hangs from; Amamake (400, 0) is in the way of the spot right of it: one row down
+    check('the new system is placed next to J2, clear of what is on the map', $at(NEWJ), [410, 75]);
+    check('the layout record of the new system', json_decode(q($db, 'SELECT state FROM fork_wanderer_pushed WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?) AND kind = "sys" AND pushKey = ?', [$mask, NEWJ])[0]['state'], true),
+        ['x' => 410, 'y' => 75, 'r' => HOME]);
+    check('a site in a system with no connection is not sent, nor its system added', [wsig($F, SOLO, 'SOL-999'), visible($F, SOLO), $r['counts']['solo']], [null, false, 1]);
+    check('the systems on the map stay where they are', [$at(HOME), $at(J2)], [[0, 0], [200, 0]]);
     check('the hole signatures: type on its side, K162 on the other, linked', [wsig($F, NEWJ, 'STU-222')['type'], wsig($F, J2, 'PQR-111')['type'], wsig($F, J2, 'PQR-111')['linked_system_id']],
         ['H296', 'K162', NEWJ]);
     check('the site', [wsig($F, HOME, 'MNO-777')['group'], wsig($F, HOME, 'MNO-777')['name']], ['Data Site', 'Unsecured Frontier Enclave Relay']);
@@ -196,6 +205,7 @@ try {
     check('gone from the map, the system left on it', [wconn($F, J2, NEWJ), visible($F, NEWJ), wsig($F, J2, 'PQR-111')], [null, true, null]);
     wanderer_push_mask($db, linkRow($db, $mask), 'interval');
     check('the other side is forgotten by the next run', (int) q($db, 'SELECT COUNT(*) n FROM fork_wanderer_pushed WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?) AND pushKey LIKE ?', [$mask, NEWJ . ':%'])[0]['n'], 0);
+    check('and the system the push added, bare now, is removed from the map (no solo systems)', [visible($F, NEWJ), in_array('DELETE systems/' . NEWJ, $writes, true)], [false, true]);
     check('the adopted hole and the home system stay', [wconn($F, HOME, J2) !== null, visible($F, HOME), visible($F, J2)], [true, true, true]);
 
     // ---- Wanderer refuses: the run fails and backs off; nothing is lost ----

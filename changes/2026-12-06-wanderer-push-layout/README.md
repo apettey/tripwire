@@ -1,0 +1,84 @@
+# Wanderer push: no solo systems, the chain laid out
+
+**Date:** 2026-12-06
+
+## Description
+
+The Tripwire -> Wanderer push (and the push half of "Both ways") no longer drops every system it adds into Wanderer's
+default grid. Only systems on a wormhole connection are synced, so Tripwire's signatures in systems off the chain no
+longer add lone systems, and what the push added earlier that is lone now is removed. The systems it adds are laid out
+like Tripwire's chain map: home's chain as a tree from home, left to right, other groups to the side, clear of what is
+already on the map; a system keeps its place once placed (issue #212).
+
+## Before / After
+
+| Before | After |
+| --- | --- |
+| ![before](before.png) | ![after](after.png) |
+
+The dev stack's fake Wanderer map (`docker/dev/wanderer-mock.php`), drawn by its new `/mock/view` page from the stored
+`position_x` / `position_y` of every system (the mock has no Wanderer UI; this is the same data Wanderer's map draws).
+Test mask: home J115405 (locked, on the map at 0,0) with a 9-hole chain, two other groups of 2 and 3 systems, and data
+sites in 6 systems without a hole. Before: the push sent no positions, so (as Wanderer does) each system went to the
+next free spot of a spiral around 0,0, with the 6 lone systems in among the chain. After: the same map, the next runs of
+the new code: the 6 lone sites and their systems removed, the push's 13 systems moved once into home's tree (C2 west,
+Amamake, Hek / Rens and J105443 belong to Wanderer users and stayed put), the other groups to the right; the runs after
+that write nothing.
+
+## Settings
+
+No per-user toggle: this is how the push writes to the Wanderer map (mask-wide, set up in Mask Admin > Wanderer), and
+Wanderer users keep control: a system they move, mark or lock is never moved or removed.
+
+## Tip
+
+No tip: nothing to find; the map just looks right.
+
+## Change
+
+- **What Wanderer's API takes** (read from the Wanderer source, `lib/wanderer_app/map/operations/systems.ex`,
+  `map_position_calculator.ex`, `helpers/api_utils.ex`): `POST /api/maps/<map>/systems` takes `position_x` /
+  `position_y` per system (integers, px, the top left of the box; both numbers, else Wanderer picks the next free spot of
+  a spiral around 0,0, 180 x 75 px steps); a system on the map already is moved to the position given unless
+  `update_existing` is false. `GET /systems` answers every system's `position_x` / `position_y`. Boxes are 130 x 34 px;
+  the UI snaps dragged boxes to 15 px. `DELETE /systems/<solar system id>` removes a system (Wanderer skips locked ones).
+- **No solo systems** (`wanderer_push_drop_solo`, `wanderer/push_model.php`): a signature goes out only where its system
+  is an end of a hole Tripwire has between two known systems, or of a wormhole connection on the Wanderer map that stays
+  (a gate doesn't count). One the push sent before to a system that is solo now is removed where the push created it,
+  only let go of where it adopted / linked it. A system the push created that nothing needs any more is removed
+  (`delete` sys) once bare: no connection of any type or signature left on it in Wanderer (it waits a run while the push
+  is still removing them), not marked or locked; otherwise only forgotten. Never on an answer without any connection
+  while the push has seen some. The status counts `solo` (signatures not sent) and `moved`.
+- **Import** (`wanderer/model.php`): signatures and wormhole signatures in a Wanderer system with no wormhole connection
+  are left out (`solo`); one brought in before is let go of after two snapshots (it stays in Tripwire; nothing is
+  deleted). Kept: that system's "From Wanderer" note and its structures (what Wanderer users marked on purpose, adds
+  nothing to the chain) and `stats.unconnected` (Mask Admin's "Not connected" count). An answer without any wormhole
+  connection is taken as before (Wanderer lists `[]` on its errors).
+- **Layout** (`wanderer/push_layout.php`, pure): groups of the mask's connections (Tripwire's, plus the map's wormhole
+  connections that stay). Home's group (Mask Admin > Discord's home system, else the system marked Home in Wanderer) is a
+  tree from home, left to right: a column (210 px) per jump, a row (75 px) per branch, children in system id order, a
+  taken spot pushing that row and the rows under it down; other groups to the side of it (without a home, the biggest
+  group where it fits). A new system in a group with more than one system on the map goes next to the system it hangs
+  from. Nothing lands within 20 px of a box on the map. New systems are sent with their position and
+  `update_existing: false`.
+- **When systems move**: only systems the push created, unmarked, and only when their group changes meaningfully:
+  systems added before this change (no layout record: laid out once), a group that joined or left home's chain, two
+  groups merged, another home. Each placed system keeps `{x, y, r}` (r: the group it was placed for) in
+  `fork_wanderer_pushed.state` (no schema change); a system not where the push put it was moved by a Wanderer user and is
+  pinned (`pin`), never moved again. A move is the new position in the same `POST /systems` batch.
+- Dev mock: new systems go where `position_x` / `position_y` say, or where Wanderer's own spiral would put them; moves
+  and `update_existing` as Wanderer; `GET /mock/view` draws the map from the stored positions.
+- Tests: `wanderer/tests/wanderer_push_model_test.php` (solo signatures not sent; a Wanderer user's connection or a gate;
+  removing what the push created in a now-solo system, letting go of what it adopted; removing the bare system, never a
+  marked or adopted one, nothing on an answer without connections; the tree for home's chain; other groups to the side;
+  no overlap with positions on the map; stable across runs; a new system next to its parent; a dragged system pinned; a
+  group joining home's chain laid out again without moving pinned / locked systems; the old grid laid out once; home
+  from Wanderer's Home mark), `wanderer_model_test.php` (solo signatures left out, notes kept, let go of after two
+  snapshots, an answer without connections), `wanderer_push_sync_test.php` (position of a new system and its record, a
+  solo site not sent, the bare system of a collapsed hole removed the run after).
+- Checked on the dev stack: the before map above, then three runs of the new code: run 1 moved 13 systems and removed the
+  6 lone sites, run 2 removed the 6 bare systems, run 3 and later wrote nothing.
+- Known limits: a group with more than one system on the map gets new systems next to their parent, not a re-drawn tree
+  (so a branch can end up slightly off the tree's rows); systems the push added and forgot before this change (a closed
+  hole's systems) aren't known to it and stay; a system dragged by a Wanderer user stays where they put it even when its
+  group is laid out again; the layout knows Wanderer's box size, not how wide a long custom name makes it.

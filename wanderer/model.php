@@ -11,6 +11,9 @@
 //   structures key = Wanderer structure id    a row of the Structures panel
 //   dropped    key = Wanderer signature id    an unlinked wormhole signature left out on purpose (the pairing in
 //                                             wanderer_model): ['why' => 'paired' | 'ambiguous', 'obj' => as a whsig]
+//   solo       key = Wanderer signature id    a signature left out because its system has no wormhole connection on the
+//                                             map (no solo systems: such a system isn't synced either way, see
+//                                             wanderer_push_drop_solo); => true. Its notes and structures still come in
 // wanderer_plan() compares that with what the last sync stored (fork_wanderer_objects) and what Tripwire has now, and
 // says what to create, adopt, update, delete or leave alone. wanderer/apply.php does it.
 
@@ -288,8 +291,8 @@ function wanderer_model(array $systems, array $signatures, ?array $structures, $
     $sysList = isset($sysData['systems']) && is_array($sysData['systems']) ? $sysData['systems'] : [];
     $connList = isset($sysData['connections']) && is_array($sysData['connections']) ? $sysData['connections'] : [];
     $sigList = wanderer_data($signatures);
-    $out = ['holes' => [], 'whsigs' => [], 'sigs' => [], 'notes' => [], 'structures' => [], 'dropped' => [],
-        'stats' => ['systems' => 0, 'connections' => 0, 'gates' => 0, 'unconnected' => 0, 'anomalies' => 0, 'signatures' => 0, 'homeSystemID' => null]];
+    $out = ['holes' => [], 'whsigs' => [], 'sigs' => [], 'notes' => [], 'structures' => [], 'dropped' => [], 'solo' => [],
+        'stats' => ['systems' => 0, 'connections' => 0, 'gates' => 0, 'unconnected' => 0, 'anomalies' => 0, 'signatures' => 0, 'solo' => 0, 'homeSystemID' => null]];
 
     $onMap = [];
     foreach ($sysList as $s) {
@@ -401,6 +404,10 @@ function wanderer_model(array $systems, array $signatures, ?array $structures, $
 
     foreach ($usable as $key => $s) {
         if (isset($used[$key]) && !isset($dropWhy[$key])) continue;
+        // in a system with no wormhole connection (a solo system, gates don't count): not synced; the push doesn't send
+        // Tripwire's signatures to such a system either. (Not when the answer has no wormhole connection at all: Wanderer
+        // lists [] on its own errors, and a map without any is taken as it was before)
+        if ($connected && !isset($connected[$s['_sys']])) { $out['solo'][$key] = true; $out['stats']['solo']++; continue; }
         $group = wanderer_group($s['group'] ?? '');
         $info = wanderer_custom_info($s['custom_info'] ?? null);
         if ($group === 'wormhole') {
@@ -786,6 +793,12 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
             if ($row['kind'] === 'hole' || $row['kind'] === 'whsig') $taken = isset($claimedHole[(int) $ids[0]]);
             elseif ($row['kind'] === 'sig') $taken = isset($claimedSig[(int) $ids[0]]);
             elseif ($row['kind'] === 'structure') $taken = isset($claimedStructure[(int) $ids[0]]);
+        }
+        // its system has no connection on the map any more (wanderer_model 'solo'): let go of once that is so in two
+        // snapshots in a row; Tripwire keeps it as it is (not counted for the holds: nothing is removed)
+        if (($row['kind'] === 'sig' || $row['kind'] === 'whsig') && isset($model['solo'][$row['key']])) {
+            $actions[] = ['op' => (int) ($row['missing'] ?? 0) < 1 ? 'miss' : 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row];
+            continue;
         }
         $why = $row['kind'] === 'whsig' ? ($dropped[$row['key']]['why'] ?? null) : null;
         if ($why !== null) {
