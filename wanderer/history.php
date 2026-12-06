@@ -102,6 +102,9 @@ function wanderer_alert_clean($error, $token = null) {
     $text = (string) $error;
     if ($token !== null && strlen((string) $token) >= 8) $text = str_replace((string) $token, '[token]', $text);
     $text = preg_replace('~\b[a-z][a-z0-9+.-]*://\S+~i', '[address]', $text);
+    // host names too ("Can't find the server wanderer.example.com", "Could not resolve host: x.y"; a host:port)
+    $text = preg_replace('~\b(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:/\S*)?~i', '[address]', $text);
+    $text = preg_replace('~\b[a-z0-9-]+:\d{2,5}\b~i', '[address]', $text);
     $text = preg_replace('~\bBearer\s+\S+~i', 'Bearer [token]', $text);
     return mb_substr(trim(preg_replace('/\s+/', ' ', $text)), 0, 300);
 }
@@ -231,7 +234,8 @@ function wanderer_alert_target(PDO $db, array $row) {
 
 /** What a message says about a link: mask, map, direction */
 function wanderer_alert_context(PDO $db, array $row) {
-    return ['mask' => discord_mask_name($db, $row['maskID']), 'map' => (string) ($row['mapName'] !== '' ? $row['mapName'] : $row['mapSlug']),
+    // (the map's name comes from the Wanderer server: cleaned as the error)
+    return ['mask' => discord_mask_name($db, $row['maskID']), 'map' => wanderer_alert_clean((string) ($row['mapName'] !== '' ? $row['mapName'] : $row['mapSlug']), wanderer_unseal($row['token'])),
         'direction' => wanderer_direction_words(wanderer_direction($row))];
 }
 
@@ -310,7 +314,9 @@ function wanderer_history_succeeded(PDO $db, $linkID, array $problems = [], $now
     try {
         if ($problems) {
             foreach ($problems as [$dir, $text]) if (!wanderer_history_problem($db, $linkID, 'run', $dir, $text, $now)) return null;
-            return wanderer_alert_check($db, $linkID, $problems[0][1], true, $now);
+            // (the sending half's error, when there is one: more telling than the import's "some changes could not be written")
+            $send = array_values(array_filter($problems, function ($p) { return $p[0] === 'send'; }));
+            return wanderer_alert_check($db, $linkID, ($send ?: $problems)[0][1], true, $now);
         }
         $since = wanderer_history_open(wanderer_history_rows($db, $linkID), 'run');
         wanderer_history_recovered($db, $linkID, 'run', $now);

@@ -4,7 +4,7 @@
       "pr": 213,
       "date": "2026-12-06",
       "title": "Wanderer sync: problem history and Discord alerts",
-      "description": "A Wanderer link that stops working no longer goes unnoticed. Mask Admin > Wanderer now lists each map's recent problems (when, where from, and the error in plain words, repeats grouped) and when it worked again.\n\nWhen a map keeps failing for a few minutes, Tripwire posts once to your mask's Discord, and once more when it works again. It is on by default when the mask has a Discord webhook; to turn it off for a map, untick it in Mask Admin > Wanderer > Change...",
+      "description": "A Wanderer link that stops working no longer goes unnoticed. Mask Admin > Wanderer now lists each map's recent problems (when, where from, and the error in plain words, repeats grouped) and when it worked again.\n\nWhen a map keeps failing for a few minutes, Tripwire posts once to your mask's Discord, and once more when it works again. It is on by default when the mask has a Discord webhook; to turn it off for a map, a corporation Tripwire admin unticks it in Mask Admin > Wanderer > Change...",
       "images": [
         { "src": "whats-new/img/pr-213-wanderer-error-alerts.png", "caption": "Mask Admin > Wanderer: a link's recent problems and its Discord alerts" }
       ]

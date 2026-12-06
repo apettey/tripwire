@@ -57,7 +57,8 @@ No new tip: the existing Mask Admin > Wanderer tip leads to the same page, where
 - Mask Admin > Wanderer (`public/wanderer.php`, `app/js/fork/wanderer-sync.js` / `.css`): the history under each
   link's status, a "Discord alerts" row, and the tick (with a webhook choice when the mask has several) in the link form.
   Mask admins only, as the rest of the page; the tick and the webhooks only for the corporation's Tripwire admins (as
-  Mask Admin > Discord): a granted mask admin sees whether alerts are on, and a link they add has them off.
+  Mask Admin > Discord): a granted mask admin sees whether alerts are on, and a link they add (or point at another map or direction) has
+  them off.
 - Usage: `wandererSync.alerts_on` (an existing link's alerts turned on) and the event `alerts_off` (a new link saved
   unticked, or an existing link's alerts turned off); a new link left on the default sends neither.
 - Tests: `wanderer/tests/wanderer_alerts_test.php` (pure helpers; history from real runs, grouping, recovery, pruning,

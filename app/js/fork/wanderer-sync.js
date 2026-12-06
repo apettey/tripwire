@@ -191,7 +191,7 @@ const wandererSync = {
 			return "off <span class='ws-dim'>(" + (discord && discord.why === "mask" ? "this mask can't post to Discord: only corporation masks with a Tripwire admin can"
 				: "no Discord webhook is set up for this mask: add one in Mask Admin &gt; Discord") + ")</span>";
 		}
-		if (!link.alertDiscord) { return "off <span class='ws-dim'>(Change... to turn them on)</span>"; }
+		if (!link.alertDiscord) { return "off <span class='ws-dim'>(" + (discord.canChange === false ? "a corporation Tripwire admin can turn them on" : "Change... to turn them on") + ")</span>"; }
 		const hooks = discord.webhooks || [];
 		const hook = hooks.filter(function(h) { return h.id === link.alertWebhookID; })[0] || hooks[0];
 		let out = "on" + (hook ? ", to " + w.escape(hook.name) : "");

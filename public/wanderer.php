@@ -177,7 +177,8 @@ try {
 		$live = !isset($input['live']) || !empty($input['live']) ? 1 : 0;
 		// Discord alerts: as sent (the form has the tick only when the mask has Discord), else as they were (new: on). Only
 		// the corporation's Tripwire admins may change them (they post into the corporation's channels, as Mask Admin >
-		// Discord): another admin's save keeps them, and a link they add has them off until a corporation admin ticks them.
+		// Discord): another admin's save keeps them, and a link they add (or point at another map or direction) has them off
+		// until a corporation admin ticks them.
 		$corpAdmin = maskadmin_corp_admin($mask);
 		if (!$corpAdmin) unset($input['alertDiscord'], $input['alertWebhookID']);
 		$alert = array_key_exists('alertDiscord', $input) ? (!empty($input['alertDiscord']) ? 1 : 0) : ($row ? (int) $row['alertDiscord'] : ($corpAdmin ? 1 : 0));
@@ -196,6 +197,8 @@ try {
 		// link brought in stays the sync's, marked W and kept alive; what a push link sent stays Tripwire's own)
 		$fresh = !$sameMap || wanderer_direction($row) !== $direction;
 		$keep = $sameMap && $fresh && ($direction === 'both' || wanderer_direction($row) === 'both');
+		// (another map or direction from an admin who may not change the alerts: off, as for a link they add)
+		if (!$corpAdmin && $fresh) $alert = 0;
 		$keepImport = $keep && $direction !== 'push' && wanderer_direction($row) !== 'push';
 		$keepPush = $keep && $direction !== 'pull' && wanderer_direction($row) !== 'pull';
 		// (the mask's lock, for a new link or another map / direction: no run of its links is writing meanwhile, and the cap

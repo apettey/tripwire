@@ -1146,7 +1146,8 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   that can have [Discord notifications](#discord-notifications) (corporation masks with a Tripwire admin) and have a
   webhook that works get alerts; otherwise the form says why. Only the corporation's Tripwire admins (who may change
   Mask Admin > Discord) see the webhooks and may tick or untick the alerts; a granted mask admin sees whether they are
-  on, and a link they add has them off until a corporation admin ticks them. Messages go through the Discord outbox and sender like
+  on, and a link they add (or point at another map or direction) has them off until a corporation admin ticks them.
+  Addresses, host names and the token are cut from the error and the map's name before they go to Discord. Messages go through the Discord outbox and sender like
   every other notification. Tests: `php wanderer/tests/wanderer_alerts_test.php` (dev database).
 - **Dev.** `docker-compose.dev.yml` runs a fake Wanderer (`docker/dev/wanderer-mock.php`, map in
   `docker/dev/wanderer-fixtures/map.json`): link `http://wanderer-mock:8080`, map `otherworld-chain`, token

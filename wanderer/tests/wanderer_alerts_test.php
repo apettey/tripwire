@@ -120,6 +120,8 @@ check('due: not twice', wanderer_alert_due(9, $now - 3600, true, $now), false);
 check('due: not without a start', wanderer_alert_due(9, null, false, $now), false);
 check('clean: addresses and the token go', wanderer_alert_clean("Connection failed (https://x.test/api/maps/m?token=dev-wanderer-map-token-1234)\nBearer abcdef dev-wanderer-map-token-1234", 'dev-wanderer-map-token-1234'),
     'Connection failed ([address] Bearer [token] [token]');
+check('clean: host names go too', [wanderer_alert_clean("Can't find the server wanderer.example.com"), wanderer_alert_clean('Connection failed (Could not resolve host: map.corp.test)'),
+    wanderer_alert_clean('Connection refused by wanderer-mock:8080')], ["Can't find the server [address]", 'Connection failed (Could not resolve host: [address])', 'Connection refused by [address]']);
 check('clean: plain words stay', wanderer_alert_clean('Token rejected: check the Map API token (401)'), 'Token rejected: check the Map API token (401)');
 check('duration', [wanderer_duration_text(30), wanderer_duration_text(25 * 60), wanderer_duration_text(3 * 3600 + 600), wanderer_duration_text(3 * 86400 + 7200)], ['1 min', '25 min', '3 h 10 min', '3 days 2 h']);
 check('direction words', [wanderer_direction_words('pull'), wanderer_direction_words('push'), wanderer_direction_words('both')], ['Wanderer -> Tripwire', 'Tripwire -> Wanderer', 'both ways']);
@@ -289,10 +291,11 @@ try {
     for ($i = 0; $i < 3; $i++) wanderer_history_succeeded($db, $half, [['send', 'Sending to Wanderer: Wanderer answered 403']]);
     check('half problems: under 5 minutes, no alert', count(outbox($db, WA_MASK)) - $before, 0);
     age($db, $half, 600);
-    wanderer_history_succeeded($db, $half, [['send', 'Sending to Wanderer: Wanderer answered 403']]);
+    wanderer_history_succeeded($db, $half, [['import', 'Some changes could not be written; see the server log'], ['send', 'Sending to Wanderer: Wanderer answered 403']]);
     $out = outbox($db, WA_MASK);
     $data = json_decode(end($out)['data'] ?? '{}', true);
-    check('half problems: one alert, "had problems"', [count($out) - $before, end($out)['kind'], $data['runs'], $data['partial']], [1, 'wandererDown', 4, true]);
+    check('half problems: one alert, "had problems", the sending error', [count($out) - $before, end($out)['kind'], $data['runs'], $data['partial'], $data['error']],
+        [1, 'wandererDown', 5, true, 'Sending to Wanderer: Wanderer answered 403']);
     // a failed run then: the same outage (no second alert); then a clean run: the recovery, from the first half problem
     wanderer_history_failed($db, $half, 'import', 'Wanderer answered 500');
     check('half problems then a failed run: the same outage', count(outbox($db, WA_MASK)) - $before, 1);
