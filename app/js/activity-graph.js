@@ -17,6 +17,9 @@ var activity = new function() {
 		var span = typeof(span) !== "undefined" ? span : this.span;
 		var cache = typeof(cache) !== "undefined" ? cache : true;
 
+		// fork: Google Charts blocked: it will never load, so don't wait for it (every system change calls this)
+		if (typeof google === "undefined" || !google.charts) { return false; }
+
 		// Google hasn't finished loading yet
 		if (!activity.graph) {
 				setTimeout(function() {activity.getData(span, cache)}, 500);

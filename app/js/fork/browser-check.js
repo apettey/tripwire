@@ -15,6 +15,7 @@ const browserCheck = {
 	TICK_MS: 5000,
 	GAP_VISIBLE_MS: 30000,	// a timer gap this long while the tab is visible: the browser paused the page
 	GAP_HIDDEN_MS: 120000,	// hidden tabs run timers once a minute (Chrome's throttling): only a longer gap counts
+	LONG_GAP_MS: 3600000,	// a longer pause is most likely the computer asleep overnight: counted, no pop-up
 	CHECK_AFTER_LOAD_MS: 8000,	// scripts are checked this long after the page loaded (Google Charts loads late)
 	NOTICE_MS: 30000,
 	LOG_CAP: 40,
@@ -132,7 +133,8 @@ const browserCheck = {
 	/**
 	 * Does this endpoint look blocked or changed on purpose (not offline)? THRESHOLD failures of one kind since its last
 	 * success, the newest of them its latest answer, within WINDOW_MS, the browser online and some other endpoint answering
-	 * in that time. Returns {kind: "blocked"|"changed", count} or null.
+	 * after this run of failures began (a success from before it says nothing: a network drop or a server restart fails
+	 * everything from then on). Returns {kind: "blocked"|"changed", count} or null.
 	 */
 	suspect: function(log, key, now, online) {
 		if (online === false || !log) { return null; }
@@ -141,16 +143,25 @@ const browserCheck = {
 		if (!own.length) { return null; }
 		const last = own[own.length - 1].r;
 		if (last !== "blocked" && last !== "changed") { return null; }
-		let n = 0;
+		let n = 0, runStart = own[own.length - 1].at;
 		for (let i = own.length - 1; i >= 0; i--) {
 			if (own[i].r === "ok") { break; }
+			runStart = own[i].at;
 			if (own[i].r === last) { n++; }
 		}
 		if (n < browserCheck.THRESHOLD) { return null; }
 		const othersOk = Object.keys(log).some(function(k) {
-			return k !== key && (log[k] || []).some(function(e) { return e.r === "ok" && e.at >= since; });
+			return k !== key && (log[k] || []).some(function(e) { return e.r === "ok" && e.at > runStart && e.at >= since; });
 		});
 		return othersOk ? { kind: last, count: n } : null;
+	},
+
+	/** Is ESI itself failing? The newest answer of its other routes (the TQ status poll, /status/) in the window wasn't ok.
+	 *  A 5xx from ESI without CORS headers looks like status 0 too, so its character routes failing then isn't a block. */
+	esiDown: function(log, now) {
+		const since = now - browserCheck.WINDOW_MS;
+		const list = ((log && log["esi:other"]) || []).filter(function(e) { return e.at >= since; });
+		return list.length > 0 && list[list.length - 1].r !== "ok";
 	},
 
 	/** A timer gap long enough to mean the browser paused the page: its length in ms, else 0 */
@@ -158,6 +169,11 @@ const browserCheck = {
 		if (typeof prevTick !== "number" || !(now > prevTick)) { return 0; }
 		const ms = now - prevTick;
 		return ms > (hidden ? browserCheck.GAP_HIDDEN_MS : browserCheck.GAP_VISIBLE_MS) ? ms : 0;
+	},
+
+	/** Pop-up for a pause of ms, or null: none for very long ones. browser: the tab was hidden before it, or froze. */
+	pauseNotice: function(ms, browser) {
+		return ms > browserCheck.LONG_GAP_MS ? null : { ms: ms, browser: !!browser };
 	},
 
 	/** "45s", "3m", "1h 5m" */
@@ -242,15 +258,20 @@ const browserCheck = {
 					text: "Requests to " + (i.key || "Tripwire's server") + " keep " + (i.kind === "changed" ? "coming back changed" : "failing") +
 						" while others work: " + culprit + " is probably stopping them, so the map and tracking may not update. " + browserCheck.FIX };
 			case "esi":
-				return { title: "ESI requests look blocked",
-					text: "Your characters' location requests to ESI (esi.evetech.net) keep failing while Tripwire's server answers. Unless EVE's servers are down, " +
-						culprit + " is probably blocking esi.evetech.net, so jumps aren't seen. Allow esi.evetech.net and this site in " + browserCheck.YOUR + "." };
+				return { title: "ESI requests keep failing",
+					text: "Your characters' location requests to ESI (esi.evetech.net) fail before reaching it while Tripwire's server answers, so jumps " +
+						"aren't seen. Either ESI is down, or " + culprit + " is blocking esi.evetech.net: if it lasts, allow esi.evetech.net and this site in " +
+						browserCheck.YOUR + "." };
 			case "scripts":
 				return { title: "Part of Tripwire didn't load",
 					text: (i.google ? "Google Charts (www.gstatic.com) was blocked" : "Some of Tripwire's scripts didn't load") +
 						": " + culprit + " is probably blocking it." + (i.renderer ? " The chain map can't draw with the \"Old legacy org chart\" layout." : "") +
 						" " + browserCheck.FIX };
 			case "paused":
+				if (!i.browser) {
+					return { title: "Tripwire was paused for " + browserCheck.duration(i.ms),
+						text: "The computer or browser was asleep, so jumps in that time weren't mapped." };
+				}
 				return { title: "The browser paused Tripwire for " + browserCheck.duration(i.ms),
 					text: "Jumps in that time weren't mapped. Browsers put background tabs to sleep to save memory; exempt this site: " +
 						"Chrome Settings > Performance > \"Always keep these sites active\", Edge Settings > System and performance > " +
@@ -335,8 +356,8 @@ const browserCheck = {
 
 		// 4. ESI
 		if (e.esiStatus === "blocked") {
-			add("esi", "ESI (esi.evetech.net)", "fail", "Can't reach ESI from this browser.",
-				"Unless EVE's servers are down, something is blocking esi.evetech.net: allow it and this site in " + browserCheck.YOUR + " (ESET, Avast, Kaspersky, uBlock...).");
+			add("esi", "ESI (esi.evetech.net)", "warn", "Can't reach ESI from this browser: it is blocked, or ESI is down.",
+				"If EVE's servers are up, allow esi.evetech.net and this site in " + browserCheck.YOUR + " (ESET, Avast, Kaspersky, uBlock...).");
 		} else if (e.esiStatus === "error") {
 			add("esi", "ESI (esi.evetech.net)", "warn", "ESI answered with an error: EVE's servers may be down or in downtime.", "Try again later.");
 		} else if (!e.active) {
@@ -351,7 +372,8 @@ const browserCheck = {
 				add("esi", "ESI (esi.evetech.net)", "fail", who + "'s location: ESI rejected the login (token).",
 					"Log the character in again (Tracking panel, + / EVE SSO).");
 			} else if (loc.blocked >= browserCheck.THRESHOLD && (!loc.lastOkAt || now - loc.lastOkAt > 60000)) {
-				add("esi", "ESI (esi.evetech.net)", "fail", who + "'s location requests keep failing before reaching ESI (last answer " + browserCheck.ago(loc.lastOkAt, now) + ").",
+				add("esi", "ESI (esi.evetech.net)", e.esiStatus === "ok" ? "fail" : "warn", who + "'s location requests keep failing before reaching ESI (last answer " + browserCheck.ago(loc.lastOkAt, now) + ")" +
+					(e.esiStatus === "ok" ? ": blocked." : ": blocked, or ESI is down."),
 					"Allow esi.evetech.net and this site in " + browserCheck.YOUR + " (ESET, Avast, Kaspersky, uBlock...).");
 			} else if (!loc.lastOkAt || now - loc.lastOkAt > 60000) {
 				add("esi", "ESI (esi.evetech.net)", "warn", who + "'s location: last answer " + browserCheck.ago(loc.lastOkAt, now) +
@@ -381,8 +403,9 @@ const browserCheck = {
 		const p = e.paused || {};
 		if (p.discarded || p.count) {
 			add("paused", "Tab sleeping", "warn", (p.discarded ? "The browser closed and reloaded this tab to save memory. " : "") +
-				(p.count ? "Paused " + p.count + " time(s), longest " + browserCheck.duration(p.longestMs) + ". " : "") + "Jumps in that time weren't mapped.",
-				"Chrome Settings > Performance > \"Always keep these sites active\"; Edge Settings > System and performance > \"Never put these sites to sleep\".");
+				(p.count ? "Tripwire was paused " + p.count + " time(s), longest " + browserCheck.duration(p.longestMs) + " (the computer or browser was asleep). " : "") +
+				"Jumps in that time weren't mapped.",
+				"If Tripwire was in a background tab, exempt it from tab sleeping: Chrome Settings > Performance > \"Always keep these sites active\"; Edge Settings > System and performance > \"Never put these sites to sleep\".");
 		} else {
 			add("paused", "Tab sleeping", "pass", "Not paused this session.");
 		}
@@ -458,7 +481,7 @@ const browserCheck = {
 			"<div class='bc-notice-actions'>" + (kind === "automapper" ? "<button type='button' class='bc-turn-on'>Turn it on</button> " : "") +
 			"<a href='#' class='bc-details'>Details</a></div></div>";
 		new jBox("Notice", {
-			content: html, color: kind === "automapper" || kind === "paused" || kind === "discarded" ? "yellow" : "red",
+			content: html, color: kind === "server" || kind === "scripts" ? "red" : "yellow",
 			autoClose: browserCheck.NOTICE_MS, closeOnClick: false, offset: { y: 35 }, animation: "flip", addClass: "bc-notice-box"
 		});
 		browserCheck.track("notice");
@@ -500,6 +523,7 @@ const browserCheck = {
 			browserCheck.explain("server", ep.key === "refresh.php" ? "connectionError" : null, { key: ep.key, kind: sus.kind });
 			return;
 		}
+		if (browserCheck.esiDown(st.log, now)) { return; }	// ESI itself is down (or its 5xx lacked CORS): not a block
 		browserCheck.explain("esi", "esiConnectionError");
 	},
 
@@ -523,8 +547,10 @@ const browserCheck = {
 		const missing = browserCheck.missingGlobals();
 		const google = !!(window.google && window.google.charts);
 		const renderer = browserCheck.opts() && browserCheck.opts().chain ? browserCheck.opts().chain.renderer : null;
-		if (missing.length || !google) {
-			browserCheck.notice("scripts", { google: !google, renderer: !google && browserCheck.rendererNeedsGoogle(renderer) });
+		const needs = !google && browserCheck.rendererNeedsGoogle(renderer);
+		// Google Charts alone only costs the activity graph: that is the checklist's warning, not a pop-up
+		if (missing.length || needs) {
+			browserCheck.notice("scripts", { google: !google, renderer: needs });
 		}
 	},
 
@@ -537,18 +563,21 @@ const browserCheck = {
 
 	tick: function() {
 		const st = browserCheck.state, now = Date.now();
-		const ms = browserCheck.gap(st.lastTick, now, st.hiddenSeen || document.visibilityState === "hidden");
+		const hidden = st.hiddenSeen || document.visibilityState === "hidden";
+		const ms = browserCheck.gap(st.lastTick, now, hidden);
 		st.lastTick = now;
 		st.hiddenSeen = document.visibilityState === "hidden";
-		if (ms) { browserCheck.paused(ms); }
+		if (ms) { browserCheck.paused(ms, hidden); }
 	},
 
-	paused: function(ms) {
+	/** browser: the tab was hidden before the gap, or the browser froze it (freeze/resume) */
+	paused: function(ms, browser) {
 		const st = browserCheck.state;
 		if (!browserCheck.tracking()) { return; }
 		st.paused.count++;
 		st.paused.longestMs = Math.max(st.paused.longestMs, ms);
-		browserCheck.notice("paused", { ms: ms });
+		const info = browserCheck.pauseNotice(ms, browser);
+		if (info) { browserCheck.notice("paused", info); }
 	},
 
 	/** A jump while the Auto-Mapper is off (automapper.js's outcome, see automapState.note) */
@@ -725,7 +754,7 @@ const browserCheck = {
 		setInterval(browserCheck.tick, browserCheck.TICK_MS);
 		document.addEventListener("freeze", function() { st.frozenAt = Date.now(); });
 		document.addEventListener("resume", function() {
-			if (st.frozenAt) { const ms = Date.now() - st.frozenAt; st.frozenAt = null; st.lastTick = Date.now(); if (ms > browserCheck.GAP_VISIBLE_MS) { browserCheck.paused(ms); } }
+			if (st.frozenAt) { const ms = Date.now() - st.frozenAt; st.frozenAt = null; st.lastTick = Date.now(); if (ms > browserCheck.GAP_VISIBLE_MS) { browserCheck.paused(ms, true); } }
 		});
 		document.addEventListener("visibilitychange", function() { if (document.visibilityState === "hidden") { st.hiddenSeen = true; } });
 		st.discarded = !!document.wasDiscarded;

@@ -75,11 +75,41 @@ describe('Check my browser', () => {
 			browserCheck.record(old, 'esi:location', 'ok', NOW + browserCheck.WINDOW_MS + 5000);
 			assert.strictEqual(browserCheck.suspect(old, 'refresh.php', NOW + browserCheck.WINDOW_MS + 5000, true), null);
 		});
+		it('a success elsewhere only before the failures began (network drop, server restart): no', () => {
+			const log = {};
+			browserCheck.record(log, 'esi:location', 'ok', NOW - 1000);
+			browserCheck.record(log, 'mass.php', 'ok', NOW);
+			fail(log, 'refresh.php', 4, 'blocked', NOW);
+			assert.strictEqual(browserCheck.suspect(log, 'refresh.php', NOW + 4000, true), null);
+			browserCheck.record(log, 'mass.php', 'ok', NOW + 3500);
+			assert.deepStrictEqual(browserCheck.suspect(log, 'refresh.php', NOW + 4000, true), { kind: 'blocked', count: 4 });
+		});
 		it('changed answers count on their own', () => {
 			const log = fail({}, 'refresh.php', 3, 'changed');
-			browserCheck.record(log, 'mass.php', 'ok', NOW);
+			browserCheck.record(log, 'mass.php', 'ok', NOW + 500);
 			assert.deepStrictEqual(browserCheck.suspect(log, 'refresh.php', NOW + 3000, true), { kind: 'changed', count: 3 });
 		});
+	});
+
+	it('esiDown: the newest answer of ESI other routes in the window failed', () => {
+		assert.strictEqual(browserCheck.esiDown({}, NOW), false);
+		const log = {};
+		browserCheck.record(log, 'esi:other', 'ok', NOW - 5000);
+		assert.strictEqual(browserCheck.esiDown(log, NOW), false);
+		browserCheck.record(log, 'esi:other', 'blocked', NOW - 1000);
+		assert.strictEqual(browserCheck.esiDown(log, NOW), true);
+		assert.strictEqual(browserCheck.esiDown(log, NOW + browserCheck.WINDOW_MS + 1), false, 'out of the window');
+	});
+
+	it('pauseNotice: none over an hour (computer asleep overnight); browser advice only when the tab was hidden or frozen', () => {
+		assert.strictEqual(browserCheck.pauseNotice(2 * 3600000, true), null);
+		assert.deepStrictEqual(browserCheck.pauseNotice(180000, false), { ms: 180000, browser: false });
+		const neutral = browserCheck.noticeText('paused', browserCheck.pauseNotice(180000, false));
+		assert.strictEqual(neutral.title, 'Tripwire was paused for 3m');
+		assert.ok(/computer or browser was asleep/.test(neutral.text) && !/Always keep/.test(neutral.text));
+		const tab = browserCheck.noticeText('paused', browserCheck.pauseNotice(180000, true));
+		assert.strictEqual(tab.title, 'The browser paused Tripwire for 3m');
+		assert.ok(/Always keep these sites active/.test(tab.text));
 	});
 
 	it('gap: 30 s while visible, 2 minutes once the tab was hidden (throttled timers)', () => {
@@ -135,8 +165,7 @@ describe('Check my browser', () => {
 		assert.ok(/blocked/.test(s.title) && /ESET/.test(s.text) && /exclusions/.test(s.text));
 		const a = browserCheck.noticeText('automapper', { name: 'Coop Keeper', fromName: 'J100001', toName: 'Tanoo' });
 		assert.strictEqual(a.text.indexOf('Coop Keeper jumped J100001 → Tanoo'), 0);
-		assert.ok(/Always keep these sites active/.test(browserCheck.noticeText('paused', { ms: 180000 }).text));
-		assert.strictEqual(browserCheck.noticeText('paused', { ms: 180000 }).title, 'The browser paused Tripwire for 3m');
+		assert.ok(/ESI is down/.test(browserCheck.noticeText('esi').text));
 		assert.ok(/legacy org chart/.test(browserCheck.noticeText('scripts', { google: true, renderer: true }).text));
 	});
 
@@ -181,15 +210,19 @@ describe('Check my browser', () => {
 		it('statistics are only ever info', () => {
 			['blocked', 'changed', 'error', null].forEach(v => { const e = good(); e.stats = v; assert.strictEqual(byId(browserCheck.checks(e)).stats.status, 'info'); });
 		});
-		it('ESI: blocked fails, token stopped fails, stale location warns, no character tracked', () => {
+		it('ESI: unreachable warns (blocked or down), token stopped fails, stale location warns, no character tracked', () => {
 			const e = good(); e.esiStatus = 'blocked';
-			assert.strictEqual(byId(browserCheck.checks(e)).esi.status, 'fail');
+			const er = byId(browserCheck.checks(e)).esi;
+			assert.strictEqual(er.status, 'warn');
+			assert.ok(/blocked, or ESI is down/.test(er.text));
 			const t = good(); t.location.backoff = { stopped: true };
 			assert.ok(/token/.test(byId(browserCheck.checks(t)).esi.text));
 			const l = good(); l.location.lastOkAt = NOW - 300000;
 			assert.strictEqual(byId(browserCheck.checks(l)).esi.status, 'warn');
 			const b = good(); b.location = { lastOkAt: null, blocked: 5 };
-			assert.strictEqual(byId(browserCheck.checks(b)).esi.status, 'fail');
+			assert.strictEqual(byId(browserCheck.checks(b)).esi.status, 'fail', '/status/ answers but the character routes fail: blocked');
+			b.esiStatus = 'error';
+			assert.strictEqual(byId(browserCheck.checks(b)).esi.status, 'warn');
 			const n = good(); n.active = null; n.location = null;
 			assert.strictEqual(byId(browserCheck.checks(n)).esi.status, 'pass');
 			assert.strictEqual(byId(browserCheck.checks(n)).automapper.status, 'warn');
@@ -204,7 +237,8 @@ describe('Check my browser', () => {
 			const e = good(); e.paused = { count: 2, longestMs: 300000, discarded: true };
 			const p = byId(browserCheck.checks(e)).paused;
 			assert.strictEqual(p.status, 'warn');
-			assert.ok(/closed and reloaded/.test(p.text) && /5m/.test(p.text));
+			assert.ok(/closed and reloaded/.test(p.text) && /5m/.test(p.text) && /computer or browser was asleep/.test(p.text));
+			assert.ok(/background tab/.test(p.fix));
 			const f = good(); f.foreign = ['gc.kis.v2.scr.kaspersky-labs.com'];
 			assert.strictEqual(byId(browserCheck.checks(f)).blockers.status, 'warn');
 			const a = good(); a.adblock = true;
@@ -236,5 +270,23 @@ describe('Check my browser', () => {
 		named.forEach(c => assert.ok(browserCheck.resultText(c) !== c, c));
 		['off', 'not-tracking', 'pending-dialog', 'unknown-system', 'same-system', 'special-region', 'jita-amarr', 'docked', 'pod', 'gate',
 			'connection-exists', 'both-in-chain', 'linked', 'picker', 'new-hole'].forEach(c => assert.ok(src.includes('"' + c + '"'), c));
+	});
+});
+
+describe('activity graph without Google Charts', () => {
+	it('getData gives up at once instead of retrying every 500 ms', () => {
+		const savedTimeout = global.setTimeout, savedGoogle = global.google;
+		let scheduled = 0;
+		delete global.google;
+		global.setTimeout = function() { scheduled++; return 0; };
+		try {
+			include('app/js/activity-graph');
+			assert.strictEqual(activity.getData(24, true), false);
+			assert.strictEqual(activity.redraw(), undefined, 'redraw without a graph does nothing');
+			assert.strictEqual(scheduled, 0, 'no retry scheduled');
+		} finally {
+			global.setTimeout = savedTimeout;
+			if (savedGoogle !== undefined) { global.google = savedGoogle; }
+		}
 	});
 });

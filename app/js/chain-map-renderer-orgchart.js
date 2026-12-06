@@ -23,6 +23,7 @@ const ChainMapRendererOrgchart = function(owner) {
 	/** Switch away from this renderer. All node divs should be removed from the DOM */
 	this.switchFrom = function() {
 		document.getElementById('chainGrid').style.display = 'none';
+		if (!_this.map) { return; }	// fork: never drawn (Google Charts blocked)
 		_this.map.draw(new google.visualization.DataView(new google.visualization.DataTable({cols:[{label: "System", type: "string"}, {label: "Parent", type: "string"}]})), _this.options);		
 	}
 	
