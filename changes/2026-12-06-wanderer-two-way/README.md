@@ -72,8 +72,11 @@ No new tip: the existing Mask Admin > Wanderer tip leads to the same page, where
   (`wanderer_both_seed`: its signatures, holes and their sides, under the keys they have on the map), then what changed
   in Wanderer since (renamed, added, removed) comes in, then the push runs as on any both-ways link. So what a pilot gave
   another signature ID or far side while the link was import-only goes out in its new form and the old one leaves the
-  map (no copy in Tripwire), and Wanderer users' changes made just before the switch are not undone. A hole whose
-  connection Wanderer removed is not written back while the import sees it missing (`wanderer_both_gone`).
+  map (no copy in Tripwire), a signature a pilot deleted goes from the map, and Wanderer users' changes made just before
+  the switch are not undone. Until a first run has an answer with systems, nothing is sent. A hole whose connection
+  Wanderer removed is not written back while the import sees it missing (`wanderer_both_gone`).
+- A hole's signature whose connection Wanderer no longer has (a Wanderer user removed it) is left on the map when the
+  import drops the hole: it isn't a pilot's delete, and Wanderer would remove the other side with it.
 - Known limit: a field a pilot changed in Tripwire while the link was import-only (a name, mass) on something Wanderer
   has is not sent on the switch to both ways; changes from then on are.
 - Dev mock (`docker/dev/wanderer-writes.inc.php`): a new connection's id is never one given before (after a removal it

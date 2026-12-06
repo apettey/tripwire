@@ -491,6 +491,39 @@ try {
     check('Wanderer changes made just before the switch: nothing written back',
         [$writes, wsig($F, HOME, 'REN-101') !== null, wsig($F, HOME, 'REN-100'), wsig($F, $lowFarSys, 'QQQ-111')], [[], true, null, null]);
     check('and the rename came in', [twSig($db, $mask, 'ren101') !== null, twSig($db, $mask, 'ren100')], [true, null]);
+
+    // ---- on an import link a pilot edits one signature's ID and deletes another; the first answer after the switch has
+    // no systems: the switch waits for a real answer, then the edit and the delete go out ----
+    $db->prepare('UPDATE fork_wanderer_maps SET direction = "pull" WHERE maskID = ?')->execute([$mask]);
+    $db->prepare('DELETE FROM fork_wanderer_pushed WHERE maskID = ?')->execute([$mask]);
+    wanderer_sync_mask($db, linkRow($db, $mask));
+    $db->prepare('UPDATE signatures SET signatureID = "sit102" WHERE maskID = ? AND signatureID = "sit101"')->execute([$mask]);
+    pilotDeletes($db, $mask, 'ren101', HOME);
+    wanderer_sync_mask($db, linkRow($db, $mask));
+    $db->prepare('UPDATE fork_wanderer_maps SET direction = "both" WHERE maskID = ?')->execute([$mask]);
+    $noSystems = true;
+    $writes = [];
+    both($db, $mask, 'event');
+    check('the first answer after the switch has no systems: nothing written, the switch not done yet',
+        [$writes, (int) q($db, 'SELECT COUNT(*) n FROM fork_wanderer_pushed WHERE maskID = ?', [$mask])[0]['n']], [[], 0]);
+    $noSystems = false;
+    for ($i = 0; $i < 3; $i++) both($db, $mask, 'event');
+    check("then a pilot's edit and delete made while import-only go out, no copies",
+        [wsig($F, HOME, 'SIT-102') !== null, wsig($F, HOME, 'SIT-101'), wsig($F, HOME, 'REN-101'), (int) q($db, 'SELECT COUNT(*) n FROM signatures WHERE maskID = ? AND signatureID IN ("sit101", "sit102")', [$mask])[0]['n'], twSig($db, $mask, 'ren101')],
+        [true, null, null, 1, null]);
+
+    // ---- both ways: a Wanderer user removes a hole's connection but leaves its signature: the import drops the hole,
+    // the push leaves the signature on the map (no pilot deleted anything) ----
+    $lowNow = wsig($F, J2, 'LOW-111');
+    check('(the signature leads to a system with no other link)', $lowNow !== null && (int) $lowNow['linked_system_id'] > 0, true);
+    $F['connections'] = array_values(array_filter($F['connections'], function ($c) use ($lowNow) {
+        $p = [(int) $c['solar_system_source'], (int) $c['solar_system_target']];
+        return !(in_array(J2, $p, true) && in_array((int) $lowNow['linked_system_id'], $p, true));
+    }));
+    $writes = [];
+    for ($i = 0; $i < 4; $i++) both($db, $mask);
+    check("a connection removed in Wanderer: its signature isn't removed from the map",
+        [wsig($F, J2, 'LOW-111') !== null, array_values(array_filter($writes, function ($x) { return strpos($x, 'DELETE signatures') === 0; }))], [true, []]);
 } finally {
     cleanup($db, $mask);
     wanderer_transport(null, true);

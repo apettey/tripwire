@@ -94,7 +94,7 @@ function wanderer_sync_mask(PDO $db, array $row, $reason = 'interval', ?array $p
         if ($name === '') $name = wanderer_fetch_name($row['baseUrl'], $row['mapSlug'], $token) ?? $row['mapSlug'];
         $model = wanderer_model($snap['systems'], $snap['signatures'], $snap['structures'], $name);
         $mapping = wanderer_mapping($db, $mask);
-        if (!empty($push['first'])) wanderer_both_seed($db, $mask, $snap, $mapping);
+        $seeded = !empty($push['first']) && wanderer_both_seed($db, $mask, $snap, $mapping);
         if ($snap['structures'] === null) {
             // not read this time: leave the structures as they are (an empty list would remove them)
             foreach ($mapping as $k => $m) if ($m['kind'] === 'structure') { $model['structures'][$m['key']] = ['key' => $m['key'], 'systemID' => 0, 'state' => $m['state'] ?? []]; }
@@ -144,7 +144,7 @@ function wanderer_sync_mask(PDO $db, array $row, $reason = 'interval', ?array $p
             ->execute([$name, $counts['errors'] ? $counts['errors'] . ' change(s) could not be written; see the server log' : (($counts['held']['why'] ?? '') === 'empty' ? wanderer_held_text($counts['held'])
                 : ($push !== null && $push['problem'] !== '' ? 'Sending to Wanderer: ' . $push['problem'] : '')), json_encode($stored), wanderer_utc($next),
                 (int) $model['stats']['homeSystemID'], (int) $model['stats']['unconnected'], $approve ?: null, $planned ? 1 : 0, $mask]);
-        return ['ok' => true, 'counts' => $counts];
+        return ['ok' => true, 'counts' => $counts, 'seeded' => $seeded];
     } catch (Throwable $e) {
         wanderer_log('mask ' . $mask . ': run failed: ' . $e->getMessage());
         return wanderer_record_failure($db, $row, 0, 'Internal error while syncing (see the server log)');

@@ -60,7 +60,7 @@ function wanderer_both_gone(PDO $db, $mask, array $desired, array $sigs, array $
  */
 function wanderer_both_seed(PDO $db, $mask, array $snap, array $mapping) {
     $w = wanderer_push_index($snap['systems'], $snap['signatures']);
-    if (!$w['systems']) return;
+    if (!$w['systems']) return false;
     [$sigs, $holes] = wanderer_push_tw_rows($db, $mask);
     $desired = wanderer_push_desired($sigs, $holes, wanderer_push_hole_types(), time());
     $conns = [];
@@ -73,13 +73,18 @@ function wanderer_both_seed(PDO $db, $mask, array $snap, array $mapping) {
         if ($kind === 'sig' && $state && isset($w['sigs'][$key])) $state['linked_system_id'] = $w['sigs'][$key]['have']['linked_system_id'] ?? null;
         wanderer_push_save($db, $mask, $kind, $key, ['origin' => 'adopted', 'seen' => 1, 'wandererID' => (string) $wid, 'state' => $state]);
     };
+    $sigSys = [];   // Wanderer signature id => its system (for one Tripwire no longer has)
+    foreach ($w['sigs'] as $key => $there) $sigSys[(string) ($there['id'] ?? '')] = (int) explode(':', $key)[0];
+    // (also what a pilot deleted while the link was import-only, dismissed by the import: the push removes it, as for any
+    // delete of a pilot's: wanderer_both_protect tells it from Tripwire's clean-up)
     foreach ($mapping as $m) {
-        if ($m['dismissed'] || !$m['ids']) continue;
+        if (!$m['ids']) continue;
         $st = $m['state'] ?? [];
         if ($m['kind'] === 'sig' || $m['kind'] === 'whsig') {
             $sig = $sigs[(int) ($m['ids'][$m['kind'] === 'sig' ? 0 : 1] ?? 0)] ?? null;
+            $sys = $sig ? (int) $sig['systemID'] : ($sigSys[(string) $m['key']] ?? 0);
             $code = wanderer_sig_id($st['sig'] ?? '');
-            if ($sig && $code !== null && wanderer_push_real_system((int) $sig['systemID'])) $save('sig', (int) $sig['systemID'] . ':' . $code, $m['key']);
+            if ($code !== null && wanderer_push_real_system($sys)) $save('sig', $sys . ':' . $code, $m['key']);
         } elseif ($m['kind'] === 'hole' && isset($conns[(string) $m['key']])) {
             [$key, $a, $b] = $conns[(string) $m['key']];
             $save('conn', $key, $m['key']);
@@ -89,6 +94,7 @@ function wanderer_both_seed(PDO $db, $mask, array $snap, array $mapping) {
             }
         }
     }
+    return true;
 }
 
 /**
@@ -144,11 +150,22 @@ function wanderer_both_protect(PDO $db, array $row, array $desired, array $mappi
     $holeOf = null;   // "system:sig" of a side of a hole the import knows => that import mapping
     $out = [];
     foreach ($mapping as $mk => $m) {
-        if ($m['kind'] === 'sys' || $m['origin'] === 'created' || $m['dismissed']) continue;
+        if ($m['kind'] === 'sys' || $m['dismissed']) continue;
         $list = $m['kind'] === 'conn' ? 'conns' : 'sigs';
         if (isset($desired[$list][$m['key']])) continue;
         $there = $w[$list][$m['key']] ?? null;
         if (!$there) continue;
+        // a hole's signature whose connection Wanderer no longer has (a Wanderer user removed it, or the answer lacks it;
+        // also one the push sent): the import drops the hole, which isn't a pilot's delete: left on the map (removing it
+        // would make Wanderer remove its back-linked partner, the other side, too). A pilot's delete of the hole goes out
+        // in the run the connection is still listed
+        $linked = (int) ($there['have']['linked_system_id'] ?? 0);
+        if ($m['kind'] === 'sig' && $linked > 0) {
+            $sys = (int) explode(':', $m['key'])[0];
+            $pair = min($sys, $linked) . ':' . max($sys, $linked);
+            if (!isset($w['conns'][$pair]) && !isset($w['others'][$pair])) { $out[$mk] = true; continue; }
+        }
+        if ($m['origin'] === 'created') continue;
         if ($imported === null) {
             $imported = wanderer_mapping($db, $mask);
             $deleted = wanderer_user_deletes($db, $mask, !empty($row['plannedAt']) ? strtotime($row['plannedAt'] . ' UTC') : null);
@@ -215,7 +232,11 @@ function wanderer_both_mask(PDO $db, array $row, $reason = 'interval') {
         if (!wanderer_push_mapping($db, $mask) && wanderer_mapping($db, $mask)) {
             $none = ['created' => 0, 'adopted' => 0, 'updated' => 0, 'removed' => 0, 'dismissed' => 0, 'errors' => 0, 'pending' => 0, 'byKind' => []];
             $r = wanderer_sync_mask($db, $fresh, $reason, ['first' => true, 'counts' => $none, 'problem' => '', 'unsent' => []]);
-            if (!$r['ok']) return $r;
+            // not done (the answer had no systems, or the import failed): no push yet, the next run starts over the same way
+            if (!$r['ok'] || empty($r['seeded'])) {
+                $db->prepare('DELETE FROM fork_wanderer_pushed WHERE maskID = ?')->execute([$mask]);
+                return $r;
+            }
             $fresh = wanderer_map_row($db, $mask);
         }
         $p = wanderer_push_run($db, $fresh, ['both' => true]);
