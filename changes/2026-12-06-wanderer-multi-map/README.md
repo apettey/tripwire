@@ -45,11 +45,14 @@ No new tip: the existing Mask Admin > Wanderer tip leads to the same page, where
   backoff); log lines name the link.
 - Relay: what an import link brings in is ordinary chain for the mask's other links: a push (or both-ways) link sends it
   to its map, and another import link finding it in Tripwire adopts it instead of adding a copy.
-- Union (`wanderer_kept_by_other`): an object one map loses (or a link's Disconnect > "Remove what the sync created")
-  stays in Tripwire while another enabled import / both-ways link of the mask still has it from its own map; the losing
-  link only lets go of it. Not counted: what that other link has only because its own push sent it there (a relay), so a
-  relayed object leaves when its source map drops it, and the push then removes it from the other map. Latest change
-  wins between maps.
+- Union (`wanderer_kept_by_other`): an object one map loses (or a link's Disconnect > "Remove what the sync created",
+  or a heal of #210) stays in Tripwire while another enabled import / both-ways link of the mask still has it from its
+  own map (not missing there, and synced in the last hour: `WANDERER_KEEP_FRESH`, so a map whose token was revoked no
+  longer holds the chain); the losing link only lets go of it, after the usual two snapshots, and such removals don't
+  count for the removal holds. Matched by Tripwire rows across kinds (a signature one map has plain and another as a
+  hole's side). Not counted: what that other link has only because its own push sent it there (a relay), so a relayed
+  object leaves when its source map drops it, and the push then removes it from the other map. Latest change wins
+  between maps.
 - System notes: one per map (each names its map).
 - W marks (`wanderer_marks`, `app/js/fork/wanderer-marks.js`): refresh.php sends `l` (which map each mark is from) and
   `maps`; with several importing maps the badge reads W1, W2... in Mask Admin's order (stable whatever has marks) and the
@@ -57,15 +60,20 @@ No new tip: the existing Mask Admin > Wanderer tip leads to the same page, where
 - Mask Admin > Wanderer (`public/wanderer.php`, `app/js/fork/wanderer-sync.js` / `.css`): one box per link with its
   status, Sync now / Change... / Disconnect..., headed "W1: <map> (<direction>)" when several maps import; "Add a map..."
   opens the form for another (the form opens at once when nothing is linked); at 5 it says so. All requests carry the
-  linkID; a link is only found for its own mask.
+  linkID; a link is only found for its own mask. A save takes the mask's lock only for a new link or another map /
+  direction, re-reads the link (gone or changed meanwhile: says so), and checks the cap and "one link per map" under
+  it. The 5 s status poll no longer redraws the page over an open form when another admin adds or removes a map.
 - Status: the per-kind line names what was left alone ("signatures: 1 left alone"), no empty "signatures:".
 - Usage action `added_map` (feature catalog, `wandererSync.use`) when a second or later map is saved.
 - Dev mock: a second map `second-chain` (token `dev-wanderer-map-token-5678`, "Second Chain": the same chain without
   the hole to J000007, plus a relic and a gas site of its own) with its own state; its `/mock/...` controls take
   `?map=second-chain`.
-- Tests: `wanderer/tests/wanderer_multi_sync_test.php` (dev database: limits, migration, two imports adopting, relay to
-  a push link, union and removal, marks per map, Disconnect keeping what another map has); the other Wanderer tests run
-  per link; mocha for the page and the marks.
+- Tests: `wanderer/tests/wanderer_multi_sync_test.php` (dev database: limits, the upgrade from tables keyed by mask
+  (also one cut short, on temporary tables), two imports adopting, relay to a push link, union and removal, matches
+  across kinds, stale or missing maps not keeping, a heal keeping what another map has, marks per map, Disconnect
+  keeping what another map has); the other Wanderer tests run per link (also #210's, merged); a model check that kept
+  removals are never held; mocha for the page and the marks.
+- Review: 2+ rounds (see the PR).
 - Checked on the dev stack: adding Second Chain next to Otherworld Chain (both ways) imported 2 sites and 2 notes and
   adopted the 6 objects Otherworld had already brought in; the both-ways link sent the 2 sites to Otherworld within
   seconds. Deleting a site in Second Chain removed it from Tripwire and then from Otherworld. A site on both maps deleted

@@ -269,6 +269,9 @@ for ($i = 0; $i < 6; $i++) {
 check('big share: held 3 snapshots, then removed', simulate($m, $big, $twBig, [$t0, $t0 + 120, $t0 + 900, $t0 + 1020]),
     [['hold:share:6' => 1, 'miss' => 6], ['hold:share:6' => 1, 'miss' => 6], ['delete' => 6], []]);
 check('big share approved: removed now', simulate($m, $big, $twBig, [$t0], ['approve' => 6])[0], ['delete' => 6]);
+// Several maps: what another linked map still has is only let go of (after the same two snapshots), and not held
+$kept = ['kept' => function ($row) { return strpos($row['key'], 'gone-') === 0; }];
+check('kept by another map: let go of after two snapshots, never held', simulate($m, $big, $twBig, [$t0, $t0 + 120], $kept), [['miss' => 6], ['forget' => 6]]);
 // Downtime: many holes expire in Wanderer at once (6 extra synced holes gone, live map: snapshots 15 min apart)
 $dt = $mapping;
 $twDt = $tw2;

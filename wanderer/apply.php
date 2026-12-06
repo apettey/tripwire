@@ -133,19 +133,38 @@ function wanderer_forget_mapping(PDO $db, $linkID, $kind, $key) {
 }
 
 /**
- * Several maps on one mask: does another import link of the mask (import or both ways, not paused) still have the
- * Tripwire object of mapping $row from its own map? Then a link whose map lost it lets go of it (forgets its mapping)
- * instead of removing it from Tripwire: the chain is the union of the maps. Not what that other link has only because
- * its own push sent it there (both ways: a relay of this link's object), which goes with the object.
+ * Several maps on one mask: does another import link of the mask (import or both ways, not paused, synced in the last
+ * WANDERER_KEEP_FRESH seconds) still have the Tripwire object of mapping $row from its own map (not missing there)?
+ * Then a link whose map lost it lets go of it (forgets its mapping) instead of removing it from Tripwire: the chain is
+ * the union of the maps. Matched by Tripwire rows across kinds: a signature one map has as a plain signature and
+ * another as a hole's side keeps the hole (removing the signature would take the hole with it), and the reverse. Not
+ * what that other link has only because its own push sent it there (both ways: a relay of this link's object), which
+ * goes with the object.
  */
 function wanderer_kept_by_other(PDO $db, $maskID, $linkID, array $row) {
-    $id = (int) ($row['ids'][0] ?? 0);
-    if ($id <= 0) return false;
-    $kinds = in_array($row['kind'], ['hole', 'whsig'], true) ? ['hole', 'whsig'] : [(string) $row['kind']];   // (both: the wormhole's id first)
-    $stmt = $db->prepare("SELECT o.linkID, o.wandererKey, o.ids, m.direction FROM fork_wanderer_objects o JOIN fork_wanderer_maps m ON m.linkID = o.linkID
-        WHERE m.maskID = ? AND m.linkID <> ? AND m.enabled = 1 AND m.direction <> 'push' AND o.dismissed = 0 AND o.kind IN ('" . implode("', '", $kinds) . "') AND (o.ids = ? OR o.ids LIKE ?)");
-    $stmt->execute([(string) $maskID, (int) $linkID, (string) $id, $id . ',%']);
+    $ids = array_map('intval', $row['ids'] ?? []);
+    if (!$ids || $ids[0] <= 0) return false;
+    $hole = in_array($row['kind'], ['hole', 'whsig'], true);
+    if (!$hole && $row['kind'] !== 'sig') {
+        $kinds = [(string) $row['kind']];   // (structures; notes are one per map)
+    } else {
+        $kinds = ['hole', 'whsig', 'sig'];
+    }
+    $sigs = array_filter($hole ? array_slice($ids, 1) : [$ids[0]], function ($i) { return $i > 0; });   // its Tripwire signatures
+    $stmt = $db->prepare("SELECT o.linkID, o.kind, o.wandererKey, o.ids, m.direction FROM fork_wanderer_objects o JOIN fork_wanderer_maps m ON m.linkID = o.linkID
+        WHERE m.maskID = ? AND m.linkID <> ? AND m.enabled = 1 AND m.direction <> 'push' AND m.lastSuccessAt >= UTC_TIMESTAMP() - INTERVAL " . (int) WANDERER_KEEP_FRESH . " SECOND
+        AND o.dismissed = 0 AND o.missing = 0 AND o.kind IN ('" . implode("', '", $kinds) . "')");
+    $stmt->execute([(string) $maskID, (int) $linkID]);
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $o) {
+        $theirs = array_map('intval', array_filter(explode(',', (string) $o['ids']), 'strlen'));
+        if (!$theirs) continue;
+        if (!in_array($o['kind'], ['hole', 'whsig', 'sig'], true)) $same = $theirs[0] === $ids[0];
+        else {
+            $theirHole = $o['kind'] !== 'sig';
+            $theirSigs = $theirHole ? array_slice($theirs, 1) : [$theirs[0]];
+            $same = ($hole && $theirHole && $theirs[0] === $ids[0]) || array_intersect($sigs, array_filter($theirSigs, function ($i) { return $i > 0; }));
+        }
+        if (!$same) continue;
         if ($o['direction'] === 'both') {
             $sent = $db->prepare("SELECT 1 FROM fork_wanderer_pushed WHERE linkID = ? AND origin = 'created' AND wandererID = ?");
             $sent->execute([(int) $o['linkID'], (string) $o['wandererKey']]);

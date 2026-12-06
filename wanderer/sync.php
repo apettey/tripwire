@@ -104,7 +104,8 @@ function wanderer_sync_mask(PDO $db, array $row, $reason = 'interval', ?array $p
         $tw = wanderer_tw_state($db, $mask, $mapping, !empty($row['plannedAt']) ? strtotime($row['plannedAt'] . ' UTC') : null);
         // Save and Sync now never approve held removals: only Mask Admin's "Remove them now" (removeHeld) does
         $sent = $push !== null ? wanderer_both_sent($db, $link) : [];
-        $actions = wanderer_plan($model, $mapping, $tw, ['approve' => $approve, 'both' => $push !== null, 'sent' => $sent, 'unsent' => $push['unsent'] ?? []]);
+        $kept = function ($m) use ($db, $mask, $link) { return wanderer_kept_by_other($db, $mask, $link, $m); };
+        $actions = wanderer_plan($model, $mapping, $tw, ['approve' => $approve, 'both' => $push !== null, 'sent' => $sent, 'unsent' => $push['unsent'] ?? [], 'kept' => $kept]);
         $quiet = $row['firstImportAt'] === null;
         $counts = wanderer_apply($db, $mask, $link, $actions, $quiet, $name);
         if ($push !== null) wanderer_both_seen($db, $row, $snap);

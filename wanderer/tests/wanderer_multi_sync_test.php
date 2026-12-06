@@ -5,7 +5,7 @@
 // is the union of the maps (a hole stays while any import link still has it from its own map, and goes once none does);
 // a push link relays what an import link brought in, removals too; "remove what the sync created" leaves what another
 // map still has; a both-ways link's copy it only has because its own push sent it doesn't keep an object; the W marks
-// say which map each mark is from; the table upgrade is a no-op once done. Own test mask; cleans up.
+// say which map each mark is from; the table upgrade (from tables keyed by mask, also one cut short; temporary tables); matches across kinds; a heal delete keeps what another map has. Own test mask; cleans up.
 //   docker compose -f docker-compose.dev.yml exec -T app php wanderer/tests/wanderer_multi_sync_test.php
 if (php_sapi_name() !== 'cli') { http_response_code(404); exit(); }
 
@@ -111,6 +111,47 @@ cleanup($db, $mask);
 try {
     check('the table upgrade is done (and a no-op again)', [wanderer_migrate_links($db), (bool) $db->query("SHOW COLUMNS FROM fork_wanderer_objects LIKE 'maskID'")->fetch()], [null, false]);
 
+    // ---- the upgrade of tables from before (keyed by mask), on temporary tables of a connection of its own (they hide
+    // the real ones for that connection only), also from an upgrade cut short ----
+    $old = connect();
+    $oldTables = function () use ($old) {
+        foreach (['fork_wanderer_maps', 'fork_wanderer_objects', 'fork_wanderer_pushed'] as $t) $old->exec("DROP TEMPORARY TABLE IF EXISTS `$t`");
+        $old->exec("CREATE TEMPORARY TABLE `fork_wanderer_maps` (`maskID` decimal(12,1) NOT NULL, `baseUrl` varchar(255) NOT NULL, `mapSlug` varchar(100) NOT NULL,
+            `direction` varchar(4) NOT NULL DEFAULT 'pull', `updatedAt` datetime NOT NULL, PRIMARY KEY (`maskID`)) ENGINE=InnoDB");
+        $old->exec("CREATE TEMPORARY TABLE `fork_wanderer_objects` (`maskID` decimal(12,1) NOT NULL, `kind` varchar(10) NOT NULL, `wandererKey` varchar(64) NOT NULL,
+            `ids` varchar(64) NOT NULL DEFAULT '', PRIMARY KEY (`maskID`, `kind`, `wandererKey`)) ENGINE=InnoDB");
+        $old->exec("CREATE TEMPORARY TABLE `fork_wanderer_pushed` (`maskID` decimal(12,1) NOT NULL, `kind` varchar(8) NOT NULL, `pushKey` varchar(40) NOT NULL,
+            `wandererID` varchar(64) NOT NULL DEFAULT '', PRIMARY KEY (`maskID`, `kind`, `pushKey`)) ENGINE=InnoDB");
+        $old->exec("INSERT INTO fork_wanderer_maps VALUES (111.0, 'https://a.test', 'map-one', 'pull', UTC_TIMESTAMP()), (222.0, 'https://b.test', 'map-two', 'both', UTC_TIMESTAMP())");
+        // the same Wanderer keys on both masks (one Wanderer map can't be on two masks' links, but keys may repeat), and an orphan
+        $old->exec("INSERT INTO fork_wanderer_objects VALUES (111.0, 'hole', 'k1', '1,2,3'), (222.0, 'hole', 'k1', '4,5,6'), (222.0, 'sig', 'k2', '7'), (333.0, 'sig', 'k9', '9')");
+        $old->exec("INSERT INTO fork_wanderer_pushed VALUES (222.0, 'conn', '1:2', 'w1'), (333.0, 'sig', '1:abc', 'w9')");
+    };
+    $shape = function () use ($old) {
+        $links = array_column(q($old, 'SELECT linkID, maskID FROM fork_wanderer_maps ORDER BY maskID'), 'linkID', 'maskID');
+        $objects = array_map(function ($r) use ($links) { return [array_search($r['linkID'], $links), $r['kind'], $r['wandererKey'], $r['ids']]; },
+            q($old, 'SELECT linkID, kind, wandererKey, ids FROM fork_wanderer_objects ORDER BY linkID, kind, wandererKey'));
+        $pushed = array_map(function ($r) use ($links) { return [array_search($r['linkID'], $links), $r['pushKey']]; }, q($old, 'SELECT linkID, pushKey FROM fork_wanderer_pushed'));
+        $pk = function ($t) use ($old) { return array_column(q($old, "SHOW KEYS FROM `$t` WHERE Key_name = 'PRIMARY'"), 'Column_name'); };
+        return [count($links), $objects, $pushed, $pk('fork_wanderer_maps'), $pk('fork_wanderer_objects'), $pk('fork_wanderer_pushed'),
+            (bool) $old->query("SHOW COLUMNS FROM fork_wanderer_objects LIKE 'maskID'")->fetch()];
+    };
+    $want = [2, [['111.0', 'hole', 'k1', '1,2,3'], ['222.0', 'hole', 'k1', '4,5,6'], ['222.0', 'sig', 'k2', '7']], [['222.0', '1:2']],
+        ['linkID'], ['linkID', 'kind', 'wandererKey'], ['linkID', 'kind', 'pushKey'], false];
+    $oldTables();
+    wanderer_migrate_links($old);
+    check('upgrade: a linkID per mask, mappings carried over by it, the orphan dropped', $shape(), $want);
+    wanderer_migrate_links($old);
+    check('upgrade: again, nothing changes', $shape(), $want);
+    // cut short: the links have their linkID, the objects a linkID column not filled yet, the pushed rows not started
+    $oldTables();
+    $old->exec('ALTER TABLE `fork_wanderer_maps` DROP PRIMARY KEY, ADD COLUMN `linkID` int unsigned NOT NULL AUTO_INCREMENT PRIMARY KEY FIRST, ADD KEY `maskID` (`maskID`)');
+    $old->exec('ALTER TABLE `fork_wanderer_objects` ADD COLUMN `linkID` int unsigned NOT NULL DEFAULT 0 FIRST');
+    wanderer_migrate_links($old);
+    check('upgrade: one cut short finishes', $shape(), $want);
+    $oldTables = $shape = null;
+    $old = null;   // (the temporary tables go with the connection)
+
     $add = $db->prepare('INSERT INTO fork_wanderer_maps (maskID, baseUrl, mapSlug, direction, token, tokenHint, intervalMin, enabled, live, updatedAt) VALUES (?, ?, ?, ?, ?, ?, 2, 1, 0, UTC_TIMESTAMP())');
     foreach ([['map-a', 'pull'], ['map-b', 'pull'], ['map-c', 'push']] as [$slug, $dir]) $add->execute([$mask, 'https://wanderer.test', $slug, $dir, wanderer_seal($base['token']), '1234']);
     $A = link_of($db, $mask, 'map-a');
@@ -185,6 +226,26 @@ try {
     $db->prepare('UPDATE fork_wanderer_maps SET enabled = 0 WHERE linkID = ?')->execute([$B['linkID']]);
     check('... not while map B is paused', wanderer_kept_by_other($db, $mask, $A['linkID'], $row), false);
     check('... nor for another mask', wanderer_kept_by_other($db, '999990099.0', $A['linkID'], $row), false);
+
+    // ---- matched across kinds: a signature one map has as a plain signature and another as a hole's side ----
+    $db->prepare('UPDATE fork_wanderer_maps SET enabled = 1 WHERE linkID = ?')->execute([$B['linkID']]);
+    $ids = $row['ids'];   // map B's hole HOME - J2: [wormhole, side, side]
+    check("a plain signature map A loses stays while it is a side of map B's hole", wanderer_kept_by_other($db, $mask, $A['linkID'], ['kind' => 'sig', 'ids' => [$ids[1]]]), true);
+    wanderer_save_mapping($db, (int) $B['linkID'], 'sig', 'plain-on-b', [$ids[2]], 'adopted', false, []);
+    check("a hole map A loses stays while map B has one of its sides as a plain signature", wanderer_kept_by_other($db, $mask, $A['linkID'], ['kind' => 'whsig', 'ids' => [987654321, $ids[2], 0]]), true);
+    check('... not another hole or signature', [wanderer_kept_by_other($db, $mask, $A['linkID'], ['kind' => 'sig', 'ids' => [987654321]]), wanderer_kept_by_other($db, $mask, $A['linkID'], ['kind' => 'hole', 'ids' => [987654321, 987654322, 0]])], [false, false]);
+    $db->prepare('UPDATE fork_wanderer_objects SET missing = 1 WHERE linkID = ?')->execute([$B['linkID']]);
+    check('... not what map B misses itself', wanderer_kept_by_other($db, $mask, $A['linkID'], ['kind' => 'sig', 'ids' => [$ids[1]]]), false);
+    $db->prepare('UPDATE fork_wanderer_objects SET missing = 0 WHERE linkID = ?')->execute([$B['linkID']]);
+    $db->prepare('UPDATE fork_wanderer_maps SET lastSuccessAt = UTC_TIMESTAMP() - INTERVAL 2 HOUR WHERE linkID = ?')->execute([$B['linkID']]);
+    check('... nor while map B has not synced for over an hour (map gone, token revoked)', wanderer_kept_by_other($db, $mask, $A['linkID'], ['kind' => 'sig', 'ids' => [$ids[1]]]), false);
+    $db->prepare('UPDATE fork_wanderer_maps SET lastSuccessAt = UTC_TIMESTAMP() WHERE linkID = ?')->execute([$B['linkID']]);
+
+    // ---- a heal (a duplicate map A created) doesn't remove what map B keeps ----
+    $healRow = ['kind' => 'hole', 'key' => 'heal-me', 'ids' => $ids, 'origin' => 'created', 'quiet' => false, 'dismissed' => false, 'state' => []];
+    wanderer_save_mapping($db, (int) $A['linkID'], 'hole', 'heal-me', $ids, 'created', false, []);
+    $c = wanderer_apply($db, $mask, (int) $A['linkID'], [['op' => 'delete', 'then' => 'delete', 'kind' => 'hole', 'key' => 'heal-me', 'row' => $healRow, 'heal' => true]]);
+    check('heal: map B keeps it, map A lets go', [$c['removed'], holesBetween($db, $mask, HOME, J2), (int) q($db, "SELECT COUNT(*) n FROM fork_wanderer_objects WHERE linkID = ? AND wandererKey = 'heal-me'", [$A['linkID']])[0]['n']], [0, 1, 0]);
 } catch (Throwable $e) {
     $failures++;
     fwrite(STDERR, 'ERROR ' . get_class($e) . ': ' . $e->getMessage() . ' at ' . $e->getFile() . ':' . $e->getLine() . "\n");

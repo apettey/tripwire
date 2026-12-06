@@ -112,6 +112,8 @@ const WANDERER_COLUMNS = [
 
 const WANDERER_DIRECTIONS = ['pull', 'push', 'both'];
 const WANDERER_MAX_LINKS = 5;             // Wanderer maps one mask may link
+const WANDERER_KEEP_FRESH = 3600;        // another link keeps an object in Tripwire only if it synced this recently (s): a map that
+                                          // stopped answering (token revoked, map gone) no longer holds the chain
 
 const WANDERER_INTERVALS = [1, 2, 5, 10, 15];
 const WANDERER_DEFAULT_URL = 'https://wanderer.ltd';

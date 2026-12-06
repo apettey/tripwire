@@ -125,12 +125,16 @@ try {
 		$newToken = isset($input['token']) && is_string($input['token']) ? trim($input['token']) : '';
 		if ($newToken !== '' && !preg_match('/^[\x21-\x7e]{8,200}$/', $newToken)) wanderer_fail(400, 'That doesn\'t look like a Map API token');
 		$sameMap = $row && $row['baseUrl'] === $check['base'] && $row['mapSlug'] === $slug;
-		// one link per map: another of the mask's links has it already
-		foreach (wanderer_mask_links($mysql, $mask) as $other) {
-			if ((!$row || (int) $other['linkID'] !== (int) $row['linkID']) && $other['baseUrl'] === $check['base'] && $other['mapSlug'] === $slug) {
-				wanderer_fail(409, 'This map is linked already (' . ($other['mapName'] !== '' ? $other['mapName'] : $slug) . '): change that link instead');
+		// one link per map: another of the mask's links has it already (checked again under the lock when saving)
+		$linkedAlready = function () use ($mysql, $mask, $row, $check, $slug) {
+			foreach (wanderer_mask_links($mysql, $mask) as $other) {
+				if ((!$row || (int) $other['linkID'] !== (int) $row['linkID']) && $other['baseUrl'] === $check['base'] && $other['mapSlug'] === $slug) {
+					return 'This map is linked already (' . ($other['mapName'] !== '' ? $other['mapName'] : $slug) . '): change that link instead';
+				}
 			}
-		}
+			return null;
+		};
+		if (($dup = $linkedAlready()) !== null) wanderer_fail(409, $dup);
 		$direction = isset($input['direction']) && is_string($input['direction']) ? $input['direction'] : wanderer_direction($row);
 		if (!in_array($direction, WANDERER_DIRECTIONS, true)) wanderer_fail(400, 'Pick a direction');
 		if ($newToken === '') {
@@ -165,11 +169,20 @@ try {
 		$keep = $sameMap && $fresh && ($direction === 'both' || wanderer_direction($row) === 'both');
 		$keepImport = $keep && $direction !== 'push' && wanderer_direction($row) !== 'push';
 		$keepPush = $keep && $direction !== 'pull' && wanderer_direction($row) !== 'pull';
-		// (the mask's lock: no run of its links is writing meanwhile, and the cap holds with two admins saving at once)
-		if (!wanderer_lock($mysql, $mask, 10)) wanderer_fail(409, 'A sync is running: try again in a few seconds');
+		// (the mask's lock, for a new link or another map / direction: no run of its links is writing meanwhile, and the cap
+		// and "one link per map" hold with two admins saving at once. Never wanderer_fail() while it is held: exit() skips
+		// finally, and the lock would stay with the persistent database connection)
+		$locked = !$row || $fresh;
+		if ($locked && !wanderer_lock($mysql, $mask, 10)) wanderer_fail(409, 'A sync is running: try again in a few seconds');
+		$refused = null;
 		try {
-			if (!$row) {
-				if (count(wanderer_mask_links($mysql, $mask)) >= WANDERER_MAX_LINKS) wanderer_fail(409, 'This mask has ' . WANDERER_MAX_LINKS . ' Wanderer maps linked, the most it may: disconnect one first');
+			// the link as it is now (another admin may have changed or disconnected it since it was read)
+			$current = $row ? wanderer_link_row($mysql, $linkID, $mask) : null;
+			if ($row && !$current) $refused = array(404, 'That Wanderer link is gone: reload the page');
+			elseif ($row && ($current['baseUrl'] !== $row['baseUrl'] || $current['mapSlug'] !== $row['mapSlug'] || wanderer_direction($current) !== wanderer_direction($row))) $refused = array(409, 'Someone changed this link meanwhile: reload the page');
+			elseif ($locked && ($dup = $linkedAlready()) !== null) $refused = array(409, $dup);
+			elseif (!$row && count(wanderer_mask_links($mysql, $mask)) >= WANDERER_MAX_LINKS) $refused = array(409, 'This mask has ' . WANDERER_MAX_LINKS . ' Wanderer maps linked, the most it may: disconnect one first');
+			elseif (!$row) {
 				$mysql->prepare('INSERT INTO fork_wanderer_maps (maskID, baseUrl, mapSlug, direction, token, tokenHint, intervalMin, enabled, live, createdBy, updatedBy, updatedAt, nextRunAt, requestedAt)
 						VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), NULL, IF(? = 1, UTC_TIMESTAMP(), NULL))')
 					->execute(array($mask, $check['base'], $slug, $direction, $sealed, $hint, $interval, $enabled, $live, mb_substr($characterName, 0, 100), mb_substr($characterName, 0, 100), $enabled));
@@ -184,8 +197,11 @@ try {
 					->execute(array($check['base'], $slug, $direction, $sealed, $hint, $interval, $enabled, $live, mb_substr($characterName, 0, 100), $enabled, $linkID));
 			}
 		} finally {
-			wanderer_unlock($mysql, $mask);
+			if ($locked) wanderer_unlock($mysql, $mask);
 		}
+		if ($refused) wanderer_fail($refused[0], $refused[1]);
+		// (without the lock: disconnected between the read above and the update)
+		if ($row && !$locked && !wanderer_link_row($mysql, $linkID, $mask)) wanderer_fail(404, 'That Wanderer link is gone: reload the page');
 		maskadmin_audit($mysql, $mask, $actor, 'wanderer', 0, '', ($row ? ($sameMap ? 'changed the link to ' : 'linked another map: ') : 'linked ') . preg_replace('~^https://~', '', $check['base']) . '/' . $slug
 			. ($direction === 'push' ? ' (Tripwire -> Wanderer)' : ($direction === 'both' ? ' (both ways)' : ' (Wanderer -> Tripwire)')) . ($enabled ? '' : ', paused'));
 		wanderer_answer($mysql, $mask, $csrf, array('saved' => true, 'linkID' => $linkID));

@@ -1112,8 +1112,9 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   linkID) and runs on its own schedule; runs of one mask take turns through the mask's lock (`wanderer.<mask>`). What
   one map brings in is part of the chain for the others: a push (or both-ways) link sends it to its map, and an import
   link that finds it in Tripwire adopts it instead of adding a copy. The chain is the union of the maps: something one
-  map loses stays while another importing link still has it from its own map (`wanderer_kept_by_other`; not what that
-  link only has because its own push sent it there), and that link lets go of it. System notes are one per map (each
+  map loses stays while another importing link still has it from its own map (`wanderer_kept_by_other`: matched by
+  Tripwire rows across kinds, not missing there, that link synced within `WANDERER_KEEP_FRESH` = 1 h; not what that link
+  only has because its own push sent it there), and that link lets go of it (not counted for the removal holds). System notes are one per map (each
   names its map). Tables keyed by mask (before) are migrated on first use (`wanderer_migrate_links`: each mask's link
   gets a linkID and keeps its mappings). Tests: `php wanderer/tests/wanderer_multi_sync_test.php` (dev database).
 - **Disconnect.** "Keep the imported data" (default) leaves everything as ordinary Tripwire data; "Remove what the sync
