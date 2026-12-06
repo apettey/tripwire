@@ -10,9 +10,14 @@
 //				always the session's mask, and a linkID only ever names one of its links. The Map API token is
 //				write-only: it is stored encrypted and never sent back (only "ends ...abcd").
 //
-//				GET  ?mode=get                 -> {links: [...], maxLinks, csrf, intervals, defaults, serverEnabled}
+//				GET  ?mode=get                 -> {links: [... each with its history (wanderer/history.php)], maxLinks,
+//				                                  csrf, intervals, defaults, serverEnabled, discord (the mask's Discord for
+//				                                  the alerts: {ok, why, webhooks: [{id, name}] (corporation Tripwire
+//				                                  admins only), canChange, runs, minutes})}
 //				POST JSON {mode, ...}          -> save {linkID? (none: a new link), baseUrl, mapSlug, token?, direction,
-//				                                  intervalMin, enabled, live}, test {linkID?, baseUrl, mapSlug, token?}
+//				                                  intervalMin, enabled, live, alertDiscord?, alertWebhookID? (0: the
+//				                                  mask's first webhook that works; both only from the corporation's
+//				                                  Tripwire admins, as Mask Admin > Discord)}, test {linkID?, baseUrl, mapSlug, token?}
 //				                                  (the only request that calls Wanderer; read-only), sync-now {linkID},
 //				                                  remove-held {linkID, count} (approve held removals), disconnect
 //				                                  {linkID, remove: bool; not for a push link: a push link's data on the
@@ -70,9 +75,26 @@ function wanderer_unlock(PDO $db, $mask) {
 	$db->prepare('SELECT RELEASE_LOCK(CONCAT(LEFT(DATABASE(), 40), ".", ?))')->execute(array('wanderer.' . $mask));
 }
 
+/**
+ * The mask's Discord for the alerts as this admin may see it: only the corporation's Tripwire admins (who may change Mask
+ * Admin > Discord) see the webhooks and may change a link's alerts (canChange); a granted admin sees whether they are on.
+ */
+function wanderer_discord_answer(PDO $db, $mask) {
+	$setup = wanderer_discord_setup($db, $mask);
+	$canChange = maskadmin_corp_admin($mask);
+	if (!$canChange) $setup['webhooks'] = array();
+	return $setup + array('canChange' => $canChange, 'runs' => WANDERER_ALERT_RUNS, 'minutes' => WANDERER_ALERT_SECONDS / 60);
+}
+
 function wanderer_answer(PDO $db, $mask, $csrf, $extra = array()) {
+	$corpAdmin = maskadmin_corp_admin($mask);
 	echo json_encode($extra + array(
-		'links' => array_map('wanderer_public_state', wanderer_mask_links($db, $mask)),
+		'links' => array_map(function ($row) use ($db, $corpAdmin) {
+			$state = wanderer_public_state($row) + array('history' => wanderer_history_list($db, $row['linkID']));
+			if (!$corpAdmin) $state['alertWebhookID'] = 0;   // (which webhook: for the corporation's Tripwire admins only)
+			return $state;
+		}, wanderer_mask_links($db, $mask)),
+		'discord' => wanderer_discord_answer($db, $mask),
 		'maxLinks' => WANDERER_MAX_LINKS,
 		'csrf' => $csrf,
 		'intervals' => wanderer_intervals(),
@@ -157,6 +179,18 @@ try {
 		if (!in_array($interval, wanderer_intervals(), true)) wanderer_fail(400, 'Pick one of the sync intervals');
 		$enabled = !empty($input['enabled']) ? 1 : 0;
 		$live = !isset($input['live']) || !empty($input['live']) ? 1 : 0;
+		// Discord alerts: as sent (the form has the tick only when the mask has Discord), else as they were (new: on). Only
+		// the corporation's Tripwire admins may change them (they post into the corporation's channels, as Mask Admin >
+		// Discord): another admin's save keeps them, and a link they add (or point at another map or direction) has them off
+		// until a corporation admin ticks them.
+		$corpAdmin = maskadmin_corp_admin($mask);
+		if (!$corpAdmin) unset($input['alertDiscord'], $input['alertWebhookID']);
+		$alert = array_key_exists('alertDiscord', $input) ? (!empty($input['alertDiscord']) ? 1 : 0) : ($row ? (int) $row['alertDiscord'] : ($corpAdmin ? 1 : 0));
+		$alertHook = array_key_exists('alertWebhookID', $input) ? (int) $input['alertWebhookID'] : ($row ? (int) $row['alertWebhookID'] : 0);
+		if ($alertHook < 0) $alertHook = 0;
+		// (checked only when sent: a link whose webhook went away, or a mask that lost Discord, still saves; the alert then
+		// goes to the mask's first working webhook, or nowhere)
+		if (array_key_exists('alertWebhookID', $input) && $alertHook > 0 && !in_array($alertHook, array_column(wanderer_discord_setup($mysql, $mask)['webhooks'], 'id'), true)) wanderer_fail(400, 'Pick one of this mask\'s Discord webhooks');
 		$sealed = wanderer_seal($newToken);
 		$hint = wanderer_token_hint($newToken);
 		// A new link, another map or the other direction: no run may be writing mappings meanwhile (it would leave rows of
@@ -167,6 +201,11 @@ try {
 		// link brought in stays the sync's, marked W and kept alive; what a push link sent stays Tripwire's own)
 		$fresh = !$sameMap || wanderer_direction($row) !== $direction;
 		$keep = $sameMap && $fresh && ($direction === 'both' || wanderer_direction($row) === 'both');
+		// (another map or direction from an admin who may not change the alerts: off, as for a link they add)
+		if (!$corpAdmin && $fresh) $alert = 0;
+		// (a save of the same map by such an admin leaves the alerts as they are now, also if a corporation admin changed
+		// them since this request read the link)
+		$keepAlert = !$corpAdmin && !$fresh ? 1 : 0;
 		$keepImport = $keep && $direction !== 'push' && wanderer_direction($row) !== 'push';
 		$keepPush = $keep && $direction !== 'pull' && wanderer_direction($row) !== 'pull';
 		// (the mask's lock, for a new link or another map / direction: no run of its links is writing meanwhile, and the cap
@@ -183,18 +222,21 @@ try {
 			elseif ($locked && ($dup = $linkedAlready()) !== null) $refused = array(409, $dup);
 			elseif (!$row && count(wanderer_mask_links($mysql, $mask)) >= WANDERER_MAX_LINKS) $refused = array(409, 'This mask has ' . WANDERER_MAX_LINKS . ' Wanderer maps linked, the most it may: disconnect one first');
 			elseif (!$row) {
-				$mysql->prepare('INSERT INTO fork_wanderer_maps (maskID, baseUrl, mapSlug, direction, token, tokenHint, intervalMin, enabled, live, createdBy, updatedBy, updatedAt, nextRunAt, requestedAt)
-						VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), NULL, IF(? = 1, UTC_TIMESTAMP(), NULL))')
-					->execute(array($mask, $check['base'], $slug, $direction, $sealed, $hint, $interval, $enabled, $live, mb_substr($characterName, 0, 100), mb_substr($characterName, 0, 100), $enabled));
+				$mysql->prepare('INSERT INTO fork_wanderer_maps (maskID, baseUrl, mapSlug, direction, token, tokenHint, intervalMin, enabled, live, alertDiscord, alertWebhookID, createdBy, updatedBy, updatedAt, nextRunAt, requestedAt)
+						VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), NULL, IF(? = 1, UTC_TIMESTAMP(), NULL))')
+					->execute(array($mask, $check['base'], $slug, $direction, $sealed, $hint, $interval, $enabled, $live, $alert, $alertHook, mb_substr($characterName, 0, 100), mb_substr($characterName, 0, 100), $enabled));
 				$linkID = (int) $mysql->lastInsertId();
 			} else {
 				if ($fresh) {
 					if (!$keepImport) $mysql->prepare('DELETE FROM fork_wanderer_objects WHERE linkID = ?')->execute(array($linkID));
 					if (!$keepPush) $mysql->prepare('DELETE FROM fork_wanderer_pushed WHERE linkID = ?')->execute(array($linkID));
+					wanderer_history_forget($mysql, $linkID);   // (about another map or direction)
 				}
-				$mysql->prepare('UPDATE fork_wanderer_maps SET baseUrl = ?, mapSlug = ?, direction = ?, token = ?, tokenHint = ?, intervalMin = ?, enabled = ?, live = ?, updatedBy = ?, updatedAt = UTC_TIMESTAMP(),
-						failures = 0, lastError = \'\', nextRunAt = NULL, requestedAt = IF(? = 1, UTC_TIMESTAMP(), NULL)' . ($fresh ? ', mapName = \'\', firstImportAt = NULL, lastEventID = \'\', lastCounts = NULL, mode = \'polling\', sseStatus = \'\', removeHeld = NULL, plannedAt = NULL, homeSystemID = 0, unconnected = 0' : '') . ' WHERE linkID = ? AND baseUrl = ? AND mapSlug = ? AND direction = ?')
-					->execute(array($check['base'], $slug, $direction, $sealed, $hint, $interval, $enabled, $live, mb_substr($characterName, 0, 100), $enabled, $linkID,
+				// (failed runs in a row start over; an outage already told in Discord stays told until a run works, or the
+				// link is pointed at another map or direction)
+				$mysql->prepare('UPDATE fork_wanderer_maps SET baseUrl = ?, mapSlug = ?, direction = ?, token = ?, tokenHint = ?, intervalMin = ?, enabled = ?, live = ?, alertDiscord = IF(? = 1, alertDiscord, ?), alertWebhookID = IF(? = 1, alertWebhookID, ?), updatedBy = ?, updatedAt = UTC_TIMESTAMP(),
+						failures = 0, lastError = \'\', nextRunAt = NULL, requestedAt = IF(? = 1, UTC_TIMESTAMP(), NULL)' . ($fresh ? ', mapName = \'\', firstImportAt = NULL, lastEventID = \'\', lastCounts = NULL, mode = \'polling\', sseStatus = \'\', removeHeld = NULL, plannedAt = NULL, homeSystemID = 0, unconnected = 0, alertedAt = NULL' : '') . ' WHERE linkID = ? AND baseUrl = ? AND mapSlug = ? AND direction = ?')
+					->execute(array($check['base'], $slug, $direction, $sealed, $hint, $interval, $enabled, $live, $keepAlert, $alert, $keepAlert, $alertHook, mb_substr($characterName, 0, 100), $enabled, $linkID,
 						$row['baseUrl'], $row['mapSlug'], wanderer_direction($row)));   // (only the link as it was read: see below)
 			}
 		} finally {
@@ -209,7 +251,8 @@ try {
 			if ($saved['baseUrl'] !== $check['base'] || $saved['mapSlug'] !== $slug || wanderer_direction($saved) !== $direction) wanderer_fail(409, 'Someone changed this link meanwhile: reload the page');
 		}
 		maskadmin_audit($mysql, $mask, $actor, 'wanderer', 0, '', ($row ? ($sameMap ? 'changed the link to ' : 'linked another map: ') : 'linked ') . preg_replace('~^https://~', '', $check['base']) . '/' . $slug
-			. ($direction === 'push' ? ' (Tripwire -> Wanderer)' : ($direction === 'both' ? ' (both ways)' : ' (Wanderer -> Tripwire)')) . ($enabled ? '' : ', paused'));
+			. ($direction === 'push' ? ' (Tripwire -> Wanderer)' : ($direction === 'both' ? ' (both ways)' : ' (Wanderer -> Tripwire)')) . ($enabled ? '' : ', paused')
+			. ($row && (int) $row['alertDiscord'] !== $alert ? ($alert ? ', Discord alerts on' : ', Discord alerts off') : (!$row && !$alert ? ', Discord alerts off' : '')));
 		wanderer_answer($mysql, $mask, $csrf, array('saved' => true, 'linkID' => $linkID));
 		exit();
 	}
@@ -249,6 +292,7 @@ try {
 			if ($remove) $removed = wanderer_remove_created($mysql, $mask, $linkID);
 			$mysql->prepare('DELETE FROM fork_wanderer_objects WHERE linkID = ?')->execute(array($linkID));
 			$mysql->prepare('DELETE FROM fork_wanderer_pushed WHERE linkID = ?')->execute(array($linkID));
+			wanderer_history_forget($mysql, $linkID);
 			$mysql->prepare('DELETE FROM fork_wanderer_maps WHERE linkID = ?')->execute(array($linkID));
 			// the browsers drop the "W" marks with the next signature update: make there be one
 			$mysql->prepare('UPDATE signatures SET modifiedTime = NOW() WHERE maskID = ? ORDER BY modifiedTime DESC LIMIT 1')->execute(array($mask));

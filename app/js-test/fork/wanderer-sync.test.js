@@ -272,4 +272,89 @@ describe('wanderer-sync (Mask Admin > Wanderer)', () => {
 			assert.ok(html.indexOf('What was sent stays on the Wanderer map') > 0);
 		});
 	});
+	describe('error history and Discord alerts (#207)', () => {
+		const discord = { ok: true, why: '', webhooks: [{ id: 4, name: '#ops' }, { id: 9, name: '#wanderer' }], runs: 3, minutes: 5 };
+		const history = [
+			{ source: 'run', dir: '', kind: 'recovered', error: '', repeats: 1, firstAt: '2026-12-04T20:40:00Z', lastAt: '2026-12-04T22:38:00Z' },
+			{ source: 'run', dir: 'send', kind: 'problem', error: 'Sending to Wanderer: Access refused (403)', repeats: 12, firstAt: '2026-12-04T19:40:00Z', lastAt: '2026-12-04T22:38:00Z' },
+			{ source: 'run', dir: 'import', kind: 'problem', error: 'Token rejected: check the Map API token (401)', repeats: 1, firstAt: '2026-12-04T20:40:00Z', lastAt: '2026-12-04T20:40:00Z' },
+			{ source: 'live', dir: 'import', kind: 'problem', error: 'Live updates: token rejected <b>', repeats: 2, firstAt: '2026-12-04T20:41:00Z', lastAt: '2026-12-04T20:51:00Z' }
+		];
+
+		it('groups repeats: x12, first 3 h ago, last 2 min ago', () => {
+			assert.strictEqual(wandererSync.whenText(history[1], NOW), 'x12, first 3 h ago, last 2 min ago');
+			assert.strictEqual(wandererSync.whenText(history[2], NOW), '2 h ago');
+		});
+
+		it('says where a problem came from', () => {
+			assert.deepStrictEqual(history.slice(1).map(wandererSync.sourceText), ['Sending to Wanderer', 'Import', 'Live updates']);
+		});
+
+		it('lists problems and recoveries, escaped, newest first', () => {
+			const html = wandererSync.historyHtml(link({ history: history }), NOW);
+			assert.ok(html.indexOf('Recent problems and recoveries') > 0);
+			assert.ok(html.indexOf('Working again, after 2 h of problems') > 0, html);
+			assert.ok(html.indexOf("<tr class='ws-recovered'>") < html.indexOf('Access refused'));
+			assert.ok(html.indexOf('Live updates: token rejected &lt;b&gt;') > 0);
+			assert.strictEqual(html.indexOf('<b>'), -1);
+			assert.strictEqual(wandererSync.historyHtml(link({ history: [] }), NOW), '');
+			assert.strictEqual(wandererSync.historyHtml(link(), NOW), '');
+		});
+
+		it('shows the history under the status', () => {
+			const html = wandererSync.statusHtml({ discord: discord }, link({ history: history }), NOW, () => '');
+			assert.ok(html.indexOf('ws-status-table') < html.indexOf('ws-history'));
+		});
+
+		it('says whether alerts are on, where to, and when one went out', () => {
+			const on = row(rowsOf({ link: link({ alertDiscord: true, alertWebhookID: 9 }), discord: discord }), 'Discord alerts');
+			assert.ok(on.indexOf('on, to #wanderer') === 0, on);
+			assert.ok(on.indexOf('once after 3 runs in a row with a problem over 5 min') > 0);
+			const fallback = row(rowsOf({ link: link({ alertDiscord: true, alertWebhookID: 77 }), discord: discord }), 'Discord alerts');
+			assert.ok(fallback.indexOf('on, to #ops') === 0, 'a webhook that is gone: the first that works');
+			const told = row(rowsOf({ link: link({ alertDiscord: true, alertWebhookID: 0, alertedAt: '2026-12-04T22:30:00Z' }), discord: discord }), 'Discord alerts');
+			assert.ok(told.indexOf('posted the problem to Discord 10 min ago') > 0, told);
+			assert.ok(row(rowsOf({ link: link({ alertDiscord: false }), discord: discord }), 'Discord alerts').indexOf('off') === 0);
+		});
+
+		it('explains why there are no alerts without Discord', () => {
+			const none = row(rowsOf({ link: link({ alertDiscord: true }), discord: { ok: false, why: 'webhook', webhooks: [] } }), 'Discord alerts');
+			assert.ok(none.indexOf('off') === 0 && none.indexOf('Mask Admin &gt; Discord') > 0, none);
+			const priv = row(rowsOf({ link: link({ alertDiscord: true }), discord: { ok: false, why: 'mask', webhooks: [] } }), 'Discord alerts');
+			assert.ok(priv.indexOf('only corporation masks') > 0, priv);
+		});
+
+		it('offers the tick in the form only when the mask has Discord, on by default', () => {
+			const fresh = wandererSync.formHtml({ link: null, discord: discord }, 'new');
+			assert.ok(/class='ws-alert' checked/.test(fresh));
+			assert.ok(fresh.indexOf("<option value='4' selected>#ops</option>") > 0, 'several webhooks: a choice, the first picked');
+			const one = wandererSync.formHtml({ link: null, discord: Object.assign({}, discord, { webhooks: [{ id: 4, name: '#ops' }] }) }, 'new');
+			assert.strictEqual(one.indexOf('ws-alert-hook'), -1, 'one webhook: no choice');
+			const unticked = wandererSync.formHtml({ link: link({ alertDiscord: false, alertWebhookID: 9 }), discord: discord });
+			assert.ok(/class='ws-alert'>/.test(unticked));
+			assert.ok(unticked.indexOf("<option value='9' selected>#wanderer</option>") > 0);
+			const none = wandererSync.formHtml({ link: null, discord: { ok: false, why: 'webhook', webhooks: [] } }, 'new');
+			assert.strictEqual(none.indexOf('ws-alert'), -1);
+			assert.ok(none.indexOf('set up a Discord webhook in Mask Admin &gt; Discord') > 0);
+			const old = wandererSync.formHtml({ link: null }, 'new');
+			assert.strictEqual(old.indexOf('ws-alert'), -1, 'an answer without discord: no tick');
+		});
+
+		it('only the corporation admins get the tick (a granted admin sees whether alerts are on)', () => {
+			const granted = Object.assign({}, discord, { webhooks: [], canChange: false });
+			const html = wandererSync.formHtml({ link: link({ alertDiscord: true }), discord: granted });
+			assert.strictEqual(html.indexOf('ws-alert'), -1);
+			assert.ok(html.indexOf('Alerts on. Only your corporation') > 0, html);
+			assert.ok(row(rowsOf({ link: link({ alertDiscord: true }), discord: granted }), 'Discord alerts').indexOf('on') === 0);
+		});
+
+		it('tracks turning alerts on or off', () => {
+			assert.strictEqual(wandererSync.alertAction(null, { alertDiscord: true }), null, 'a new link on the default: no choice');
+			assert.strictEqual(wandererSync.alertAction(null, { alertDiscord: false }), 'alerts_off');
+			assert.strictEqual(wandererSync.alertAction(link({ alertDiscord: true }), { alertDiscord: true }), null);
+			assert.strictEqual(wandererSync.alertAction(link({ alertDiscord: true }), { alertDiscord: false }), 'alerts_off');
+			assert.strictEqual(wandererSync.alertAction(link({ alertDiscord: false }), { alertDiscord: true }), 'alerts_on');
+			assert.strictEqual(wandererSync.alertAction(link(), {}), null, 'no tick in the form');
+		});
+	});
 });

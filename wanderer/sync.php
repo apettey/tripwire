@@ -3,6 +3,7 @@
 
 require_once(__DIR__ . '/wanderer.inc.php');
 require_once(__DIR__ . '/apply.php');
+require_once(__DIR__ . '/history.php');
 
 /** The map's name from Wanderer's export (map.name), or null (older Wanderer, or refused) */
 function wanderer_fetch_name($base, $slug, $token) {
@@ -152,6 +153,12 @@ function wanderer_sync_mask(PDO $db, array $row, $reason = 'interval', ?array $p
             ->execute([$name, $counts['errors'] ? $counts['errors'] . ' change(s) could not be written; see the server log' : (($counts['held']['why'] ?? '') === 'empty' ? wanderer_held_text($counts['held'])
                 : ($push !== null && $push['problem'] !== '' ? 'Sending to Wanderer: ' . $push['problem'] : '')), json_encode($stored), wanderer_utc($next),
                 (int) $model['stats']['homeSystemID'], (int) $model['stats']['unconnected'], $approve ?: null, $planned ? 1 : 0, $link]);
+        // the history: what still went wrong (changes not written; both ways: the sending half's errors), else a recovery
+        $problems = [];
+        // (without the count, so repeats group: the status has it)
+        if ($counts['errors']) $problems[] = ['import', 'Some changes could not be written; see the server log'];
+        if ($push !== null && ($push['historyText'] ?? '') !== '') $problems[] = ['send', 'Sending to Wanderer: ' . $push['historyText']];
+        wanderer_history_succeeded($db, $link, $problems);
         return ['ok' => true, 'counts' => $counts, 'seeded' => $seeded];
     } catch (Throwable $e) {
         wanderer_log(wanderer_link_label($row) . ': run failed: ' . $e->getMessage());
@@ -169,11 +176,16 @@ function wanderer_held_text($held) {
         . WANDERER_HOLD_RUNS . ' syncs and ' . (WANDERER_HOLD_SECONDS / 60) . ' minutes' . (!empty($held['releaseAt']) ? ' (from ' . substr($held['releaseAt'], 11, 5) . ' EVE)' : '');
 }
 
-function wanderer_record_failure(PDO $db, array $row, $status, $error) {
+/**
+ * A failed run: the status, the backoff, and the history row and Discord alert (wanderer/history.php). $dir: 'import'
+ * or 'send' (default: 'send' for a push link, else 'import').
+ */
+function wanderer_record_failure(PDO $db, array $row, $status, $error, $dir = null) {
     $failures = (int) $row['failures'] + 1;
     $next = time() + wanderer_backoff($failures, $row['intervalMin']);
     $db->prepare('UPDATE fork_wanderer_maps SET lastRunAt = UTC_TIMESTAMP(), lastError = ?, lastErrorAt = UTC_TIMESTAMP(), failures = ?, nextRunAt = ? WHERE linkID = ?')
         ->execute([mb_substr((string) $error, 0, 255), $failures, wanderer_utc($next), (int) $row['linkID']]);
     wanderer_log(wanderer_link_label($row) . ': ' . $error . ($status ? " (HTTP $status)" : ''));
+    wanderer_history_failed($db, (int) $row['linkID'], $dir ?? (wanderer_direction($row) === 'push' ? 'send' : 'import'), $error);
     return ['ok' => false, 'error' => $error, 'status' => $status];
 }

@@ -21,6 +21,12 @@ div.ui-dialog[aria-describedby='dialog-admin'] .window [data-window='wanderer'] 
 #dialog-admin [data-window='wanderer'] .ws-link .hidden, #dialog-admin [data-window='wanderer'] .ws-actions.hidden { display: none; }
 #dialog-admin [data-window='wanderer'] .ws-result { min-height: 16px; color: #9ec; }
 #dialog-admin [data-window='wanderer'] .ws-result.ws-bad { color: #e66; }
+/* A link's recent problems and recoveries (#207), under its status */
+#dialog-admin [data-window='wanderer'] .ws-history { margin: 6px 0 2px; padding-top: 4px; border-top: 1px solid #2f5f5b; }
+#dialog-admin [data-window='wanderer'] .ws-history-title { color: #aaa; }
+#dialog-admin [data-window='wanderer'] .ws-history-table td { padding: 2px 10px 2px 0; }
+#dialog-admin [data-window='wanderer'] .ws-history-table td:first-child, #dialog-admin [data-window='wanderer'] .ws-history-table td:nth-child(2) { white-space: nowrap; color: #aaa; }
+#dialog-admin [data-window='wanderer'] .ws-history-table tr.ws-recovered td:last-child { color: #7c7; }
 #dialog-admin [data-window='wanderer'] .ws-confirm { margin: 6px 0; padding: 6px 8px; border: 1px solid #6a3a3a; background: rgba(160, 60, 60, .08); }
 
 /* The "W": on the far node's hole line, at the end of the Leads To cell in the list, in the Edit Signature dialog */

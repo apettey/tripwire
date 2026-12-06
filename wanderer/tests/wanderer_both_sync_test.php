@@ -30,7 +30,7 @@ function connect() {
     return $db;
 }
 function cleanup(PDO $db, $mask) {
-    foreach (['fork_wanderer_objects', 'fork_wanderer_pushed'] as $t) {   // (a link's rows: by its linkID)
+    foreach (['fork_wanderer_objects', 'fork_wanderer_pushed', 'fork_wanderer_history'] as $t) {   // (a link's rows: by its linkID)
         try { $db->prepare("DELETE FROM $t WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?)")->execute([$mask]); } catch (Throwable $e) { /* table not there */ }
     }
     foreach (['wormholes', 'signatures', 'fork_wanderer_pushed', 'fork_wanderer_objects', 'fork_wanderer_maps', 'fork_audit_log'] as $t) {
@@ -335,6 +335,11 @@ try {
         check("a write refused with $status: the import still runs, Tripwire's edit stays",
             [$r['ok'], strpos(linkRow($db, $mask)['lastError'], 'Sending to Wanderer:') === 0, q($db, 'SELECT mass FROM wormholes WHERE id = ?', [$h1])[0]['mass']], [true, true, 'destab']);
     }
+    // (#207) the refused writes are send problems in the link's history, and the runs count for the Discord alert
+    $rows = wanderer_history_rows($db, (int) linkRow($db, $mask)['linkID']);
+    $hist = wanderer_history_list($db, (int) linkRow($db, $mask)['linkID']);
+    check('refused writes: send problems in the history, an outage of 3 runs', [$hist[0]['kind'], $hist[0]['dir'], strpos($hist[0]['error'], 'Sending to Wanderer: ') === 0, wanderer_history_streak($rows, 'run')[1]],
+        ['problem', 'send', true, 3]);
     // a hole's type changed in Tripwire, its signature's write refused (the connection's went out), the type changed in
     // Wanderer too: Tripwire's stays (a hole's type comes from its signatures)
     $failWrites = 500; $failOnly = 'signatures';

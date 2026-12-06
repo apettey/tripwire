@@ -514,6 +514,12 @@ to its "Set a home system" warning when the notice was posted ("A notice was pos
 `discord.php`'s answer). Test: `discord/tests/chain_notice_flow_test.php`
 (against the dev stack's MySQL, worker and `discord-mock`).
 
+**Wanderer link failing / working again** (`discord/wanderer_alert.php`, no type of its own: a tick per Wanderer link in
+Mask Admin > Wanderer, on by default). A link whose last 3 runs or more failed (or had one half's problem) over 5 minutes
+posts once to the
+mask's first working webhook (or the one picked for the link), and once when it works again; fixed text, no pings. See
+[Wanderer map sync](#wanderer-map-sync) > Problem history and Discord alerts.
+
 **Detection.** K-space: `discord_notify.worker.php` polls `wormholes`/`signatures` of masks with the type on every 15 s
 for signatures changed since its last look (high-water mark on `signatures.modifiedTime`, compared in MySQL, paged by
 change time and wormhole ID; it starts at the newest existing change and keeps moving with it while no mask has the type
@@ -1018,7 +1024,7 @@ guard, `sse.php` the event stream, `sync.php` one run, `refresh.inc.php` the bro
 push, `both.php` a run both ways), `wanderer_sync.worker.php`
 (supervisord `wanderer-sync`), `public/wanderer.php` (Mask Admin endpoint), `app/js/fork/wanderer-sync.js` (the Mask
 Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wanderer_maps` / `fork_wanderer_objects` /
-`fork_wanderer_pushed` (created on first use; DDL in `wanderer/wanderer.inc.php`, reference copy `docker/sql/wanderer.sql`).
+`fork_wanderer_pushed` / `fork_wanderer_history` (created on first use; DDL in `wanderer/wanderer.inc.php`, reference copy `docker/sql/wanderer.sql`).
 
 - **Third-party host.** The worker (never a browser) calls the linked Wanderer server: `GET /api/maps/<map>/systems`,
   `/signatures`, `/structures`, `/export` (the map's name) and `/events/stream` (SSE), with the Map API token as Bearer.
@@ -1153,6 +1159,29 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
 - **Disconnect.** "Keep the imported data" (default) leaves everything as ordinary Tripwire data; "Remove what the sync
   created" deletes what that link created (adopted and Tripwire's own data stay, and so does what another linked map
   still has).
+- **Problem history and Discord alerts.** Each link in Mask Admin > Wanderer lists its last 10 problems and recoveries
+  (`wanderer/history.php`, table `fork_wanderer_history`, newest first): when, where from (Import, Sending to Wanderer,
+  Live updates) and the error in plain words; the same error again is one row ("x12, first 3 h ago, last 2 min ago"), and
+  a run that works after problems adds "Working again, after 2 h of problems". Recorded by every run (a failed run, and
+  a run that works with changes Wanderer refused or a both-ways link's sending half failing) and by the event stream (a
+  refusal such as a rejected token; a map or server without live updates is not a problem). Disconnect, or pointing the
+  link at another map or direction, deletes its history. An outage is the run problems in the history since the last
+  recovery (failed runs, and runs that worked with one half's problem); once it spans 3 runs (`WANDERER_ALERT_RUNS`)
+  and at least 5 minutes (`WANDERER_ALERT_SECONDS`), the link posts once to the mask's Discord (outbox kind
+  `wandererDown`, text in `discord/wanderer_alert.php`: the mask, the map, the direction, the runs, "failing" or "has
+  problems", and the last error; no pings, no address or token); `fork_wanderer_maps.alertedAt` marks the outage as
+  told, so nothing more is posted until a run works without a problem, which posts once that it recovered
+  (`wandererUp`, with how long since the outage's first problem). Disconnecting a link, or pointing it at another map,
+  mid-outage posts nothing more. (A run with a problem in both halves counts twice. The history keeps the open outage's
+  first problem past the 10 rows, so its start stays known.) Per link, Change... has the
+  tick "Post when this map stops syncing, and when it works again" (on by default; `alertDiscord`) and, with several
+  webhooks, which one (`alertWebhookID`; 0 or a webhook that is gone or broken: the mask's first that works). Only masks
+  that can have [Discord notifications](#discord-notifications) (corporation masks with a Tripwire admin) and have a
+  webhook that works get alerts; otherwise the form says why. Only the corporation's Tripwire admins (who may change
+  Mask Admin > Discord) see the webhooks and may tick or untick the alerts; a granted mask admin sees whether they are
+  on, and a link they add (or point at another map or direction) has them off until a corporation admin ticks them.
+  Addresses, host names, IP addresses and the token are cut from the error and the map's name before they go to Discord. Messages go through the Discord outbox and sender like
+  every other notification. Tests: `php wanderer/tests/wanderer_alerts_test.php` (dev database).
 - **Dev.** `docker-compose.dev.yml` runs a fake Wanderer (`docker/dev/wanderer-mock.php`, map in
   `docker/dev/wanderer-fixtures/map.json`): link `http://wanderer-mock:8080`, map `otherworld-chain`, token
   `dev-wanderer-map-token-1234`; change the map with `http://127.0.0.1:9096/mock/eol?conn=1`, `/mock/add-signature?...`,
