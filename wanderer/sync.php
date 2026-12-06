@@ -109,7 +109,7 @@ function wanderer_sync_mask(PDO $db, array $row, $reason = 'interval', ?array $p
             if ($keptIndex === null) $keptIndex = wanderer_kept_index($db, $mask, $link);
             return wanderer_kept_by_other($db, $mask, $link, $m, $keptIndex);
         };
-        $actions = wanderer_plan($model, $mapping, $tw, ['approve' => $approve, 'both' => $push !== null, 'sent' => $sent, 'unsent' => $push['unsent'] ?? [], 'kept' => $kept]);
+        $actions = wanderer_plan($model, $mapping, $tw, ['approve' => $approve, 'both' => $push !== null, 'sent' => $sent, 'unsent' => $push['unsent'] ?? [], 'soloRemoved' => $push['soloRemoved'] ?? [], 'kept' => $kept]);
         $quiet = $row['firstImportAt'] === null;
         $counts = wanderer_apply($db, $mask, $link, $actions, $quiet, $name);
         if ($push !== null) wanderer_both_seen($db, $row, $snap);

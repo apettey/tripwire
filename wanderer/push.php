@@ -301,7 +301,8 @@ function wanderer_push_mask(PDO $db, array $row, $reason = 'interval') {
  * The push itself, for a link the caller holds the lock of and has just read ($row): reads the chain and the map, plans
  * and writes. Records nothing in fork_wanderer_maps. $opts['both']: a link both ways (wanderer_push_plan). Returns
  * ['ok' => true, 'counts' => [... 'systems', 'connections', 'holes', 'signatures' (sent), 'solo' (not sent: in a system with no connection)], 'fingerprint', 'mapName', 'problem'
- * (text for the status, '' when none), 'held' (bool: the answer had no systems), 'unsent' (both ways: wanderer_push_unsent)] or ['ok' => false, 'status', 'error',
+ * (text for the status, '' when none), 'held' (bool: the answer had no systems), 'unsent' (both ways: wanderer_push_unsent),
+ * 'soloRemoved' (both ways: [Wanderer signature id => true] taken off the map as solo this run)] or ['ok' => false, 'status', 'error',
  * 'fingerprint'].
  */
 function wanderer_push_run(PDO $db, array $row, array $opts = []) {
@@ -324,7 +325,8 @@ function wanderer_push_run(PDO $db, array $row, array $opts = []) {
     if (!empty($opts['both'])) $opts['gone'] = wanderer_both_gone($db, $link, $desired, $sigs, $w);
     if (!empty($opts['both'])) $opts['protect'] = wanderer_both_protect($db, $row, $desired, $mapping, $w);
     // (what goes out: signatures in a system with no connection don't, wanderer_push_drop_solo)
-    $sent = wanderer_push_drop_solo($desired, $mapping, $w, $opts)[0]['stats'];
+    [$withoutSolo, $soloKeys] = wanderer_push_drop_solo($desired, $mapping, $w, $opts);
+    $sent = $withoutSolo['stats'];
     $opts['home'] = wanderer_push_home($db, $mask);
     $actions = wanderer_push_plan($desired, $mapping, $w, time(), $opts);
     $held = $actions && $actions[0]['op'] === 'hold';
@@ -334,12 +336,18 @@ function wanderer_push_run(PDO $db, array $row, array $opts = []) {
         : wanderer_push_apply($db, $link, $row['baseUrl'], $row['mapSlug'], $token, $actions);
     // both ways: what didn't go out, so the import doesn't take Wanderer's value over it (Tripwire wins a tie)
     $unsent = !empty($opts['both']) && !$held ? wanderer_push_unsent($desired, wanderer_push_mapping($db, $link), $w) : [];
+    // both ways: the Wanderer ids of the signatures this run took off the map because their system has no connection any
+    // more (the import lets go of them, wanderer_plan $opts['soloRemoved'], rather than taking it as a Wanderer user's delete)
+    $soloRemoved = [];
+    if (!empty($opts['both']) && !$held) foreach ($actions as $a) {
+        if ($a['op'] === 'delete' && $a['kind'] === 'sig' && isset($soloKeys['sig:' . $a['key']]) && (string) ($a['wid'] ?? '') !== '') $soloRemoved[(string) $a['wid']] = true;
+    }
     if ($counts['fatal']) {
         $f = $counts['fatal'];
         unset($counts['fatal']);
         // ('counts': what this run did write; both.php still imports after a server error on a write)
         return ['ok' => false, 'status' => $f['status'], 'error' => 'Writing to Wanderer failed: ' . ($f['error'] ?? 'no answer'), 'fingerprint' => $fingerprint,
-            'writeFailed' => true, 'unsent' => $unsent, 'counts' => $counts + ['systems' => count($w['systems']), 'connections' => count($w['conns']), 'holes' => $desired['stats']['holes'], 'signatures' => $sent['signatures'], 'solo' => $sent['solo']]];
+            'writeFailed' => true, 'unsent' => $unsent, 'soloRemoved' => $soloRemoved, 'counts' => $counts + ['systems' => count($w['systems']), 'connections' => count($w['conns']), 'holes' => $desired['stats']['holes'], 'signatures' => $sent['signatures'], 'solo' => $sent['solo']]];
     }
     unset($counts['fatal']);
     $counts['systems'] = count($w['systems']);
@@ -351,5 +359,6 @@ function wanderer_push_run(PDO $db, array $row, array $opts = []) {
         : ($counts['errors'] ? $counts['errors'] . ' change(s) could not be written; see the server log'
         : ($sigsHeld ? 'Wanderer did not list ' . $sigsHeld . ' of the signatures it had; not taking them as deleted yet (only once they stay missing for '
             . WANDERER_HOLD_RUNS . ' checks and ' . (WANDERER_HOLD_SECONDS / 60) . ' minutes)' : ''));
-    return ['ok' => true, 'counts' => $counts, 'fingerprint' => $fingerprint, 'mapName' => $name, 'problem' => $problem, 'held' => $held, 'unsent' => $unsent];
+    return ['ok' => true, 'counts' => $counts, 'fingerprint' => $fingerprint, 'mapName' => $name, 'problem' => $problem, 'held' => $held, 'unsent' => $unsent,
+        'soloRemoved' => $soloRemoved];
 }

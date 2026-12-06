@@ -252,7 +252,7 @@ function wanderer_both_mask(PDO $db, array $row, $reason = 'interval') {
         // so Wanderer's changes still come in and what came from it is kept alive; the push error is the status problem
         // (also 429, Wanderer slowing the writes down, and 403, a token that may read but not write)
         if (!$p['ok'] && !empty($p['writeFailed']) && ((int) $p['status'] >= 500 || in_array((int) $p['status'], [403, 429], true))) {
-            $p = ['ok' => true, 'counts' => $p['counts'], 'fingerprint' => $p['fingerprint'], 'problem' => $p['error'], 'held' => false, 'unsent' => $p['unsent'] ?? []];
+            $p = ['ok' => true, 'counts' => $p['counts'], 'fingerprint' => $p['fingerprint'], 'problem' => $p['error'], 'held' => false, 'unsent' => $p['unsent'] ?? [], 'soloRemoved' => $p['soloRemoved'] ?? []];
         }
         if (!$p['ok']) {
             return wanderer_record_failure($db, $fresh, $p['status'], 'Sending to Wanderer: ' . $p['error']) + ['fingerprint' => $p['fingerprint']];

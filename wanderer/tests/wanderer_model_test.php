@@ -460,10 +460,10 @@ check('gone, its system with no connection: missing once', $soloOps(wanderer_pla
 $zRow['sig:zSite']['missing'] = 1;
 check('gone, its system with no connection, twice: let go of (not deleted from Tripwire)', $soloOps(wanderer_plan($zGone, $zRow, $zTw)), ['forget:sig:zSite']);
 $zNone = $usnap([], ['site' => ['solar_system_id' => $X, 'eve_id' => 'GGG-777', 'group' => 'Data Site', 'name' => 'Ruins']]);
-check('gone, on an answer with no wormhole connection at all (the last hole closed), both ways: let go of too, never deleted', $soloOps(wanderer_plan($zNone, $zRow, $zTw, ['both' => true])), ['forget:sig:zSite']);
-check('one way, such an answer is taken as before: the delete of a Wanderer user is passed on', $soloOps(wanderer_plan($zNone, $zRow, $zTw)), ['delete:sig:zSite']);
-$zBroken = $usnap([], []);
-check('both ways, an answer with no connection and no signature (broken): not let go of, the usual holds (counted, not removed)', $soloOps(wanderer_plan($zBroken, $zRow, $zTw, ['both' => true])), ['miss:sig:zSite']);
+check('both ways, taken off the map by the push this run (solo; here the last hole closed): let go of at once, never deleted',
+    $soloOps(wanderer_plan($zNone, array_merge($zRow, ['sig:zSite' => array_merge($zRow['sig:zSite'], ['missing' => 0])]), $zTw, ['both' => true, 'soloRemoved' => ['zSite' => true]])), ['forget:sig:zSite']);
+check('an answer with no wormhole connection is otherwise taken as before: the delete of a Wanderer user is passed on, both ways too',
+    [$soloOps(wanderer_plan($zNone, $zRow, $zTw)), $soloOps(wanderer_plan($zNone, $zRow, $zTw, ['both' => true]))], [['delete:sig:zSite'], ['delete:sig:zSite']]);
 $xTw = $zTw; $xTw['sigs'][70]['systemID'] = $X;
 check('gone from a connected system: deleted from Tripwire as before', $soloOps(wanderer_plan($zGone, $zRow, $xTw)), ['delete:sig:zSite']);
 // the same for a lone wormhole signature (a hole to "unknown" in Tripwire): its Tripwire side is ids[1]

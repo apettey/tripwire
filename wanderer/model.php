@@ -15,8 +15,7 @@
 //                                             map (no solo systems: such a system isn't synced either way, see
 //                                             wanderer_push_drop_solo); => true. Its notes and structures still come in
 //   connected  key = solar system id          the systems on a wormhole connection on the map (=> true; empty on an answer
-//                                             without any: then no signature is left out as solo; both ways, one gone
-//                                             from the map is let go of, not deleted, see wanderer_plan)
+//                                             without any: not taken as "nothing connected")
 // wanderer_plan() compares that with what the last sync stored (fork_wanderer_objects) and what Tripwire has now, and
 // says what to create, adopt, update, delete or leave alone. wanderer/apply.php does it.
 
@@ -544,6 +543,8 @@ function wanderer_blank_type($type) {
  * Tripwire holds in that system, or the model now leaves it out): at once, not counted for the holds.
  * $opts['kept']: callable(mapping row) -> whether another linked map of the mask still has it (several maps: it is only
  * forgotten, after the same two snapshots, and not counted for the holds).
+ * $opts['soloRemoved'] ([Wanderer signature id => true], both ways: wanderer_push_run's): signatures the push took off the
+ * map this run because their system has no connection any more: let go of at once (Tripwire keeps them), not removed.
  * $opts['both'] (a link both ways, wanderer/both.php): a field Tripwire has already as Wanderer now does is not written,
  * and an update with nothing left only takes Wanderer's state as the sync's ('rebase'): what the push just sent comes
  * back from Wanderer as a change, and must not be written again (or, for a hole's life, rewritten from Wanderer's coarser
@@ -804,12 +805,15 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
         // Tripwire keeps it as it is (not counted for the holds: nothing is removed)
         // (a sig row's Tripwire signature is ids[0]; a whsig row's, the side in Wanderer's system, ids[1])
         $own = $row['kind'] === 'sig' ? (int) ($row['ids'][0] ?? 0) : ($row['kind'] === 'whsig' ? (int) ($row['ids'][1] ?? 0) : 0);
-        // An answer without any wormhole connection: only both ways (the push removes what it sent to a system that just
-        // lost the map's last hole in the same run), and only while the answer lists signatures (not a broken one, which
-        // the holds below are for); one way such an answer is taken as before
-        $noConn = !$model['connected'] && !empty($opts['both']) && (int) ($model['stats']['signatures'] ?? 0) > 0;
-        $soloSys = $own && $still && isset($tw['sigs'][$own]) && ($model['connected'] || $noConn)
+        // (not on an answer without any wormhole connection: taken as before, there only what the push itself took off
+        // as solo is let go of, $opts['soloRemoved'] below)
+        $soloSys = $own && $still && isset($tw['sigs'][$own]) && $model['connected']
             && !isset($model['connected'][(int) $tw['sigs'][$own]['systemID']]);
+        // both ways, the push took it off the map this run, its system having no connection any more: let go of now
+        if (($row['kind'] === 'sig' || $row['kind'] === 'whsig') && $still && isset($opts['soloRemoved'][(string) $row['key']])) {
+            $actions[] = ['op' => 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row];
+            continue;
+        }
         if (($row['kind'] === 'sig' || $row['kind'] === 'whsig') && (isset($model['solo'][$row['key']]) || $soloSys)) {
             $actions[] = ['op' => (int) ($row['missing'] ?? 0) < 1 ? 'miss' : 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row];
             continue;
