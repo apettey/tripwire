@@ -4,8 +4,8 @@
 //	Author: 	Tripwire fork
 //
 //	Purpose:	Mask Admin > Wanderer (see docker/README.md#wanderer-map-sync): link the session's mask to a Wanderer
-//				map, which wanderer_sync.worker.php then keeps in step, one way: Wanderer -> Tripwire (direction
-//				'pull', import) or Tripwire -> Wanderer (direction 'push', export). Mask admins
+//				map, which wanderer_sync.worker.php then keeps in step: Wanderer -> Tripwire (direction 'pull', import),
+//				Tripwire -> Wanderer (direction 'push', export) or both ways ('both': push, then import). Mask admins
 //				only (maskadmin_is_admin); the mask is always the session's mask. The Map API token is write-only: it
 //				is stored encrypted and never sent back (only "ends ...abcd").
 //
@@ -13,7 +13,7 @@
 //				POST JSON {mode, ...}          -> save {baseUrl, mapSlug, token?, direction, intervalMin, enabled, live},
 //				                                  test {baseUrl, mapSlug, token?} (the only request that calls Wanderer;
 //				                                  read-only), sync-now, remove-held {count} (approve held removals),
-//				                                  disconnect {remove: bool; import links only: a push link's data
+//				                                  disconnect {remove: bool; not for a push link: a push link's data
 //				                                  on the Wanderer map stays}
 //				POSTs need the X-CSRF-Token header (token from mode=get, per session), X-Requested-With:
 //				XMLHttpRequest, Content-Type: application/json and, if the browser sends Origin, this host.
@@ -147,13 +147,18 @@ try {
 		// the old link behind, later taken for the sync's own). What the old link imported or pushed stays (ordinary data
 		// now, in Tripwire or on the Wanderer map) but is no longer the sync's.
 		// (on an error the lock goes with the request's database connection)
+		// Between a one-way direction and both ways on the same map, what the half that stays knows is kept (what an import
+		// link brought in stays the sync's, marked W and kept alive; what a push link sent stays Tripwire's own)
 		$fresh = !$sameMap || wanderer_direction($row) !== $direction;
+		$keep = $sameMap && $fresh && ($direction === 'both' || wanderer_direction($row) === 'both');
+		$keepImport = $keep && $direction !== 'push' && wanderer_direction($row) !== 'push';
+		$keepPush = $keep && $direction !== 'pull' && wanderer_direction($row) !== 'pull';
 		$locked = false;
 		if ($fresh) {
 			if (!wanderer_lock($mysql, $mask, 10)) wanderer_fail(409, 'A sync is running: try again in a few seconds');
 			$locked = true;
-			$mysql->prepare('DELETE FROM fork_wanderer_objects WHERE maskID = ?')->execute(array($mask));
-			$mysql->prepare('DELETE FROM fork_wanderer_pushed WHERE maskID = ?')->execute(array($mask));
+			if (!$keepImport) $mysql->prepare('DELETE FROM fork_wanderer_objects WHERE maskID = ?')->execute(array($mask));
+			if (!$keepPush) $mysql->prepare('DELETE FROM fork_wanderer_pushed WHERE maskID = ?')->execute(array($mask));
 		}
 		$mysql->prepare('INSERT INTO fork_wanderer_maps (maskID, baseUrl, mapSlug, direction, token, tokenHint, intervalMin, enabled, live, createdBy, updatedBy, updatedAt, nextRunAt, requestedAt)
 				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), NULL, IF(? = 1, UTC_TIMESTAMP(), NULL))
@@ -163,7 +168,7 @@ try {
 			->execute(array($mask, $check['base'], $slug, $direction, $sealed, $hint, $interval, $enabled, $live, mb_substr($characterName, 0, 100), mb_substr($characterName, 0, 100), $enabled));
 		if ($locked) wanderer_unlock($mysql, $mask);
 		maskadmin_audit($mysql, $mask, $actor, 'wanderer', 0, '', ($row ? ($sameMap ? 'changed the link to ' : 'linked another map: ') : 'linked ') . preg_replace('~^https://~', '', $check['base']) . '/' . $slug
-			. ($direction === 'push' ? ' (Tripwire -> Wanderer)' : ' (Wanderer -> Tripwire)') . ($enabled ? '' : ', paused'));
+			. ($direction === 'push' ? ' (Tripwire -> Wanderer)' : ($direction === 'both' ? ' (both ways)' : ' (Wanderer -> Tripwire)')) . ($enabled ? '' : ', paused'));
 		wanderer_answer($mysql, $mask, $csrf, array('saved' => true));
 		exit();
 	}

@@ -28,3 +28,7 @@ div.ui-dialog[aria-describedby='dialog-admin'] .window [data-window='wanderer'] 
 #dialog-admin .ws-form .ws-push-only { display: none; }
 #dialog-admin .ws-form.ws-push .ws-push-only { display: inline; }
 #dialog-admin .ws-form.ws-push .ws-pull-only { display: none; }
+/* Both ways (.ws-both): the import's rows plus .ws-both-only words; .ws-not-both words are hidden */
+#dialog-admin .ws-form .ws-both-only { display: none; }
+#dialog-admin .ws-form.ws-both .ws-both-only { display: inline; }
+#dialog-admin .ws-form.ws-both .ws-not-both { display: none; }

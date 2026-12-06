@@ -12,8 +12,8 @@
 //
 // Rules (as the import's, the other way round): only fields Tripwire changed are written, so an edit made in Wanderer
 // stays until Tripwire changes the same field; only what the push wrote or found is ever removed from Wanderer, once it is
-// gone from Tripwire; something the push wrote that a Wanderer user deletes stays deleted while Tripwire keeps it; a
-// system is removed only when the push added it and nothing else on the Wanderer map uses or marks it.
+// gone from Tripwire; something the push wrote that a Wanderer user deletes stays deleted while Tripwire keeps it; systems
+// are never removed from the map (only forgotten when no longer needed).
 
 require_once(__DIR__ . '/model.php');
 
@@ -63,11 +63,66 @@ function wanderer_push_ship_size($type, array $holeTypes) {
     return 4;
 }
 
-/** Wanderer time_status of a Tripwire hole: stable -> 0 (Wanderer's "normal"), critical -> 2 (< 4 h) or 1 (< 1 h left) */
+/**
+ * Wanderer time_status of a Tripwire hole: critical -> 2 (< 4 h) or 1 (< 1 h left); stable -> the shortest of Wanderer's
+ * bands that is still at least the life Tripwire has left (6 48 h, 5 24 h, 4 16 h, 3 4.5 h), 0 (Wanderer's "normal")
+ * when Tripwire doesn't know. Wanderer counts a band down from when it was set and steps it down on its own (to EOL in
+ * the end): "normal" is 24 h from then, so a hole with longer to live would turn EOL in Wanderer early (and, both ways,
+ * come back to Tripwire as EOL). A band only changes when Tripwire's life left crosses into the next one.
+ */
 function wanderer_push_time_status($life, $lifeLeft, $now) {
-    if ($life !== 'critical') return 0;
     $left = $lifeLeft ? strtotime((string) $lifeLeft) : false;
-    return $left !== false && $left - $now < WANDERER_PUSH_EOL_1H ? 1 : 2;
+    if ($life === 'critical') return $left !== false && $left - $now < WANDERER_PUSH_EOL_1H ? 1 : 2;
+    if ($left === false) return 0;
+    $s = $left - $now;
+    return $s > 86400 ? 6 : ($s > 57600 ? 5 : ($s > 16200 ? 4 : 3));
+}
+
+/**
+ * A signature's custom_info as the push writes it: Wanderer's ($have, a JSON text) with only the destination class
+ * Tripwire knows ($mine: {"destType"|"k162Type": class}, or null: none) put in. Wanderer keeps more there (a lone
+ * wormhole signature's time_status and mass_status, which the import reads): replacing it all lost them. Null when empty.
+ */
+function wanderer_push_info($mine, $have) {
+    $out = is_string($have) ? json_decode($have, true) : null;
+    if (!is_array($out)) $out = [];
+    unset($out['destType'], $out['k162Type']);
+    $add = is_string($mine) ? json_decode($mine, true) : null;
+    if (is_array($add)) $out = $add + $out;
+    return $out ? json_encode($out) : null;
+}
+
+/** Whether writing $mine (wanderer_push_info) would leave Wanderer's custom_info as it is */
+function wanderer_push_info_same($mine, $have) {
+    $theirs = is_string($have) ? json_decode($have, true) : null;
+    $merged = wanderer_push_info($mine, $have);
+    return (is_array($theirs) ? $theirs : []) == ($merged === null ? [] : json_decode($merged, true));
+}
+
+/** Whether a Wanderer time_status is a stable band (not EOL: 1 and 2) */
+function wanderer_push_stable_band($status) {
+    return in_array((int) $status, [0, 3, 4, 5, 6], true);
+}
+
+/**
+ * What Tripwire changed that isn't on the Wanderer map yet (a write refused or left for the next run), after a push:
+ * [Wanderer id => [push fields]]. $mapping: wanderer_push_mapping() as it is now. Fields as the plan writes them (a value
+ * Wanderer has already, or a band it doesn't send, isn't one).
+ */
+function wanderer_push_unsent(array $desired, array $mapping, array $w) {
+    $out = [];
+    foreach (['conns' => 'conn', 'sigs' => 'sig'] as $list => $kind) {
+        foreach ($desired[$list] as $key => $obj) {
+            $row = $mapping[$kind . ':' . $key] ?? null;
+            $there = $w[$list][$key] ?? null;
+            if (!$row || !$there || $row['dismissed'] || $there['id'] === '') continue;
+            $plan = wanderer_push_plan(['conns' => $kind === 'conn' ? [$key => $obj] : [], 'sigs' => $kind === 'sig' ? [$key => $obj] : []],
+                [$kind . ':' . $key => $row], ['systems' => $w['systems'], 'conns' => $kind === 'conn' ? [$key => $there] : [], 'others' => [],
+                    'links' => [], 'sigs' => $kind === 'sig' ? [$key => $there] : []], null, ['both' => true]);
+            foreach ($plan as $a) if ($a['op'] === 'update' && $a['key'] === $key) $out[(string) $there['id']] = $a['fields'];
+        }
+    }
+    return $out;
 }
 
 /** Wanderer mass_status: 0 stable, 1 destab, 2 critical */
@@ -86,10 +141,10 @@ function wanderer_push_dest($generic) {
  * What the Wanderer map should have for these Tripwire rows. $sigs: [id => ['id', 'signatureID', 'systemID', 'type', 'name',
  * 'lifeLeft']]; $holes: [id => ['id', 'initialID', 'secondaryID', 'type', 'parent', 'life', 'mass']]; $holeTypes: code =>
  * ['jump' => kg] (api/wormhole-types.json). Returns ['systems' => [id => true], 'conns' => [key => obj], 'sigs' => [key =>
- * obj], 'stats' => [...]]; an object is ['key', ..., 'state' => the fields written to Wanderer (null: not known, not sent)].
+ * obj], 'stats' => [...], 'tw' => ["conn:key" | "sig:key" => ['hole' | 'sig', Tripwire id]]]; an object is ['key', ..., 'state' => the fields written to Wanderer (null: not known, not sent)].
  */
 function wanderer_push_desired(array $sigs, array $holes, array $holeTypes, $now) {
-    $out = ['systems' => [], 'conns' => [], 'sigs' => [], 'stats' => ['holes' => 0, 'signatures' => 0, 'skipped' => 0]];
+    $out = ['systems' => [], 'conns' => [], 'sigs' => [], 'stats' => ['holes' => 0, 'signatures' => 0, 'skipped' => 0], 'tw' => []];
     $inHole = [];
     ksort($holes);   // the oldest hole wins where two share a pair of systems or a signature
     foreach ($holes as $h) {
@@ -114,6 +169,7 @@ function wanderer_push_desired(array $sigs, array $holes, array $holeTypes, $now
                     'wormhole_type' => $real,
                 ]];
                 $out['systems'][$a] = $out['systems'][$b] = true;
+                $out['tw']['conn:' . $key] = ['hole', (int) $h['id']];
             }
         }
         foreach ([[$sa, $b, 'initial'], [$sb, $a, 'secondary']] as [$s, $other, $side]) {
@@ -127,7 +183,8 @@ function wanderer_push_desired(array $sigs, array $holes, array $holeTypes, $now
             if ($real !== null && $parent !== null) $type = $parent === $side ? $real : 'K162';
             $info = null;
             if ($other !== null && !wanderer_push_real_system($other) && ($dest = wanderer_push_dest($other)) !== null) {
-                $info = json_encode([$type === 'K162' ? 'k162Type' : 'destType' => $dest]);
+                // (the K162 side: also when the type isn't known, from which side the hole is on)
+                $info = json_encode([$parent !== null && $parent !== $side ? 'k162Type' : 'destType' => $dest]);
             }
             $name = wanderer_clip($s['name'] ?? '', 100);
             $out['sigs'][$key] = ['key' => $key, 'systemID' => $sys, 'state' => [
@@ -136,6 +193,7 @@ function wanderer_push_desired(array $sigs, array $holes, array $holeTypes, $now
                 'linked_system_id' => wanderer_push_real_system($other) && $other !== $sys ? $other : null,
                 'custom_info' => $info,
             ]];
+            $out['tw']['sig:' . $key] = ['sig', (int) $s['id']];
             $out['systems'][$sys] = true;
             $out['stats']['signatures']++;
         }
@@ -156,6 +214,7 @@ function wanderer_push_desired(array $sigs, array $holes, array $holeTypes, $now
             'name' => $group === 'Wormhole' ? '' : $name, 'type' => null,
             'description' => $group === 'Wormhole' && $name !== '' ? $name : null, 'linked_system_id' => null, 'custom_info' => null,
         ]];
+        $out['tw']['sig:' . $key] = ['sig', (int) $s['id']];
         $out['systems'][$sys] = true;
         $out['stats']['signatures']++;
     }
@@ -166,7 +225,8 @@ function wanderer_push_desired(array $sigs, array $holes, array $holeTypes, $now
 /**
  * The Wanderer map as the push needs it, from the snapshot ($systems: answer of /systems, $signatures: answer of
  * /signatures). Returns ['systems' => [id => ['marked' => bool (a Wanderer user marked it: locked, status, tag, name,
- * labels, description)]], 'conns' => ["low:high" => ['id', 'source', 'target']] (wormhole connections), 'others' =>
+ * labels, description)]], 'conns' => ["low:high" => ['id', 'source', 'target', 'have' => its fields as Wanderer has them
+ * now]] (wormhole connections), 'others' =>
  * ["low:high" => true] (gates, jump bridges: other connection types), 'links' => [system id => number of connections of
  * any type], 'sigs' => ["system:abc123" => ['id', 'have' => the fields as Wanderer has them now]]].
  */
@@ -191,7 +251,9 @@ function wanderer_push_index(array $systems, array $signatures) {
         $out['links'][$a] = ($out['links'][$a] ?? 0) + 1;
         $out['links'][$b] = ($out['links'][$b] ?? 0) + 1;
         if ((int) ($c['type'] ?? 0) !== WANDERER_CONN_WORMHOLE) { $out['others'][min($a, $b) . ':' . max($a, $b)] = true; continue; }
-        $out['conns'][min($a, $b) . ':' . max($a, $b)] = ['id' => (string) ($c['id'] ?? ''), 'source' => $a, 'target' => $b];
+        $have = [];
+        foreach (['mass_status', 'time_status', 'ship_size_type', 'wormhole_type'] as $k) if (isset($c[$k]) && (is_string($c[$k]) || is_int($c[$k])) && $c[$k] !== '') $have[$k] = $c[$k];
+        $out['conns'][min($a, $b) . ':' . max($a, $b)] = ['id' => (string) ($c['id'] ?? ''), 'source' => $a, 'target' => $b, 'have' => $have];
     }
     foreach (wanderer_data($signatures) as $s) {
         if (!is_array($s) || !empty($s['deleted'])) continue;
@@ -217,14 +279,20 @@ function wanderer_push_index(array $systems, array $signatures) {
  * signatures missing at once likewise ('holdsigs', first; the rest goes ahead): they are counted missing but left alone
  * (not dismissed) only once they stay missing for WANDERER_HOLD_RUNS snapshots spanning WANDERER_HOLD_SECONDS, as the
  * import's hold. $now: unix time (mapping rows' 'missingSince' is too).
+ * A field Wanderer already has as Tripwire does is not written: an update with nothing left to write only takes the new
+ * state as what was pushed ('rebase'). $opts['both'] (a link both ways, wanderer/both.php): what Wanderer has already is
+ * linked without writing ('link'): it is either from Wanderer (the import brought it to Tripwire) or was there on both
+ * sides before; from then on only changes go either way. $opts['protect'] (mapping keys => true): gone from Tripwire but
+ * not removed from Wanderer (wanderer_both_protect). $opts['gone'] (mapping keys => true): not on the map, not written as
+ * new (wanderer_both_gone).
  */
-function wanderer_push_plan(array $desired, array $mapping, array $w, $now = null) {
+function wanderer_push_plan(array $desired, array $mapping, array $w, $now = null, array $opts = []) {
     $now = $now ?? time();
+    $both = !empty($opts['both']);
     if (!$w['systems'] && array_filter($mapping, function ($r) { return $r['seen'] && !$r['dismissed']; })) {
         return [['op' => 'hold', 'kind' => 'map', 'key' => 'empty']];
     }
     $actions = [];
-    $deleting = [];   // system id => connections of it this run removes from Wanderer
     $needed = [];     // systems the kept connections and signatures stand on
     $holding = [];    // systems of objects missing from this snapshot: neither added nor removed until it is clear why
     // Many pushed signatures missing at once (or all of them) may be a broken answer rather than Wanderer users'
@@ -259,8 +327,10 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
                 else $holding[$obj['systemID']] = true;
                 continue;
             }
+            // both ways: removed in Wanderer, still the import's (wanderer_both_gone): not written back
+            if (!$row && !$there && isset($opts['gone'][$mk])) continue;
             if (!$row) {
-                $actions[] = ['op' => $there ? 'adopt' : 'create', 'kind' => $kind, 'key' => $key, 'obj' => $obj, 'wid' => $wid, 'have' => $there['have'] ?? []];
+                $actions[] = ['op' => $there ? ($both ? 'link' : 'adopt') : 'create', 'kind' => $kind, 'key' => $key, 'obj' => $obj, 'wid' => $wid, 'have' => $there['have'] ?? []];
                 $stand();
                 continue;
             }
@@ -287,7 +357,22 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
                 $actions[] = ['op' => 'seen', 'kind' => $kind, 'key' => $key, 'row' => $row, 'wid' => $wid];
             }
             $fields = wanderer_changed($row['state'], $obj['state']);
-            if ($fields) $actions[] = ['op' => 'update', 'kind' => $kind, 'key' => $key, 'obj' => $obj, 'row' => $row, 'fields' => $fields, 'wid' => $wid, 'have' => $there['have'] ?? []];
+            // Wanderer has it already (the import brought it from there, or someone set it there too): nothing to write
+            $write = array_values(array_filter($fields, function ($k) use ($obj, $there, $row, $both, $kind) {
+                if ($k === 'custom_info') return !wanderer_push_info_same($obj['state'][$k], $there['have'][$k] ?? null);
+                if (wanderer_push_same($obj['state'][$k], $there['have'][$k] ?? null)) return false;
+                // a name Wanderer has with extra spaces or over the length is what Tripwire has, as the import clips it
+                if (($k === 'name' || $k === 'description') && is_string($there['have'][$k] ?? null)
+                    && wanderer_push_same($obj['state'][$k], wanderer_clip($there['have'][$k], 100))) return false;
+                // both ways, a hole the push didn't create lives as long as Wanderer says (the import keeps it alive while
+                // Wanderer lists it): a stable band isn't sent over Wanderer's stable band, else each keep-alive raised
+                // it again and Wanderer's count down to EOL never ended (only stable <-> critical goes out)
+                if ($both && $kind === 'conn' && $k === 'time_status' && ($row['origin'] ?? '') !== 'created'
+                    && wanderer_push_stable_band($obj['state'][$k]) && wanderer_push_stable_band($there['have'][$k] ?? 0)) return false;
+                return true;
+            }));
+            if ($write) $actions[] = ['op' => 'update', 'kind' => $kind, 'key' => $key, 'obj' => $obj, 'row' => $row, 'fields' => $write, 'wid' => $wid, 'have' => $there['have'] ?? []];
+            elseif ($fields) $actions[] = ['op' => 'rebase', 'kind' => $kind, 'key' => $key, 'obj' => $obj, 'row' => $row, 'wid' => $wid];
         }
     }
 
@@ -299,15 +384,14 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
         $there = $w[$list][$row['key']] ?? null;
         if (!$there && $row['kind'] === 'sig' && $sigsHeld && !$row['dismissed']) continue;   // (removed next time, if still there)
         if ($row['dismissed'] || !$there) { $actions[] = ['op' => 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row]; continue; }
+        // both ways: gone from Tripwire through Tripwire's own clean-up, not a pilot's delete: left on the map (the import
+        // brings it back; see wanderer_both_protect)
+        if (isset($opts['protect'][$mk])) continue;
         $actions[] = ['op' => 'delete', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row, 'wid' => $there['id'] ?: $row['wid']];
-        if ($row['kind'] === 'conn') foreach (explode(':', $row['key']) as $s) $deleting[(int) $s] = ($deleting[(int) $s] ?? 0) + 1;
     }
 
-    // Systems: the needed ones on the map (added when missing); one the push added and no longer needs leaves the map
-    // once nothing else there uses (connections, signatures the push didn't write) or marks it (locked, status, tag,
-    // names, labels, description)
-    $userSigs = [];
-    foreach ($w['sigs'] as $k => $_) if (!isset($mapping['sig:' . $k])) { $sys = (int) explode(':', $k)[0]; $userSigs[$sys] = ($userSigs[$sys] ?? 0) + 1; }
+    // Systems: the needed ones on the map (added when missing). One the push no longer needs (its hole removed or gone
+    // in Tripwire) stays on the map, as Wanderer users leave a system when a hole closes: only forgotten
     foreach (array_keys($needed) as $id) {
         $row = $mapping['sys:' . $id] ?? null;
         $there = isset($w['systems'][$id]);
@@ -320,15 +404,8 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
     }
     foreach ($mapping as $mk => $row) {
         if ($row['kind'] !== 'sys' || isset($needed[(int) $row['key']]) || isset($holding[(int) $row['key']])) continue;
-        $id = (int) $row['key'];
-        $there = $w['systems'][$id] ?? null;
-        $links = ($w['links'][$id] ?? 0) - ($deleting[$id] ?? 0);
-        if ($there && $sigsHeld) continue;   // its signatures aren't known this time: decided next run
-        if ($there && $row['origin'] === 'created' && !$there['marked'] && $links <= 0 && empty($userSigs[$id])) {
-            $actions[] = ['op' => 'delete', 'kind' => 'sys', 'key' => $row['key'], 'row' => $row, 'wid' => (string) $id];
-        } else {
-            $actions[] = ['op' => 'forget', 'kind' => 'sys', 'key' => $row['key'], 'row' => $row];
-        }
+        if ($sigsHeld) continue;   // its signatures aren't known this time: decided next run
+        $actions[] = ['op' => 'forget', 'kind' => 'sys', 'key' => $row['key'], 'row' => $row];
     }
 
     // Writes in an order Wanderer can take: systems, then connections, then signatures; removals last, systems after
@@ -341,6 +418,13 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
     };
     usort($actions, function ($x, $y) use ($rank) { return $rank($x) - $rank($y); });
     return $actions;
+}
+
+/** Whether a value Tripwire would write is what Wanderer has (null and '' are the same: not set) */
+function wanderer_push_same($mine, $theirs) {
+    if ($mine === null || $mine === '') return $theirs === null || $theirs === '';
+    if ($theirs === null || $theirs === '') return false;
+    return (string) $mine === (string) $theirs;
 }
 
 /** The JSON a connection is written with: source and target, plus the fields to write that are known */
@@ -362,6 +446,9 @@ function wanderer_push_sig_body(array $obj, ?array $fields = null, array $have =
     $body = $fields === null ? ['solar_system_id' => (int) $obj['systemID']] : [];
     foreach ($obj['state'] as $k => $v) {
         if ($fields !== null && !in_array($k, $fields, true)) continue;
+        // only the destination class is Tripwire's: the rest of Wanderer's custom_info stays (a create / adopt with no
+        // class known sends Wanderer's as it is, below)
+        if ($k === 'custom_info' && ($fields !== null || $v !== null)) $v = wanderer_push_info($v, $have['custom_info'] ?? null);
         if ($fields === null && ($v === null || $v === '') && isset($have[$k])) { $body[$k] = $have[$k]; continue; }
         // a field Tripwire no longer knows is cleared on update; on create it is left out
         if ($v === null) { if ($fields !== null) $body[$k] = $k === 'linked_system_id' ? null : ''; continue; }

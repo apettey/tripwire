@@ -56,8 +56,10 @@ function wm_write(array &$s, $method, $sub, array $query, ?array $body, ?callabl
             if ($found) continue;
             wm_write_put_system($s, $a, $event);
             wm_write_put_system($s, $b, $event);
-            $id = sprintf('c0000000-0000-4000-8000-%012d', 500 + count($s['connections']) + (int) ($s['made'] ?? 0));
+            // (an id never given before: removed connections leave the list, so its length can repeat one)
             $s['made'] = (int) ($s['made'] ?? 0) + 1;
+            $id = sprintf('c0000000-0000-4000-8000-%012d', 900 + $s['made']);
+            while (in_array($id, array_column($s['connections'], 'id'), true)) { $s['made']++; $id = sprintf('c0000000-0000-4000-8000-%012d', 900 + $s['made']); }
             $s['connections'][] = ['id' => $id, 'map_id' => $s['map']['id'] ?? '', 'solar_system_source' => $a, 'solar_system_target' => $b,
                 'mass_status' => (int) ($c['mass_status'] ?? 0), 'time_status' => (int) ($c['time_status'] ?? 0), 'ship_size_type' => (int) ($c['ship_size_type'] ?? 2),
                 'type' => (int) ($c['type'] ?? 0), 'wormhole_type' => $c['wormhole_type'] ?? null, 'locked' => false, 'inserted_at' => $now, 'updated_at' => $now];

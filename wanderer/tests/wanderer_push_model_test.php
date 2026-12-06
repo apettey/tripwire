@@ -39,7 +39,9 @@ check('size: N062 (large)', wanderer_push_ship_size('N062', $types), 2);
 check('size: dummy MED', wanderer_push_ship_size('MED', $types), 1);
 check('size: unknown', wanderer_push_ship_size('????', $types), null);
 check('size: K162 says nothing', wanderer_push_ship_size('K162', $types), null);
-check('time: stable', wanderer_push_time_status('stable', date('Y-m-d H:i:s', $now + 3600), $now), 0);
+check('time: stable, the band that covers its life left (Wanderer would turn "normal" EOL after 24 h)', array_map(function ($h) use ($now) {
+    return wanderer_push_time_status('stable', date('Y-m-d H:i:s', $now + (int) ($h * 3600)), $now); }, [40, 24.5, 20, 16, 5, 4.5, 1]), [6, 6, 5, 4, 4, 3, 3]);
+check('time: stable, life left not known', wanderer_push_time_status('stable', null, $now), 0);
 check('time: EOL with hours left', wanderer_push_time_status('critical', date('Y-m-d H:i:s', $now + 3 * 3600), $now), 2);
 check('time: EOL under an hour', wanderer_push_time_status('critical', date('Y-m-d H:i:s', $now + 1800), $now), 1);
 check('mass', [wanderer_push_mass_status('stable'), wanderer_push_mass_status('destab'), wanderer_push_mass_status('critical')], [0, 1, 2]);
@@ -68,7 +70,7 @@ $d = wanderer_push_desired($sigs, $holes, $types, $now);
 
 check('connections: one per pair of known systems', array_keys($d['conns']), [HOME . ':' . J2, J2 . ':' . J3]);
 check('a hole: source is the side it was scanned, its state', $d['conns'][HOME . ':' . J2], ['key' => HOME . ':' . J2, 'source' => HOME, 'target' => J2,
-    'state' => ['mass_status' => 1, 'time_status' => 0, 'ship_size_type' => 2, 'wormhole_type' => 'N062']]);
+    'state' => ['mass_status' => 1, 'time_status' => 4, 'ship_size_type' => 2, 'wormhole_type' => 'N062']]);
 check('a hole whose type is on the secondary side: source is that side; EOL', $d['conns'][J2 . ':' . J3], ['key' => J2 . ':' . J3, 'source' => J3, 'target' => J2,
     'state' => ['mass_status' => 0, 'time_status' => 2, 'ship_size_type' => 4, 'wormhole_type' => 'H296']]);
 check('systems the chain stands on', array_keys($d['systems']), [HOME, J2, J3]);
@@ -98,7 +100,7 @@ $snapSystems = ['data' => ['systems' => [
 $snapSigs = ['data' => [['id' => 's-1', 'solar_system_id' => HOME, 'eve_id' => 'ABC-123'], ['id' => 's-x', 'solar_system_id' => J2, 'eve_id' => 'ZZZ-999', 'deleted' => true]]];
 $w = wanderer_push_index($snapSystems, $snapSigs);
 check('index: visible systems, marked by status / lock / names', $w['systems'], [HOME => ['marked' => true], J2 => ['marked' => false], JITA => ['marked' => false]]);
-check('index: wormhole connections by pair, either way round', $w['conns'], [HOME . ':' . J2 => ['id' => 'c-1', 'source' => J2, 'target' => HOME]]);
+check('index: wormhole connections by pair, either way round', $w['conns'], [HOME . ':' . J2 => ['id' => 'c-1', 'source' => J2, 'target' => HOME, 'have' => []]]);
 check('index: links of any type count for a system', [$w['links'][JITA], $w['links'][HOME]], [1, 1]);
 check('index: signatures by system and ID, not deleted ones', $w['sigs'], [HOME . ':abc123' => ['id' => 's-1', 'have' => []]]);
 check('index: gates kept apart', $w['others'], [JITA . ':30000144' => true]);
@@ -171,14 +173,15 @@ check('never seen after every attempt: given up', ops(wanderer_push_plan($d, $un
 $late = $unseen; $late['sig:' . HOME . ':mno333']['attempts'] = 1;
 check('seen at last', ops(wanderer_push_plan($d, $late, $full)), ['seen sig ' . HOME . ':mno333']);
 
-// The J2 -> J3 hole collapses in Tripwire: its connection and signatures go, and J3 (added by the push, nothing else there)
+// The J2 -> J3 hole collapses in Tripwire: its connection and signatures go; J3 (added by the push) stays on the map, as
+// Wanderer users leave a system when a hole closes (only forgotten)
 $sigs3 = $sigs; $holes3 = $holes;
 unset($holes3[2], $sigs3[3], $sigs3[4]);
 $d3 = wanderer_push_desired($sigs3, $holes3, $types, $now);
 $plan = wanderer_push_plan($d3, $map, $full);
-check('gone from Tripwire: removed from Wanderer, signatures, connection, then the system', ops($plan),
-    ['delete sig ' . J2 . ':def456', 'delete sig ' . J3 . ':ghi111', 'delete conn ' . J2 . ':' . J3, 'delete sys ' . J3]);
-check('removed by its Wanderer id', array_map(function ($a) { return $a['wid']; }, $plan), ['s-' . J2 . ':def456', 's-' . J3 . ':ghi111', 'c-' . J2 . ':' . J3, (string) J3]);
+check('gone from Tripwire: signatures and connection removed from Wanderer, the system kept (forgotten)', ops($plan),
+    ['forget sys ' . J3, 'delete sig ' . J2 . ':def456', 'delete sig ' . J3 . ':ghi111', 'delete conn ' . J2 . ':' . J3]);
+check('removed by its Wanderer id', array_map(function ($a) { return $a['wid'] ?? null; }, $plan), [null, 's-' . J2 . ':def456', 's-' . J3 . ':ghi111', 'c-' . J2 . ':' . J3]);
 $kept = $full; $kept['systems'][J3]['marked'] = true;
 check('a system a Wanderer user marked stays (forgotten)', [in_array('forget sys ' . J3, ops(wanderer_push_plan($d3, $map, $kept)), true), in_array('delete sys ' . J3, ops(wanderer_push_plan($d3, $map, $kept)), true)], [true, false]);
 $linked = $full; $linked['links'][J3] = 2;
@@ -255,6 +258,54 @@ check('before that: added again', in_array('create sys ' . J3, ops(wanderer_push
 $gate = $empty; $gate['others'] = [HOME . ':' . J2 => true]; $gate['systems'] = [HOME => ['marked' => false], J2 => ['marked' => false]];
 $gp = ops(wanderer_push_plan($d, [], $gate));
 check('a gate on the pair: no connection written', [in_array('create conn ' . HOME . ':' . J2, $gp, true), in_array('adopt sys ' . HOME, $gp, true)], [false, true]);
+
+// ---- Both ways (opts both) ----
+// What Wanderer has already is linked as it is: no write (the import links it too; neither side is changed)
+$bp = wanderer_push_plan($d, [], $w, null, ['both' => true]);
+$bk = []; foreach ($bp as $a) $bk[$a['kind'] . ':' . $a['key']] = $a;
+check('both ways: what Wanderer has is linked, not adopted', [$bk['conn:' . HOME . ':' . J2]['op'], $bk['sig:' . HOME . ':abc123']['op'], $bk['sys:' . HOME]['op'], $bk['sys:' . J3]['op']],
+    ['link', 'link', 'adopt', 'create']);
+// A change Wanderer has already (it came from Wanderer: the import wrote it to Tripwire): no write, a new baseline
+$fullHave = $full; $fullHave['conns'][HOME . ':' . J2]['have'] = ['mass_status' => 2];
+$fullHave['sigs'][HOME . ':mno333']['have'] = ['name' => 'Central Guristas Survey Site'];
+check('a change Wanderer has already: rebased, nothing written', array_map(function ($a) { return [$a['op'], $a['kind'], $a['key']]; }, wanderer_push_plan($d2, $map, $fullHave)),
+    [['rebase', 'conn', HOME . ':' . J2], ['rebase', 'sig', HOME . ':mno333']]);
+$fullHave['sigs'][HOME . ':mno333']['have'] = ['name' => 'Something else'];
+check('one Wanderer has otherwise: written (Tripwire wins)', array_map(function ($a) { return [$a['op'], $a['key'], $a['fields'] ?? null]; }, wanderer_push_plan($d2, $map, $fullHave)),
+    [['rebase', HOME . ':' . J2, null], ['update', HOME . ':mno333', ['name']]]);
+$gone = $d; unset($gone['sigs'][HOME . ':mno333']);
+check('gone from Tripwire: removed from Wanderer', ops(wanderer_push_plan($gone, $map, $full, null, ['both' => true])), ['delete sig ' . HOME . ':mno333']);
+check("unless protected (Tripwire's clean-up, not a pilot): left on the map", wanderer_push_plan($gone, $map, $full, null, ['both' => true, 'protect' => ['sig:' . HOME . ':mno333' => true]]), []);
+check('the same value: null and empty are one', [wanderer_push_same(null, ''), wanderer_push_same(2, '2'), wanderer_push_same('a', 'b'), wanderer_push_same(0, null)], [true, true, false, false]);
+
+// Both ways, a hole the push didn't create lives as long as Wanderer says: a stable band isn't sent over Wanderer's
+$hk = HOME . ':' . J2;
+$d3 = $d; $d3['conns'][$hk]['state']['time_status'] = 3;
+$fullBand = $full; $fullBand['conns'][$hk]['have'] = ['time_status' => 4];
+$linked = $map; $linked['conn:' . $hk]['origin'] = 'adopted';
+$ops = function ($plan) { return array_map(function ($a) { return [$a['op'], $a['fields'] ?? null]; }, $plan); };
+check('both ways, a linked hole: a stable band over a stable band is not sent', $ops(wanderer_push_plan($d3, $linked, $fullBand, null, ['both' => true])), [['rebase', null]]);
+check('both ways, a hole the push created: it is', $ops(wanderer_push_plan($d3, $map, $fullBand, null, ['both' => true])), [['update', ['time_status']]]);
+check('one way: it is', $ops(wanderer_push_plan($d3, $linked, $fullBand)), [['update', ['time_status']]]);
+$d3['conns'][$hk]['state']['time_status'] = 2;
+check('both ways, a linked hole turned EOL in Tripwire: sent', $ops(wanderer_push_plan($d3, $linked, $fullBand, null, ['both' => true])), [['update', ['time_status']]]);
+// What Tripwire changed and didn't go out (a refused write), by Wanderer id; and the import fields it stands for
+check('unsent: by Wanderer id, as the plan would write them', wanderer_push_unsent($d2, $map, $full), ['c-' . $hk => ['mass_status'], 's-' . HOME . ':mno333' => ['name']]);
+check('unsent: nothing once written', wanderer_push_unsent($d2, mapped($d2, $full), $full), []);
+
+// custom_info: only the destination class is Tripwire's; Wanderer's other keys stay
+check('custom_info: the class put in, the rest kept', json_decode(wanderer_push_info('{"destType":"ls"}', '{"k162Type":"ns","time_status":1,"mass_status":2}'), true),
+    ['destType' => 'ls', 'time_status' => 1, 'mass_status' => 2]);
+check('custom_info: no class known, the rest kept', [wanderer_push_info(null, '{"destType":"ns","time_status":1}'), wanderer_push_info(null, null)], ['{"time_status":1}', null]);
+check('custom_info: the same class is no change (key order, other keys)', [wanderer_push_info_same('{"k162Type":"ns"}', '{"time_status":1,"k162Type":"ns"}'),
+    wanderer_push_info_same('{"destType":"ns"}', '{"k162Type":"ns"}'), wanderer_push_info_same(null, '{"time_status":1}')], [true, false, true]);
+check('custom_info: an update merges with what Wanderer has', wanderer_push_sig_body(['systemID' => HOME, 'state' => ['custom_info' => '{"destType":"ls"}']], ['custom_info'], ['custom_info' => '{"destType":"ns","time_status":1}']),
+    ['custom_info' => '{"destType":"ls","time_status":1}']);
+
+check("custom_info: an adopt with no class known sends Wanderer's as it is", wanderer_push_sig_body(['systemID' => HOME, 'state' => ['custom_info' => null]], null, ['custom_info' => '{"k162Type":"c3","time_status":1}']),
+    ['solar_system_id' => HOME, 'custom_info' => '{"k162Type":"c3","time_status":1}']);
+check('custom_info: an adopt with a class merges it in', wanderer_push_sig_body(['systemID' => HOME, 'state' => ['custom_info' => '{"destType":"ls"}']], null, ['custom_info' => '{"k162Type":"c3","time_status":1}']),
+    ['solar_system_id' => HOME, 'custom_info' => '{"destType":"ls","time_status":1}']);
 
 echo ($failures ? "FAILED $failures of $count" : "OK: $count checks") . "\n";
 exit($failures ? 1 : 0);

@@ -188,10 +188,9 @@ try {
     $writes = [];
     $r = wanderer_push_mask($db, linkRow($db, $mask), 'change');
     // (removing one side of a hole makes Wanderer remove the other side too; its own removal then answers 422: not an error)
-    check('removed: both signatures, the connection, the system', [$r['counts']['removed'], $r['counts']['errors'], linkRow($db, $mask)['lastError'], $writes],
-        [3, 0, '', ['DELETE signatures/' . $pqrID, 'DELETE signatures/' . $stuID,
-            'DELETE connections/' . $conn['id'], 'DELETE systems/' . NEWJ]]);
-    check('gone from the map', [wconn($F, J2, NEWJ), visible($F, NEWJ), wsig($F, J2, 'PQR-111')], [null, false, null]);
+    check('removed: both signatures and the connection (the system stays)', [$r['counts']['removed'], $r['counts']['errors'], linkRow($db, $mask)['lastError'], $writes],
+        [2, 0, '', ['DELETE signatures/' . $pqrID, 'DELETE signatures/' . $stuID, 'DELETE connections/' . $conn['id']]]);
+    check('gone from the map, the system left on it', [wconn($F, J2, NEWJ), visible($F, NEWJ), wsig($F, J2, 'PQR-111')], [null, true, null]);
     wanderer_push_mask($db, linkRow($db, $mask), 'interval');
     check('the other side is forgotten by the next run', (int) q($db, 'SELECT COUNT(*) n FROM fork_wanderer_pushed WHERE maskID = ? AND pushKey LIKE ?', [$mask, NEWJ . ':%'])[0]['n'], 0);
     check('the adopted hole and the home system stay', [wconn($F, HOME, J2) !== null, visible($F, HOME), visible($F, J2)], [true, true, true]);
