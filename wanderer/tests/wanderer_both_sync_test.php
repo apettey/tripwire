@@ -451,6 +451,26 @@ try {
     $db->prepare('UPDATE fork_wanderer_maps SET direction = "both" WHERE maskID = ?')->execute([$mask]);
     for ($i = 0; $i < 2; $i++) both($db, $mask, 'change');
     check("scanned in Tripwire on an import link, then both ways: sent", wsig($F, $farSys, 'QQQ-111') !== null, true);
+
+    // ---- on an import link a pilot edits a site's signature ID and moves a hole's far side, then it goes both ways: the
+    // new forms go out, the old ones leave the map, no copies in Tripwire ----
+    $db->prepare('UPDATE fork_wanderer_maps SET direction = "pull" WHERE maskID = ?')->execute([$mask]);
+    $db->prepare('DELETE FROM fork_wanderer_pushed WHERE maskID = ?')->execute([$mask]);
+    $F['signatures'][] = array_merge($zzz, ['id' => '51000000-0000-4000-8000-000000000097', 'eve_id' => 'SIT-100', 'name' => 'A site']);
+    wanderer_sync_mask($db, linkRow($db, $mask));
+    wanderer_sync_mask($db, linkRow($db, $mask));
+    check('(both have the site and the hole)', [twSig($db, $mask, 'sit100') !== null, wsig($F, HOME, 'SIT-100') !== null, wconn($F, HOME, J2) !== null, twSig($db, $mask, 'xyz789') !== null],
+        [true, true, true, true]);
+    $countOf = function () use ($db, $mask) { return [(int) q($db, 'SELECT COUNT(*) n FROM signatures WHERE maskID = ?', [$mask])[0]['n'], (int) q($db, 'SELECT COUNT(*) n FROM wormholes WHERE maskID = ?', [$mask])[0]['n']]; };
+    $before = $countOf();
+    $db->prepare('UPDATE signatures SET signatureID = "sit101" WHERE maskID = ? AND signatureID = "sit100"')->execute([$mask]);
+    $db->prepare('UPDATE signatures SET systemID = ? WHERE maskID = ? AND signatureID = "xyz789"')->execute([NEWJ, $mask]);
+    $db->prepare('UPDATE fork_wanderer_maps SET direction = "both" WHERE maskID = ?')->execute([$mask]);
+    for ($i = 0; $i < 3; $i++) both($db, $mask, 'change');
+    check('edited on an import link, then both ways: the new forms on the map, the old ones gone',
+        [wsig($F, HOME, 'SIT-101') !== null, wsig($F, HOME, 'SIT-100'), wconn($F, HOME, NEWJ) !== null, wconn($F, HOME, J2), wsig($F, NEWJ, 'XYZ-789') !== null, wsig($F, J2, 'XYZ-789')],
+        [true, null, true, null, true, null]);
+    check('and no copies in Tripwire', $countOf(), $before);
 } finally {
     cleanup($db, $mask);
     wanderer_transport(null, true);

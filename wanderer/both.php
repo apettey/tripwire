@@ -17,14 +17,18 @@ require_once(__DIR__ . '/push.php');
  * from Wanderer (the same signature IDs), that Wanderer no longer lists (wanderer_push_plan checks that) while the import
  * already sees them missing, or on the push's first look at a link whose import half was kept (switched from an import
  * link): a Wanderer user removed them, and the import removes them from Tripwire in its own time. A pilot's change in
- * Tripwire (another signature ID, a side scanned) is another form: written as usual. $desired: wanderer_push_desired();
- * $sigs: its Tripwire signature rows; $first: the push has no rows yet. Returns ["kind:key" => true].
+ * Tripwire (another signature ID, a side scanned) is another form: written as usual; so is an object Wanderer still lists
+ * under another key (a far side a pilot moved: wanderer_both_seed takes the old key over). $desired:
+ * wanderer_push_desired(); $sigs: its Tripwire signature rows; $w: wanderer_push_index(); $first: the push had no rows
+ * yet. Returns ["kind:key" => true].
  */
-function wanderer_both_gone(PDO $db, $mask, array $desired, array $sigs, $first) {
+function wanderer_both_gone(PDO $db, $mask, array $desired, array $sigs, array $w, $first) {
     $code = function ($id) use ($sigs) { return isset($sigs[$id]) ? wanderer_sig_id($sigs[$id]['signatureID']) : null; };
+    $listed = [];
+    foreach (['conns', 'sigs'] as $list) foreach ($w[$list] as $there) $listed[(string) ($there['id'] ?? '')] = true;
     $sigForm = $holeForm = [];   // Tripwire id => true, when in the import's form and to be held back
     foreach (wanderer_mapping($db, $mask) as $m) {
-        if ($m['dismissed'] || !$m['ids'] || !($first || $m['missing'] > 0)) continue;
+        if ($m['dismissed'] || !$m['ids'] || !($first || $m['missing'] > 0) || isset($listed[(string) $m['key']])) continue;
         $st = $m['state'] ?? [];
         if ($m['kind'] === 'sig' || $m['kind'] === 'whsig') {
             $id = (int) ($m['ids'][$m['kind'] === 'sig' ? 0 : 1] ?? 0);
@@ -44,6 +48,34 @@ function wanderer_both_gone(PDO $db, $mask, array $desired, array $sigs, $first)
     $out = [];
     foreach ($desired['tw'] as $mk => [$kind, $id]) if (isset(($kind === 'hole' ? $holeForm : $sigForm)[$id])) $out[$mk] = true;
     return $out;
+}
+
+/**
+ * Both ways, the push's first look at a link whose import half was kept (switched from an import link): the push takes
+ * over what the import knows of the map, under the keys Wanderer has them by (the import's objects and a hole's two
+ * signatures, as $snap lists them). A key Tripwire's chain has too is linked as the push's 'link' would; one it no longer
+ * has (a pilot gave the signature another ID, moved a far side, while the link was import-only) is the old form, which
+ * the push then removes as its new form goes out (else both stayed: Wanderer kept the old, the import took the new for
+ * another object). What Wanderer no longer lists isn't taken over (wanderer_both_gone). $w: wanderer_push_index($snap).
+ */
+function wanderer_both_seed(PDO $db, $mask, array $snap, array $w, array $desired) {
+    $ids = [];   // Wanderer ids the import has
+    $model = null;
+    foreach (wanderer_mapping($db, $mask) as $m) {
+        if ($m['dismissed'] || !in_array($m['kind'], ['hole', 'sig', 'whsig'], true)) continue;
+        $ids[(string) $m['key']] = true;
+        if ($m['kind'] !== 'hole') continue;
+        $model = $model ?? wanderer_model($snap['systems'], $snap['signatures'], null);
+        foreach ($model['holes'][(string) $m['key']]['sigKeys'] ?? [] as $sk) if ($sk !== null) $ids[(string) $sk] = true;
+    }
+    if (!$ids) return;
+    foreach (['conns' => 'conn', 'sigs' => 'sig'] as $list => $kind) {
+        foreach ($w[$list] as $key => $there) {
+            if (!isset($ids[(string) ($there['id'] ?? '')])) continue;
+            wanderer_push_save($db, $mask, $kind, $key, ['origin' => 'adopted', 'seen' => 1, 'wandererID' => (string) $there['id'],
+                'state' => $desired[$list][$key]['state'] ?? []]);
+        }
+    }
 }
 
 /**
