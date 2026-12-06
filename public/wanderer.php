@@ -86,9 +86,12 @@ function wanderer_discord_answer(PDO $db, $mask) {
 }
 
 function wanderer_answer(PDO $db, $mask, $csrf, $extra = array()) {
+	$corpAdmin = maskadmin_corp_admin($mask);
 	echo json_encode($extra + array(
-		'links' => array_map(function ($row) use ($db) {
-			return wanderer_public_state($row) + array('history' => wanderer_history_list($db, $row['linkID']));
+		'links' => array_map(function ($row) use ($db, $corpAdmin) {
+			$state = wanderer_public_state($row) + array('history' => wanderer_history_list($db, $row['linkID']));
+			if (!$corpAdmin) $state['alertWebhookID'] = 0;   // (which webhook: for the corporation's Tripwire admins only)
+			return $state;
 		}, wanderer_mask_links($db, $mask)),
 		'discord' => wanderer_discord_answer($db, $mask),
 		'maxLinks' => WANDERER_MAX_LINKS,
@@ -199,6 +202,9 @@ try {
 		$keep = $sameMap && $fresh && ($direction === 'both' || wanderer_direction($row) === 'both');
 		// (another map or direction from an admin who may not change the alerts: off, as for a link they add)
 		if (!$corpAdmin && $fresh) $alert = 0;
+		// (a save of the same map by such an admin leaves the alerts as they are now, also if a corporation admin changed
+		// them since this request read the link)
+		$keepAlert = !$corpAdmin && !$fresh ? 1 : 0;
 		$keepImport = $keep && $direction !== 'push' && wanderer_direction($row) !== 'push';
 		$keepPush = $keep && $direction !== 'pull' && wanderer_direction($row) !== 'pull';
 		// (the mask's lock, for a new link or another map / direction: no run of its links is writing meanwhile, and the cap
@@ -227,9 +233,9 @@ try {
 				}
 				// (failed runs in a row start over; an outage already told in Discord stays told until a run works, or the
 				// link is pointed at another map or direction)
-				$mysql->prepare('UPDATE fork_wanderer_maps SET baseUrl = ?, mapSlug = ?, direction = ?, token = ?, tokenHint = ?, intervalMin = ?, enabled = ?, live = ?, alertDiscord = ?, alertWebhookID = ?, updatedBy = ?, updatedAt = UTC_TIMESTAMP(),
+				$mysql->prepare('UPDATE fork_wanderer_maps SET baseUrl = ?, mapSlug = ?, direction = ?, token = ?, tokenHint = ?, intervalMin = ?, enabled = ?, live = ?, alertDiscord = IF(? = 1, alertDiscord, ?), alertWebhookID = IF(? = 1, alertWebhookID, ?), updatedBy = ?, updatedAt = UTC_TIMESTAMP(),
 						failures = 0, lastError = \'\', nextRunAt = NULL, requestedAt = IF(? = 1, UTC_TIMESTAMP(), NULL)' . ($fresh ? ', mapName = \'\', firstImportAt = NULL, lastEventID = \'\', lastCounts = NULL, mode = \'polling\', sseStatus = \'\', removeHeld = NULL, plannedAt = NULL, homeSystemID = 0, unconnected = 0, alertedAt = NULL' : '') . ' WHERE linkID = ? AND baseUrl = ? AND mapSlug = ? AND direction = ?')
-					->execute(array($check['base'], $slug, $direction, $sealed, $hint, $interval, $enabled, $live, $alert, $alertHook, mb_substr($characterName, 0, 100), $enabled, $linkID,
+					->execute(array($check['base'], $slug, $direction, $sealed, $hint, $interval, $enabled, $live, $keepAlert, $alert, $keepAlert, $alertHook, mb_substr($characterName, 0, 100), $enabled, $linkID,
 						$row['baseUrl'], $row['mapSlug'], wanderer_direction($row)));   // (only the link as it was read: see below)
 			}
 		} finally {

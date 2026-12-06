@@ -195,7 +195,7 @@ const wandererSync = {
 		const hooks = discord.webhooks || [];
 		const hook = hooks.filter(function(h) { return h.id === link.alertWebhookID; })[0] || hooks[0];
 		let out = "on" + (hook ? ", to " + w.escape(hook.name) : "");
-		if (link.alertedAt) { out += " <span class='ws-bad'>(posted that it is failing " + w.escape(w.ago(link.alertedAt, now)) + "; a message follows when it works again)</span>"; }
+		if (link.alertedAt) { out += " <span class='ws-bad'>(posted the problem to Discord " + w.escape(w.ago(link.alertedAt, now)) + "; a message follows when it works again)</span>"; }
 		else { out += " <span class='ws-dim'>(once after " + w.escape(discord.runs || 3) + " runs in a row with a problem over " + w.escape(discord.minutes || 5) + " min or more, and once when it works again)</span>"; }
 		return out;
 	},

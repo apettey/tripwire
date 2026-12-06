@@ -87,6 +87,7 @@ CREATE TABLE IF NOT EXISTS `fork_wanderer_history` (
       `kind` varchar(9) NOT NULL DEFAULT 'problem',
       `error` varchar(255) NOT NULL DEFAULT '',
       `repeats` int unsigned NOT NULL DEFAULT 1,
+      `partial` tinyint(1) NOT NULL DEFAULT 0,          -- from a run that worked with one half's problem
       `firstAt` datetime NOT NULL,
       `lastAt` datetime NOT NULL,
       PRIMARY KEY (`id`),

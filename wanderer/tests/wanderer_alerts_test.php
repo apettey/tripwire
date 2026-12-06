@@ -96,11 +96,11 @@ check('open: since the earliest problem of the source', wanderer_history_open($r
 check('open: none after a recovery', wanderer_history_open($recovered, 'run'), null);
 check('open: none at all', wanderer_history_open([], 'run'), null);
 $rows[0]['repeats'] = 4; $rows[1]['repeats'] = 2; $rows[2]['repeats'] = 7;
-check('streak: since the first open run problem, the runs its repeats', wanderer_history_streak($rows, 'run'), ['2026-12-06 10:00:00', 6]);
+check('streak: since the first open run problem, the runs its repeats', wanderer_history_streak($rows, 'run'), ['2026-12-06 10:00:00', 6, false]);
 $recovered[0]['repeats'] = 4; $recovered[1]['repeats'] = 2; $recovered[2]['repeats'] = 7; $recovered[3]['repeats'] = 1;
 $recovered[] = ['id' => 5, 'source' => 'run', 'dir' => 'import', 'kind' => 'problem', 'error' => 'A', 'repeats' => 2, 'firstAt' => '2026-12-06 10:08:00', 'lastAt' => '2026-12-06 10:09:00'];
-check('streak: only the problems after the last recovery', wanderer_history_streak($recovered, 'run'), ['2026-12-06 10:08:00', 2]);
-check('streak: none', wanderer_history_streak([], 'run'), [null, 0]);
+check('streak: only the problems after the last recovery', wanderer_history_streak($recovered, 'run'), ['2026-12-06 10:08:00', 2, false]);
+check('streak: none', wanderer_history_streak([], 'run'), [null, 0, false]);
 $many = [];
 for ($i = 1; $i <= 12; $i++) $many[] = ['id' => $i, 'lastAt' => sprintf('2026-12-06 10:%02d:00', $i)];
 $many[0]['lastAt'] = '2026-12-06 11:00:00';   // the first row repeated last: it stays
@@ -193,6 +193,8 @@ try {
     check('two failed runs with one error: one row, x2', [count($h), $h[0]['kind'], $h[0]['source'], $h[0]['dir'], $h[0]['repeats']], [1, 'problem', 'run', 'import', 2]);
     check('the error in plain words', strpos($h[0]['error'], '(401)') !== false, true);
     check('no alert after 2 runs', outbox($db, WA_MASK), []);
+    // a Save in Mask Admin meanwhile (a new token, same map) starts the failed runs over; the outage (and its "failing") goes on
+    $db->prepare('UPDATE fork_wanderer_maps SET failures = 0 WHERE linkID = ?')->execute([$link]);
     run($db, $link);
     check('no alert after 3 runs within 5 minutes', outbox($db, WA_MASK), []);
     age($db, $link, 400);
@@ -311,7 +313,6 @@ try {
     wanderer_history_succeeded($db, $mixed, [['send', 'Sending to Wanderer: Wanderer answered 403']]);
     wanderer_history_succeeded($db, $mixed, [['send', 'Sending to Wanderer: Wanderer answered 403']]);
     age($db, $mixed, 600);
-    $db->prepare('UPDATE fork_wanderer_maps SET failures = 1 WHERE linkID = ?')->execute([$mixed]);   // (as wanderer_record_failure)
     wanderer_history_failed($db, $mixed, 'import', 'Wanderer answered 500');
     $out = outbox($db, WA_MASK);
     $data = json_decode(end($out)['data'] ?? '{}', true);

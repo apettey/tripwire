@@ -113,6 +113,7 @@ const WANDERER_DDL = [
       `kind` varchar(9) NOT NULL DEFAULT 'problem',
       `error` varchar(255) NOT NULL DEFAULT '',
       `repeats` int unsigned NOT NULL DEFAULT 1,
+      `partial` tinyint(1) NOT NULL DEFAULT 0,
       `firstAt` datetime NOT NULL,
       `lastAt` datetime NOT NULL,
       PRIMARY KEY (`id`),
@@ -133,6 +134,8 @@ const WANDERER_COLUMNS = [
     // working one) and when the outage's alert was queued (NULL: none yet; the outage itself is in fork_wanderer_history)
     ['fork_wanderer_maps', 'alertDiscord', '`alertDiscord` tinyint(1) NOT NULL DEFAULT 1 AFTER `unconnected`'],
     ['fork_wanderer_maps', 'alertWebhookID', '`alertWebhookID` int unsigned NOT NULL DEFAULT 0 AFTER `alertDiscord`'],
+    // a history row from a run that worked with one half's problem (an outage with one is "has problems", not "failing")
+    ['fork_wanderer_history', 'partial', '`partial` tinyint(1) NOT NULL DEFAULT 0 AFTER `repeats`'],
     ['fork_wanderer_maps', 'alertedAt', '`alertedAt` datetime DEFAULT NULL AFTER `alertWebhookID`'],
 ];
 

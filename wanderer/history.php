@@ -64,17 +64,19 @@ function wanderer_history_open(array $rows, $source) {
 
 /**
  * The open outage of a source: [since ('Y-m-d H:i:s', or null: none), runs (the repeats of its problems; a run with two
- * problems, import and send, counts twice)]
+ * problems, import and send, counts twice), partial (some of its runs worked with one half's problem)]
  */
 function wanderer_history_streak(array $rows, $source) {
     usort($rows, function ($a, $b) { return (int) $b['id'] <=> (int) $a['id']; });
     $runs = 0;
+    $partial = false;
     foreach ($rows as $r) {
         if ($r['source'] !== $source) continue;
         if ($r['kind'] === 'recovered') break;
         $runs += (int) $r['repeats'];
+        $partial = $partial || !empty($r['partial']);
     }
-    return [wanderer_history_open($rows, $source), $runs];
+    return [wanderer_history_open($rows, $source), $runs, $partial];
 }
 
 /** The ids to delete so the newest $keep rows stay (newest: the latest lastAt, then the highest id). The open outage's
@@ -169,18 +171,18 @@ function wanderer_history_link_exists(PDO $db, $linkID) {
 
 /** Record a problem ($source 'run' or 'live', $dir 'import' or 'send'), grouped with the same one before it. False when
     the link is gone. */
-function wanderer_history_problem(PDO $db, $linkID, $source, $dir, $error, $now = null) {
+function wanderer_history_problem(PDO $db, $linkID, $source, $dir, $error, $now = null, $partial = false) {
     if (!wanderer_history_link_exists($db, $linkID)) return false;
     $at = wanderer_utc($now ?? time());
     $error = mb_substr(trim((string) $error), 0, 255);
     $id = wanderer_history_group(wanderer_history_rows($db, $linkID), $source, $dir, $error);
     if ($id !== null) {
-        $db->prepare('UPDATE fork_wanderer_history SET repeats = repeats + 1, lastAt = ? WHERE id = ?')->execute([$at, $id]);
+        $db->prepare('UPDATE fork_wanderer_history SET repeats = repeats + 1, lastAt = ?, partial = GREATEST(partial, ?) WHERE id = ?')->execute([$at, $partial ? 1 : 0, $id]);
     } else {
         // (only while the link exists: a Disconnect meanwhile leaves no row behind)
-        $db->prepare("INSERT INTO fork_wanderer_history (linkID, source, dir, kind, error, repeats, firstAt, lastAt)
-                SELECT linkID, ?, ?, 'problem', ?, 1, ?, ? FROM fork_wanderer_maps WHERE linkID = ?")
-            ->execute([$source, $dir, $error, $at, $at, (int) $linkID]);
+        $db->prepare("INSERT INTO fork_wanderer_history (linkID, source, dir, kind, error, repeats, partial, firstAt, lastAt)
+                SELECT linkID, ?, ?, 'problem', ?, 1, ?, ?, ? FROM fork_wanderer_maps WHERE linkID = ?")
+            ->execute([$source, $dir, $error, $partial ? 1 : 0, $at, $at, (int) $linkID]);
     }
     wanderer_history_prune($db, $linkID);
     return true;
@@ -300,9 +302,8 @@ function wanderer_alert_up(PDO $db, array $row, $since, $now) {
 function wanderer_alert_check(PDO $db, $linkID, $error, $now) {
     $row = wanderer_link_row($db, $linkID);
     if (!$row || $db->inTransaction()) return null;
-    [$since, $runs] = wanderer_history_streak(wanderer_history_rows($db, $linkID), 'run');
-    // "failing" only when every run of the outage failed (failures: the failed runs in a row), else "has problems"
-    $partial = (int) $row['failures'] < $runs;
+    // ("failing" only when every run of the outage failed, else "has problems")
+    [$since, $runs, $partial] = wanderer_history_streak(wanderer_history_rows($db, $linkID), 'run');
     return wanderer_alert_down($db, $row, $runs, $since === null ? null : strtotime($since . ' UTC'), $error, $partial, $now);
 }
 
@@ -332,7 +333,7 @@ function wanderer_history_succeeded(PDO $db, $linkID, array $problems = [], $now
     $now = $now ?? time();
     try {
         if ($problems) {
-            foreach ($problems as [$dir, $text]) if (!wanderer_history_problem($db, $linkID, 'run', $dir, $text, $now)) return null;
+            foreach ($problems as [$dir, $text]) if (!wanderer_history_problem($db, $linkID, 'run', $dir, $text, $now, true)) return null;
             // (the sending half's error, when there is one: more telling than the import's "some changes could not be written")
             $send = array_values(array_filter($problems, function ($p) { return $p[0] === 'send'; }));
             return wanderer_alert_check($db, $linkID, ($send ?: $problems)[0][1], $now);
