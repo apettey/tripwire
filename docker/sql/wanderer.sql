@@ -2,8 +2,10 @@
 -- Reference copy of WANDERER_DDL in wanderer/wanderer.inc.php (keep in sync); public/wanderer.php and
 -- wanderer_sync.worker.php create them on first use.
 
--- One linked Wanderer map per mask: address, map, encrypted Map API token, interval, status of the last runs
+-- Linked Wanderer maps (up to WANDERER_MAX_LINKS per mask, one row per link): address, map, encrypted Map API token,
+-- interval, status of the last runs
 CREATE TABLE IF NOT EXISTS `fork_wanderer_maps` (
+      `linkID` int unsigned NOT NULL AUTO_INCREMENT,
       `maskID` decimal(12,1) NOT NULL,
       `baseUrl` varchar(255) NOT NULL,
       `mapSlug` varchar(100) NOT NULL,
@@ -34,12 +36,13 @@ CREATE TABLE IF NOT EXISTS `fork_wanderer_maps` (
       `createdBy` varchar(100) NOT NULL DEFAULT '',
       `updatedBy` varchar(100) NOT NULL DEFAULT '',
       `updatedAt` datetime NOT NULL,
-      PRIMARY KEY (`maskID`)
+      PRIMARY KEY (`linkID`),
+      KEY `maskID` (`maskID`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
--- What the sync imported: Wanderer object (kind + id) -> Tripwire rows (ids), created or adopted, its last state
+-- What a link imported: Wanderer object (kind + id) -> Tripwire rows (ids), created or adopted, its last state
 CREATE TABLE IF NOT EXISTS `fork_wanderer_objects` (
-      `maskID` decimal(12,1) NOT NULL,
+      `linkID` int unsigned NOT NULL,
       `kind` varchar(10) NOT NULL,
       `wandererKey` varchar(64) NOT NULL,
       `ids` varchar(64) NOT NULL DEFAULT '',
@@ -51,12 +54,12 @@ CREATE TABLE IF NOT EXISTS `fork_wanderer_objects` (
       `expiresAt` int unsigned DEFAULT NULL,
       `state` text NOT NULL,
       `updatedAt` datetime NOT NULL,
-      PRIMARY KEY (`maskID`, `kind`, `wandererKey`)
+      PRIMARY KEY (`linkID`, `kind`, `wandererKey`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- What the push (Tripwire -> Wanderer) wrote or adopted: kind (sys | conn | sig) + key -> Wanderer id, its last state
 CREATE TABLE IF NOT EXISTS `fork_wanderer_pushed` (
-      `maskID` decimal(12,1) NOT NULL,
+      `linkID` int unsigned NOT NULL,
       `kind` varchar(8) NOT NULL,
       `pushKey` varchar(40) NOT NULL,
       `wandererID` varchar(64) NOT NULL DEFAULT '',
@@ -68,5 +71,5 @@ CREATE TABLE IF NOT EXISTS `fork_wanderer_pushed` (
       `dismissed` tinyint(1) NOT NULL DEFAULT 0,
       `state` text NOT NULL,
       `updatedAt` datetime NOT NULL,
-      PRIMARY KEY (`maskID`, `kind`, `pushKey`)
+      PRIMARY KEY (`linkID`, `kind`, `pushKey`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
