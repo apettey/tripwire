@@ -48,7 +48,10 @@ No new tip: the existing Mask Admin > Wanderer tip leads to the same page, where
   form is removed). What the push created is never brought back by the import (the push removes it).
 - Wanderer answering a write with a server error (or 429 / 403) doesn't stop the import: Wanderer's changes still come
   in, and the push error is shown as the problem. What Tripwire changed and couldn't send stays Tripwire's: the import
-  doesn't take Wanderer's older value over it (`wanderer_push_unsent`), and it goes out once Wanderer takes writes again.
+  doesn't take Wanderer's older value over it (`wanderer_push_unsent`; a hole's also from its signatures, where its type
+  comes from), and it goes out once Wanderer takes writes again.
+- What the push wrote and the import's snapshot lists is marked seen at once (`wanderer_both_seen`): a Wanderer user
+  removing it before the next run is a removal (it leaves Tripwire), not a write that never landed (written again).
 - The push (also one way) sends a stable hole's life as the shortest Wanderer band that covers what Tripwire has left
   (48 / 24 / 16 / 4.5 h), not Wanderer's "normal" (24 h): Wanderer counts the band down and turns the hole EOL itself, so
   a hole with longer to live turned EOL early in Wanderer (and, both ways, came back to Tripwire as EOL). Both ways, only
@@ -74,6 +77,9 @@ No new tip: the existing Mask Admin > Wanderer tip leads to the same page, where
   Tripwire's clean-up vs a pilot's delete (a site, a lone wormhole signature, a hole both had), what was sent not kept
   alive, a far side learnt from Wanderer, a pilot editing a signature ID or a far side's system, a write answered 500,
   an import link switched to both ways, W marks, a refused token), mocha.
+- Known limit: a hole Wanderer had first (for example one it added itself from a pilot's jump before Tripwire's first
+  look) lives as long as Wanderer says, also when Tripwire knows it has longer: Wanderer's "normal" band turns it EOL
+  after 24 h, and that comes into Tripwire.
 - Known limit: a pilot's edit made during a run (seconds), to a field Wanderer also changed, can lose to Wanderer's value.
 - Checked on the dev stack: switching the dev mask to "Both ways" linked the 6 objects both had without a write and
   brought in 9 from Wanderer; renaming a site in Wanderer came into Tripwire and setting a hole critical in Tripwire went

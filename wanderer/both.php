@@ -12,6 +12,26 @@
 
 require_once(__DIR__ . '/push.php');
 
+/**
+ * Both ways, the import's snapshot (read after the push wrote): what the push wrote and it lists is on the map, so marked
+ * seen with its Wanderer id. Else a Wanderer user deleting it before the next run looked like a write that never landed,
+ * and the push wrote it again (and the import kept it).
+ */
+function wanderer_both_seen(PDO $db, $mask, array $snap) {
+    $w = wanderer_push_index($snap['systems'], $snap['signatures']);
+    foreach (wanderer_push_mapping($db, $mask) as $r) {
+        if ($r['seen'] || $r['dismissed']) continue;
+        if ($r['kind'] === 'sys') {
+            if (isset($w['systems'][(int) $r['key']])) wanderer_push_save($db, $mask, 'sys', $r['key'], ['seen' => 1, 'missing' => 0, 'missingSince' => null, 'attempts' => 0]);
+            continue;
+        }
+        $there = $w[$r['kind'] === 'conn' ? 'conns' : 'sigs'][$r['key']] ?? null;
+        if (!$there) continue;
+        wanderer_push_save($db, $mask, $r['kind'], $r['key'], ['seen' => 1, 'missing' => 0, 'missingSince' => null, 'attempts' => 0,
+            'wandererID' => (string) ($there['id'] ?? '') !== '' ? (string) $there['id'] : $r['wid']]);
+    }
+}
+
 /** Wanderer ids of what the push created (Tripwire's own: its life is Tripwire's, not kept alive by Wanderer listing it) */
 function wanderer_both_sent(PDO $db, $maskID) {
     $stmt = $db->prepare("SELECT wandererID FROM fork_wanderer_pushed WHERE maskID = ? AND origin = 'created' AND wandererID <> ''");

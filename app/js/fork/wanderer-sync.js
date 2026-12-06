@@ -211,7 +211,7 @@ const wandererSync = {
 			+ "</select> <span class='ws-dim'>import &lt;-&gt; push starts the link afresh; to or from both ways keeps what the sync knows</span></td></tr>"
 			+ "<tr><th><label for='ws-interval'>Sync every</label></th><td><select id='ws-interval' class='ws-interval'>"
 			+ intervals.map(function(m) { return "<option value='" + m + "'" + (m === interval ? " selected" : "") + ">" + m + " min</option>"; }).join("")
-			+ "</select> <span class='ws-dim ws-pull-only'>when live updates aren't available<span class='ws-both-only'>; Tripwire's changes go out within seconds</span></span><span class='ws-dim ws-push-only'>a full check; changes go out within seconds</span></td></tr>"
+			+ "</select> <span class='ws-dim ws-pull-only'><span class='ws-not-both'>when live updates aren't available</span><span class='ws-both-only'>a full check; Tripwire's changes go out within seconds</span></span><span class='ws-dim ws-push-only'>a full check; changes go out within seconds</span></td></tr>"
 			+ "<tr class='ws-pull-only'><th></th><td><label><input type='checkbox' class='ws-live'" + (!link || link.live ? " checked" : "") + "> Use live updates when available</label>"
 			+ " <span class='ws-dim'>(Wanderer's event stream: changes arrive in seconds)</span></td></tr>"
 			+ "<tr><th></th><td><label><input type='checkbox' class='ws-enabled'" + (!link || link.enabled ? " checked" : "") + "> Keep "

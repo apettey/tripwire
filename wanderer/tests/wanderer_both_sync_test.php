@@ -65,14 +65,15 @@ $F = fixture();
 $apiStatus = 200;
 $writes = [];
 $failWrites = false;   // a status (500, 429, 403): Wanderer answers every write with it
+$failOnly = null;      // ... only the writes to this path ('signatures')
 wanderer_resolver(function ($host) { return ['203.0.113.20']; });
-wanderer_transport(function ($url, $headers, $pin, $method = 'GET', $body = null) use (&$F, &$apiStatus, &$noSystems, &$writes, &$failWrites) {
+wanderer_transport(function ($url, $headers, $pin, $method = 'GET', $body = null) use (&$F, &$apiStatus, &$noSystems, &$writes, &$failWrites, &$failOnly) {
     if (!in_array('Authorization: Bearer ' . $F['token'], $headers, true)) return [401, '{"error":"Unauthorized (invalid token for map)"}', null];
     if ($apiStatus !== 200) return [$apiStatus, $apiStatus === 401 ? 'Unauthorized (map subscription not active)' : '{}', null];
     $path = parse_url($url, PHP_URL_PATH);
     parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
     if (!preg_match('~^/api/maps/otherworld-chain/(.+)$~', $path, $m)) return [404, '{}', null];
-    if ($method !== 'GET' && $failWrites) return [$failWrites, '{"error":"refused"}', null];
+    if ($method !== 'GET' && $failWrites && ($failOnly === null || strpos($m[1], $failOnly) === 0)) return [$failWrites, '{"error":"refused"}', null];
     if ($method !== 'GET') {
         $writes[] = $method . ' ' . $m[1];
         [$status, $answer] = wm_write($F, $method, $m[1], $query, $body === null ? null : json_decode($body, true));
@@ -316,8 +317,17 @@ try {
         check("a write refused with $status: the import still runs, Tripwire's edit stays",
             [$r['ok'], strpos(linkRow($db, $mask)['lastError'], 'Sending to Wanderer:') === 0, q($db, 'SELECT mass FROM wormholes WHERE id = ?', [$h1])[0]['mass']], [true, true, 'destab']);
     }
+    // a hole's type changed in Tripwire, its signature's write refused (the connection's went out), the type changed in
+    // Wanderer too: Tripwire's stays (a hole's type comes from its signatures)
+    $failWrites = 500; $failOnly = 'signatures';
+    $db->prepare('UPDATE wormholes SET type = "C247" WHERE id = ?')->execute([$h1]);
+    setW($F, 'ABC-123', ['type' => 'B274']);
+    both($db, $mask, 'change');
+    check("a hole's signature write refused: Tripwire's type stays", q($db, 'SELECT type FROM wormholes WHERE id = ?', [$h1])[0]['type'], 'C247');
+    $failOnly = null;
     $failWrites = false;
     both($db, $mask, 'change');
+    check("and it goes out once Wanderer takes it", [q($db, 'SELECT type FROM wormholes WHERE id = ?', [$h1])[0]['type'], wsig($F, HOME, 'ABC-123')['type'] ?? null], ['C247', 'C247']);
     check('and the writes go out once Wanderer takes them', [wsig($F, HOME, 'NNN-111') !== null, wconn($F, HOME, J2)['mass_status'], q($db, 'SELECT mass FROM wormholes WHERE id = ?', [$h1])[0]['mass']], [true, 1, 'destab']);
 
     // ---- removals both ways ----
@@ -326,6 +336,14 @@ try {
     $writes = [];
     for ($i = 0; $i < 2; $i++) both($db, $mask);
     check('removed in Wanderer: removed in Tripwire, not sent back', [twSig($db, $mask, 'jkl012'), $writes, wsig($F, HOME, 'JKL-012')], [null, [], null]);
+    // just sent by Tripwire, removed in Wanderer before the next run: not written again
+    $sig('qqq333', HOME, 'data', 'Sent then removed');
+    both($db, $mask, 'change');
+    check('(sent)', wsig($F, HOME, 'QQQ-333') !== null, true);
+    setW($F, 'QQQ-333', ['deleted' => true]);
+    $writes = [];
+    for ($i = 0; $i < 3; $i++) both($db, $mask);
+    check('sent, then removed in Wanderer at once: removed in Tripwire, not sent again', [twSig($db, $mask, 'qqq333'), $writes, wsig($F, HOME, 'QQQ-333')], [null, [], null]);
     // removed in Tripwire: gone from Wanderer, not brought back (also what came from Wanderer: a site, a hole Tripwire sent)
     pilotDeletes($db, $mask, 'ghi789', HOME);
     $db->prepare('DELETE FROM wormholes WHERE id = ?')->execute([$h2]);

@@ -587,7 +587,10 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
                 $fields = wanderer_both_fields($kind, $row, $obj, $fields, $tw);
                 // what Tripwire changed and the push couldn't send yet (Wanderer refused the write): Tripwire's value
                 // stays (it goes out on a later run), not Wanderer's older one
-                if (isset($opts['unsent'][$obj['key']])) $fields = array_values(array_diff($fields, wanderer_both_unsent_fields($opts['unsent'][$obj['key']])));
+                // (a hole: also its two signatures', which its type and side come from)
+                $unsent = $opts['unsent'][$obj['key']] ?? [];
+                foreach ($kind === 'hole' ? ($obj['sigKeys'] ?? []) : [] as $sk) if ($sk !== null) $unsent = array_merge($unsent, $opts['unsent'][(string) $sk] ?? []);
+                if ($unsent) $fields = array_values(array_diff($fields, wanderer_both_unsent_fields($unsent)));
                 if (!$fields) { $actions[] = ['op' => 'rebase', 'kind' => $kind, 'key' => $obj['key'], 'row' => $row, 'obj' => $obj]; continue; }
             }
             if ($fields) {
