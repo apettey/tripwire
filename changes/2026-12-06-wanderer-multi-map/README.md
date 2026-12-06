@@ -73,7 +73,9 @@ No new tip: the existing Mask Admin > Wanderer tip leads to the same page, where
   across kinds, stale or missing maps not keeping, a heal keeping what another map has, marks per map, Disconnect
   keeping what another map has); the other Wanderer tests run per link (also #210's, merged); a model check that kept
   removals are never held; mocha for the page and the marks.
-- Review: 2+ rounds (see the PR).
+- Known limit: "the same map once" compares the address and the slug or id as entered, so one map entered once by
+  its slug and once by its id is not caught.
+- Known limit: a hole two maps have keeps the first map's W number (a both-ways link marks only what came from Wanderer).
 - Checked on the dev stack: adding Second Chain next to Otherworld Chain (both ways) imported 2 sites and 2 notes and
   adopted the 6 objects Otherworld had already brought in; the both-ways link sent the 2 sites to Otherworld within
   seconds. Deleting a site in Second Chain removed it from Tripwire and then from Otherworld. A site on both maps deleted

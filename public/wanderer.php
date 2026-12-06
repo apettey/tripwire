@@ -193,15 +193,21 @@ try {
 					if (!$keepPush) $mysql->prepare('DELETE FROM fork_wanderer_pushed WHERE linkID = ?')->execute(array($linkID));
 				}
 				$mysql->prepare('UPDATE fork_wanderer_maps SET baseUrl = ?, mapSlug = ?, direction = ?, token = ?, tokenHint = ?, intervalMin = ?, enabled = ?, live = ?, updatedBy = ?, updatedAt = UTC_TIMESTAMP(),
-						failures = 0, lastError = \'\', nextRunAt = NULL, requestedAt = IF(? = 1, UTC_TIMESTAMP(), NULL)' . ($fresh ? ', mapName = \'\', firstImportAt = NULL, lastEventID = \'\', lastCounts = NULL, mode = \'polling\', sseStatus = \'\', removeHeld = NULL, plannedAt = NULL, homeSystemID = 0, unconnected = 0' : '') . ' WHERE linkID = ?')
-					->execute(array($check['base'], $slug, $direction, $sealed, $hint, $interval, $enabled, $live, mb_substr($characterName, 0, 100), $enabled, $linkID));
+						failures = 0, lastError = \'\', nextRunAt = NULL, requestedAt = IF(? = 1, UTC_TIMESTAMP(), NULL)' . ($fresh ? ', mapName = \'\', firstImportAt = NULL, lastEventID = \'\', lastCounts = NULL, mode = \'polling\', sseStatus = \'\', removeHeld = NULL, plannedAt = NULL, homeSystemID = 0, unconnected = 0' : '') . ' WHERE linkID = ? AND baseUrl = ? AND mapSlug = ? AND direction = ?')
+					->execute(array($check['base'], $slug, $direction, $sealed, $hint, $interval, $enabled, $live, mb_substr($characterName, 0, 100), $enabled, $linkID,
+						$row['baseUrl'], $row['mapSlug'], wanderer_direction($row)));   // (only the link as it was read: see below)
 			}
 		} finally {
 			if ($locked) wanderer_unlock($mysql, $mask);
 		}
 		if ($refused) wanderer_fail($refused[0], $refused[1]);
-		// (without the lock: disconnected between the read above and the update)
-		if ($row && !$locked && !wanderer_link_row($mysql, $linkID, $mask)) wanderer_fail(404, 'That Wanderer link is gone: reload the page');
+		// (without the lock: disconnected, or pointed at another map / direction by another admin, between the read above and
+		// the update, which then wrote nothing)
+		if ($row && !$locked) {
+			$saved = wanderer_link_row($mysql, $linkID, $mask);
+			if (!$saved) wanderer_fail(404, 'That Wanderer link is gone: reload the page');
+			if ($saved['baseUrl'] !== $check['base'] || $saved['mapSlug'] !== $slug || wanderer_direction($saved) !== $direction) wanderer_fail(409, 'Someone changed this link meanwhile: reload the page');
+		}
 		maskadmin_audit($mysql, $mask, $actor, 'wanderer', 0, '', ($row ? ($sameMap ? 'changed the link to ' : 'linked another map: ') : 'linked ') . preg_replace('~^https://~', '', $check['base']) . '/' . $slug
 			. ($direction === 'push' ? ' (Tripwire -> Wanderer)' : ($direction === 'both' ? ' (both ways)' : ' (Wanderer -> Tripwire)')) . ($enabled ? '' : ', paused'));
 		wanderer_answer($mysql, $mask, $csrf, array('saved' => true, 'linkID' => $linkID));

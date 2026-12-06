@@ -133,45 +133,46 @@ function wanderer_forget_mapping(PDO $db, $linkID, $kind, $key) {
 }
 
 /**
- * Several maps on one mask: does another import link of the mask (import or both ways, not paused, synced in the last
- * WANDERER_KEEP_FRESH seconds) still have the Tripwire object of mapping $row from its own map (not missing there)?
- * Then a link whose map lost it lets go of it (forgets its mapping) instead of removing it from Tripwire: the chain is
- * the union of the maps. Matched by Tripwire rows across kinds: a signature one map has as a plain signature and
- * another as a hole's side keeps the hole (removing the signature would take the hole with it), and the reverse. Not
- * what that other link has only because its own push sent it there (both ways: a relay of this link's object), which
- * goes with the object.
+ * Several maps on one mask: what the mask's other import links (import or both ways, not paused, synced in the last
+ * WANDERER_KEEP_FRESH seconds) still have from their own maps (not missing there), by Tripwire row: ['hole' => [wormhole
+ * id => true], 'sig' => [signature id => true], 'structure' => [id => true]]. A hole's sides count as signatures. Not
+ * what such a link has only because its own push sent it there (both ways: a relay of this link's object). One read,
+ * for a whole run (the other links don't write while this one runs: the mask's lock).
  */
-function wanderer_kept_by_other(PDO $db, $maskID, $linkID, array $row) {
+function wanderer_kept_index(PDO $db, $maskID, $linkID) {
+    $stmt = $db->prepare("SELECT o.kind, o.ids FROM fork_wanderer_objects o JOIN fork_wanderer_maps m ON m.linkID = o.linkID
+        LEFT JOIN fork_wanderer_pushed p ON m.direction = 'both' AND p.linkID = o.linkID AND p.origin = 'created' AND p.wandererID = o.wandererKey
+        WHERE m.maskID = ? AND m.linkID <> ? AND m.enabled = 1 AND m.direction <> 'push' AND m.lastSuccessAt >= UTC_TIMESTAMP() - INTERVAL " . (int) WANDERER_KEEP_FRESH . " SECOND
+        AND o.dismissed = 0 AND o.missing = 0 AND o.kind IN ('hole', 'whsig', 'sig', 'structure') AND p.linkID IS NULL");
+    $stmt->execute([(string) $maskID, (int) $linkID]);
+    $index = ['hole' => [], 'sig' => [], 'structure' => []];
+    foreach ($stmt->fetchAll(PDO::FETCH_NUM) as [$kind, $ids]) {
+        $ids = array_map('intval', array_filter(explode(',', (string) $ids), 'strlen'));
+        if (!$ids || $ids[0] <= 0) continue;
+        if ($kind === 'structure') { $index['structure'][$ids[0]] = true; continue; }
+        if ($kind === 'sig') { $index['sig'][$ids[0]] = true; continue; }
+        $index['hole'][$ids[0]] = true;
+        foreach (array_slice($ids, 1) as $i) if ($i > 0) $index['sig'][$i] = true;
+    }
+    return $index;
+}
+
+/**
+ * Does another import link of the mask still have the Tripwire object of mapping $row from its own map
+ * (wanderer_kept_index)? Then a link whose map lost it lets go of it (forgets its mapping) instead of removing it from
+ * Tripwire: the chain is the union of the maps. Matched across kinds: a signature one map has as a plain signature and
+ * another as a hole's side keeps the hole (removing the signature would take the hole with it), and the reverse.
+ * $index: wanderer_kept_index() of this run (read now when not given).
+ */
+function wanderer_kept_by_other(PDO $db, $maskID, $linkID, array $row, ?array $index = null) {
     $ids = array_map('intval', $row['ids'] ?? []);
     if (!$ids || $ids[0] <= 0) return false;
-    $hole = in_array($row['kind'], ['hole', 'whsig'], true);
-    if (!$hole && $row['kind'] !== 'sig') {
-        $kinds = [(string) $row['kind']];   // (structures; notes are one per map)
-    } else {
-        $kinds = ['hole', 'whsig', 'sig'];
-    }
-    $sigs = array_filter($hole ? array_slice($ids, 1) : [$ids[0]], function ($i) { return $i > 0; });   // its Tripwire signatures
-    $stmt = $db->prepare("SELECT o.linkID, o.kind, o.wandererKey, o.ids, m.direction FROM fork_wanderer_objects o JOIN fork_wanderer_maps m ON m.linkID = o.linkID
-        WHERE m.maskID = ? AND m.linkID <> ? AND m.enabled = 1 AND m.direction <> 'push' AND m.lastSuccessAt >= UTC_TIMESTAMP() - INTERVAL " . (int) WANDERER_KEEP_FRESH . " SECOND
-        AND o.dismissed = 0 AND o.missing = 0 AND o.kind IN ('" . implode("', '", $kinds) . "')");
-    $stmt->execute([(string) $maskID, (int) $linkID]);
-    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $o) {
-        $theirs = array_map('intval', array_filter(explode(',', (string) $o['ids']), 'strlen'));
-        if (!$theirs) continue;
-        if (!in_array($o['kind'], ['hole', 'whsig', 'sig'], true)) $same = $theirs[0] === $ids[0];
-        else {
-            $theirHole = $o['kind'] !== 'sig';
-            $theirSigs = $theirHole ? array_slice($theirs, 1) : [$theirs[0]];
-            $same = ($hole && $theirHole && $theirs[0] === $ids[0]) || array_intersect($sigs, array_filter($theirSigs, function ($i) { return $i > 0; }));
-        }
-        if (!$same) continue;
-        if ($o['direction'] === 'both') {
-            $sent = $db->prepare("SELECT 1 FROM fork_wanderer_pushed WHERE linkID = ? AND origin = 'created' AND wandererID = ?");
-            $sent->execute([(int) $o['linkID'], (string) $o['wandererKey']]);
-            if ($sent->fetchColumn()) continue;
-        }
-        return true;
-    }
+    if ($index === null) $index = wanderer_kept_index($db, $maskID, $linkID);
+    if ($row['kind'] === 'structure') return isset($index['structure'][$ids[0]]);
+    if ($row['kind'] === 'sig') return isset($index['sig'][$ids[0]]);
+    if ($row['kind'] !== 'hole' && $row['kind'] !== 'whsig') return false;   // (notes: one per map)
+    if (isset($index['hole'][$ids[0]])) return true;
+    foreach (array_slice($ids, 1) as $i) if ($i > 0 && isset($index['sig'][$i])) return true;
     return false;
 }
 
@@ -291,10 +292,15 @@ function wanderer_apply(PDO $db, $maskID, $linkID, array $actions, $quiet = fals
         $counts[$op]++;
         $counts['byKind'][$kind][$op] = ($counts['byKind'][$kind][$op] ?? 0) + 1;
     };
-    wanderer_as_sync($db, $maskID, function () use ($db, $maskID, $linkID, $actions, $quiet, &$counts, $bump) {
+    $index = null;   // (wanderer_kept_index, read at the first delete)
+    $kept = function (array $row) use ($db, $maskID, $linkID, &$index) {
+        if ($index === null) $index = wanderer_kept_index($db, $maskID, $linkID);
+        return wanderer_kept_by_other($db, $maskID, $linkID, $row, $index);
+    };
+    wanderer_as_sync($db, $maskID, function () use ($db, $maskID, $linkID, $actions, $quiet, &$counts, $bump, $kept) {
         foreach ($actions as $a) {
             try {
-                $r = wanderer_apply_one($db, $maskID, $linkID, $a, $quiet);
+                $r = wanderer_apply_one($db, $maskID, $linkID, $a, $quiet, $kept);
                 if ($r === 'removed' || $r === 'created' || $r === 'adopted' || $r === 'updated' || $r === 'dismissed') $bump($r, $a['kind']);
                 elseif ($r === 'missing') $counts['missing']++;
             } catch (Throwable $e) {
@@ -307,7 +313,7 @@ function wanderer_apply(PDO $db, $maskID, $linkID, array $actions, $quiet = fals
 }
 
 /** One action; returns what happened (created / adopted / updated / removed / dismissed / forgotten / skipped) */
-function wanderer_apply_one(PDO $db, $maskID, $linkID, array $a, $quiet) {
+function wanderer_apply_one(PDO $db, $maskID, $linkID, array $a, $quiet, ?callable $kept = null) {
     $kind = $a['kind'];
     $key = $a['key'];
     $obj = $a['obj'] ?? null;
@@ -338,7 +344,7 @@ function wanderer_apply_one(PDO $db, $maskID, $linkID, array $a, $quiet) {
         case 'delete':
             $row = $a['row'];
             // another linked map still has it: it stays in Tripwire, that link's (this one lets go)
-            if (wanderer_kept_by_other($db, $maskID, $linkID, $row)) {
+            if ($kept ? $kept($row) : wanderer_kept_by_other($db, $maskID, $linkID, $row)) {
                 wanderer_forget_mapping($db, $linkID, $kind, $key);
                 return 'forgotten';
             }
@@ -705,8 +711,9 @@ function wanderer_remove_created(PDO $db, $maskID, $linkID) {
     $mapping = wanderer_mapping($db, $linkID);
     $removed = 0;
     wanderer_as_sync($db, $maskID, function () use ($db, $maskID, $linkID, $mapping, &$removed) {
+        $index = wanderer_kept_index($db, $maskID, $linkID);
         foreach ($mapping as $row) {
-            if ($row['origin'] !== 'created' || $row['dismissed'] || wanderer_kept_by_other($db, $maskID, $linkID, $row)) continue;
+            if ($row['origin'] !== 'created' || $row['dismissed'] || wanderer_kept_by_other($db, $maskID, $linkID, $row, $index)) continue;
             try { if (wanderer_delete_object($db, $maskID, $row)) $removed++; }
             catch (Throwable $e) { wanderer_log('mask ' . $maskID . ': remove ' . $row['kind'] . ' failed: ' . $e->getMessage()); }
         }

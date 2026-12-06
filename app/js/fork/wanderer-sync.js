@@ -11,6 +11,7 @@ const wandererSync = {
 	POLL_MS: 5000,
 	data: null,		// last GET answer: {links, maxLinks, csrf, intervals, defaults, serverEnabled, now}
 	busy: false,
+	drawnIds: null,	// idsOf() of the answer the page was last drawn from
 	pollTimer: null,
 
 	escape: function(s) {
@@ -347,7 +348,6 @@ const wandererSync = {
 		$box.find(".ws-result").toggleClass("ws-bad", !!bad).text(text || "");
 	},
 
-	/** The ids of the linked maps, to tell whether a fresh answer needs the page drawn again */
 	/** Whether a form here is in use: a Change... form or a Disconnect question open, or another map's form filled in */
 	editing: function() {
 		const $win = wandererSync.$window();
@@ -355,6 +355,7 @@ const wandererSync = {
 		return $win.find(".ws-new .ws-form-box:visible").find(".ws-slug, .ws-token").filter(function() { return String($(this).val() || "").trim() !== ""; }).length > 0;
 	},
 
+	/** The ids of the linked maps, to tell whether a fresh answer needs the page drawn again */
 	idsOf: function(data) {
 		return wandererSync.linksOf(data).map(function(l) { return l.linkID; }).join(",");
 	},
@@ -371,15 +372,16 @@ const wandererSync = {
 	render: function() {
 		const w = wandererSync;
 		w.$window().html(w.pageHtml(w.data, Date.now(), w.sysName));
+		w.drawnIds = w.idsOf(w.data);
 	},
 
 	load: function(full) {
 		const w = wandererSync;
 		return $.ajax({ url: w.URL, type: "GET", data: { mode: "get" }, dataType: "JSON", cache: false }).done(function(data) {
-			const before = w.idsOf(w.data);
 			w.data = data;
-			// (another admin added or disconnected a map: the whole page, unless someone is filling in a form here)
-			if (full || (before !== w.idsOf(data) && !w.editing())) { w.render(); } else { w.renderStatus(); }
+			// (another admin added or disconnected a map since the page was drawn: the whole page, once nobody is filling
+			// in a form here)
+			if (full || (w.drawnIds !== w.idsOf(data) && !w.editing())) { w.render(); } else { w.renderStatus(); }
 		}).fail(function(xhr) {
 			w.stopPoll();
 			w.$window().html("<h3>Wanderer map sync</h3><p class='ws-bad'>" + w.escape((xhr && xhr.responseJSON && xhr.responseJSON.error) || "Couldn't load (HTTP " + (xhr ? xhr.status : "?") + ")") + "</p>");
