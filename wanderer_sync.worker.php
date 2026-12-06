@@ -17,6 +17,10 @@
 // most one change-driven run every WANDERER_PUSH_GAP s); a full run also comes every N minutes (the mask's interval),
 // which carries life left running out into EOL and notices what Wanderer users deleted.
 //
+// Links both ways (wanderer/both.php) are import links with a stream or polling as above, whose fingerprint is read too:
+// a change in Tripwire asks for a run WANDERER_PUSH_DEBOUNCE s later (at most one every WANDERER_PUSH_GAP s, not while
+// the link backs off). Every run of such a link is a push and then an import.
+//
 //   php wanderer_sync.worker.php
 
 if (php_sapi_name() !== 'cli') {
@@ -33,7 +37,7 @@ chdir(__DIR__);
 require('config.php');
 if (is_file(__DIR__ . '/settings.php')) require_once(__DIR__ . '/settings.php');   // VERSION for the User-Agent
 require_once(__DIR__ . '/wanderer/sync.php');
-require_once(__DIR__ . '/wanderer/push.php');
+require_once(__DIR__ . '/wanderer/both.php');
 require_once(__DIR__ . '/wanderer/sse.php');
 
 const WS_CONFIG_EVERY    = 2;     // re-read the links (and "Sync now") this often (s)
@@ -93,6 +97,7 @@ function ws_run() {
     $opened = [];       // mask => updatedAt of the config the stream was opened with
     $pushedFp = [];     // push links: mask => the chain's fingerprint the last push run read
     $pushDue = [];      // push links: mask => unix time a change asked for a run
+    $bothRows = [];     // links both ways (also in $rows): mask => true
     $totals = ['runs' => 0, 'failed' => 0, 'events' => 0];
     wanderer_between_requests(function () use ($streams) { $streams->pump(); });
 
@@ -116,11 +121,22 @@ function ws_run() {
                 if (!$leader) { foreach ($streams->masks() as $m) $streams->close($m); $live = []; sleep(WS_CONFIG_EVERY); continue; }
                 $rows = [];
                 $pushRows = [];
+                $bothRows = [];
                 foreach ($db->query('SELECT * FROM fork_wanderer_maps WHERE enabled = 1')->fetchAll(PDO::FETCH_ASSOC) as $r) {
-                    if (wanderer_direction($r) === 'push') $pushRows[(string) $r['maskID']] = $r;
+                    $dir = wanderer_direction($r);
+                    if ($dir === 'push') $pushRows[(string) $r['maskID']] = $r;
                     else $rows[(string) $r['maskID']] = $r;
+                    if ($dir === 'both') $bothRows[(string) $r['maskID']] = true;
                 }
-                foreach (array_keys($pushedFp + $pushDue) as $m) if (!isset($pushRows[$m])) unset($pushedFp[$m], $pushDue[$m]);
+                foreach (array_keys($pushedFp + $pushDue) as $m) if (!isset($pushRows[$m]) && !isset($bothRows[$m])) unset($pushedFp[$m], $pushDue[$m]);
+                // Both ways: a change in Tripwire asks for a run as a Wanderer event does (not while the link backs off)
+                foreach ($bothRows as $m => $_) {
+                    $fp = wanderer_push_fingerprint($db, $m);
+                    if (array_key_exists($m, $pushedFp) && $fp === $pushedFp[$m]) continue;
+                    $next = $rows[$m]['nextRunAt'] === null ? 0 : strtotime($rows[$m]['nextRunAt'] . ' UTC');
+                    if ((int) $rows[$m]['failures'] > 0 && $next > $now) continue;
+                    if (!isset($debounce[$m])) $debounce[$m] = $now + WANDERER_PUSH_DEBOUNCE;
+                }
 
                 // Streams: open for live links, close for links gone / changed / turned off / now pushing
                 foreach ($streams->masks() as $m) {
@@ -148,15 +164,18 @@ function ws_run() {
                     $lastRun = $r['lastRunAt'] === null ? 0 : strtotime($r['lastRunAt'] . ' UTC');
                     $reason = null;
                     if ($r['requestedAt'] !== null) $reason = 'requested';
-                    elseif (isset($debounce[$m]) && $debounce[$m] <= $now && $lastRun + WANDERER_EVENT_GAP <= $now) $reason = 'event';
+                    elseif (isset($debounce[$m]) && $debounce[$m] <= $now && $lastRun + (isset($bothRows[$m]) ? WANDERER_PUSH_GAP : WANDERER_EVENT_GAP) <= $now) $reason = 'event';
                     elseif (!empty($live[$m])) { if ($r['lastRunAt'] === null || strtotime($r['lastRunAt'] . ' UTC') + WANDERER_LIVE_RECONCILE <= $now) $reason = 'reconcile'; }
                     elseif ($r['nextRunAt'] === null || strtotime($r['nextRunAt'] . ' UTC') <= $now) $reason = 'interval';
                     if ($reason === null) continue;
                     $pending = $debounce[$m] ?? null;
                     unset($debounce[$m]);
-                    $result = wanderer_sync_mask($db, $r, $reason);   // clears "Sync now" once it really runs
+                    // (clears "Sync now" once it really runs)
+                    $result = isset($bothRows[$m]) ? wanderer_both_mask($db, $r, $reason) : wanderer_sync_mask($db, $r, $reason);
                     $streams->pump();
                     if (!empty($result['busy'])) { if ($pending !== null) $debounce[$m] = $pending; continue; }
+                    // both ways: the chain as the push read it (a change made during the run is seen at the next pass)
+                    if (isset($result['fingerprint'])) $pushedFp[$m] = $result['fingerprint'];
                     $totals['runs']++;
                     if (!$result['ok']) $totals['failed']++;
                     else {
@@ -164,6 +183,13 @@ function ws_run() {
                         if ($c['created'] || $c['updated'] || $c['removed'] || $c['adopted'] || $c['missing'] || $c['held'] || $reason !== 'interval') {
                             ws_log("mask $m ($reason): created {$c['created']}, adopted {$c['adopted']}, updated {$c['updated']}, removed {$c['removed']}" . ($c['missing'] && !$c['held'] ? ", {$c['missing']} missing (removed if still gone next time)" : '')
                                 . ($c['held'] ? ', removals held: ' . wanderer_held_text($c['held']) : '') . ($c['errors'] ? ", {$c['errors']} errors" : ''));
+                        }
+                        if (isset($result['push'])) {
+                            $pc = $result['push'];
+                            if ($pc['created'] || $pc['adopted'] || $pc['updated'] || $pc['removed'] || $pc['dismissed'] || $pc['errors']) {
+                                ws_log("mask $m push ($reason): created {$pc['created']}, linked {$pc['adopted']}, updated {$pc['updated']}, removed {$pc['removed']}"
+                                    . ($pc['dismissed'] ? ", {$pc['dismissed']} left alone (deleted in Wanderer)" : '') . ($pc['errors'] ? ", {$pc['errors']} errors" : ''));
+                            }
                         }
                         if (!empty($live[$m])) $db->prepare('UPDATE fork_wanderer_maps SET nextRunAt = ? WHERE maskID = ?')->execute([wanderer_utc(time() + WANDERER_LIVE_RECONCILE), $m]);
                     }
@@ -239,7 +265,7 @@ function ws_run() {
             if (time() - $lastHeartbeat >= WS_HEARTBEAT_EVERY) {
                 $lastHeartbeat = time();
                 gc_collect_cycles();
-                ws_log("heartbeat: {$totals['runs']} runs ({$totals['failed']} failed), {$totals['events']} events since start; " . count($rows) . ' import links, ' . count($pushRows) . ' push links, '
+                ws_log("heartbeat: {$totals['runs']} runs ({$totals['failed']} failed), {$totals['events']} events since start; " . (count($rows) - count($bothRows)) . ' import links, ' . count($pushRows) . ' push links, ' . count($bothRows) . ' both ways, '
                     . count($live) . ' live; memory ' . round(memory_get_usage() / 1048576, 1) . ' MB');
             }
             $backoff = 0;

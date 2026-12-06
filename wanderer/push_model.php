@@ -166,7 +166,8 @@ function wanderer_push_desired(array $sigs, array $holes, array $holeTypes, $now
 /**
  * The Wanderer map as the push needs it, from the snapshot ($systems: answer of /systems, $signatures: answer of
  * /signatures). Returns ['systems' => [id => ['marked' => bool (a Wanderer user marked it: locked, status, tag, name,
- * labels, description)]], 'conns' => ["low:high" => ['id', 'source', 'target']] (wormhole connections), 'others' =>
+ * labels, description)]], 'conns' => ["low:high" => ['id', 'source', 'target', 'have' => its fields as Wanderer has them
+ * now]] (wormhole connections), 'others' =>
  * ["low:high" => true] (gates, jump bridges: other connection types), 'links' => [system id => number of connections of
  * any type], 'sigs' => ["system:abc123" => ['id', 'have' => the fields as Wanderer has them now]]].
  */
@@ -191,7 +192,9 @@ function wanderer_push_index(array $systems, array $signatures) {
         $out['links'][$a] = ($out['links'][$a] ?? 0) + 1;
         $out['links'][$b] = ($out['links'][$b] ?? 0) + 1;
         if ((int) ($c['type'] ?? 0) !== WANDERER_CONN_WORMHOLE) { $out['others'][min($a, $b) . ':' . max($a, $b)] = true; continue; }
-        $out['conns'][min($a, $b) . ':' . max($a, $b)] = ['id' => (string) ($c['id'] ?? ''), 'source' => $a, 'target' => $b];
+        $have = [];
+        foreach (['mass_status', 'time_status', 'ship_size_type', 'wormhole_type'] as $k) if (isset($c[$k]) && (is_string($c[$k]) || is_int($c[$k])) && $c[$k] !== '') $have[$k] = $c[$k];
+        $out['conns'][min($a, $b) . ':' . max($a, $b)] = ['id' => (string) ($c['id'] ?? ''), 'source' => $a, 'target' => $b, 'have' => $have];
     }
     foreach (wanderer_data($signatures) as $s) {
         if (!is_array($s) || !empty($s['deleted'])) continue;
@@ -217,9 +220,14 @@ function wanderer_push_index(array $systems, array $signatures) {
  * signatures missing at once likewise ('holdsigs', first; the rest goes ahead): they are counted missing but left alone
  * (not dismissed) only once they stay missing for WANDERER_HOLD_RUNS snapshots spanning WANDERER_HOLD_SECONDS, as the
  * import's hold. $now: unix time (mapping rows' 'missingSince' is too).
+ * A field Wanderer already has as Tripwire does is not written: an update with nothing left to write only takes the new
+ * state as what was pushed ('rebase'). $opts['both'] (a link both ways, wanderer/both.php): what Wanderer has already is
+ * linked without writing ('link'): it is either from Wanderer (the import brought it to Tripwire) or was there on both
+ * sides before; from then on only changes go either way.
  */
-function wanderer_push_plan(array $desired, array $mapping, array $w, $now = null) {
+function wanderer_push_plan(array $desired, array $mapping, array $w, $now = null, array $opts = []) {
     $now = $now ?? time();
+    $both = !empty($opts['both']);
     if (!$w['systems'] && array_filter($mapping, function ($r) { return $r['seen'] && !$r['dismissed']; })) {
         return [['op' => 'hold', 'kind' => 'map', 'key' => 'empty']];
     }
@@ -260,7 +268,7 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
                 continue;
             }
             if (!$row) {
-                $actions[] = ['op' => $there ? 'adopt' : 'create', 'kind' => $kind, 'key' => $key, 'obj' => $obj, 'wid' => $wid, 'have' => $there['have'] ?? []];
+                $actions[] = ['op' => $there ? ($both ? 'link' : 'adopt') : 'create', 'kind' => $kind, 'key' => $key, 'obj' => $obj, 'wid' => $wid, 'have' => $there['have'] ?? []];
                 $stand();
                 continue;
             }
@@ -287,7 +295,10 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
                 $actions[] = ['op' => 'seen', 'kind' => $kind, 'key' => $key, 'row' => $row, 'wid' => $wid];
             }
             $fields = wanderer_changed($row['state'], $obj['state']);
-            if ($fields) $actions[] = ['op' => 'update', 'kind' => $kind, 'key' => $key, 'obj' => $obj, 'row' => $row, 'fields' => $fields, 'wid' => $wid, 'have' => $there['have'] ?? []];
+            // Wanderer has it already (the import brought it from there, or someone set it there too): nothing to write
+            $write = array_values(array_filter($fields, function ($k) use ($obj, $there) { return !wanderer_push_same($obj['state'][$k], $there['have'][$k] ?? null); }));
+            if ($write) $actions[] = ['op' => 'update', 'kind' => $kind, 'key' => $key, 'obj' => $obj, 'row' => $row, 'fields' => $write, 'wid' => $wid, 'have' => $there['have'] ?? []];
+            elseif ($fields) $actions[] = ['op' => 'rebase', 'kind' => $kind, 'key' => $key, 'obj' => $obj, 'row' => $row, 'wid' => $wid];
         }
     }
 
@@ -341,6 +352,13 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
     };
     usort($actions, function ($x, $y) use ($rank) { return $rank($x) - $rank($y); });
     return $actions;
+}
+
+/** Whether a value Tripwire would write is what Wanderer has (null and '' are the same: not set) */
+function wanderer_push_same($mine, $theirs) {
+    if ($mine === null || $mine === '') return $theirs === null || $theirs === '';
+    if ($theirs === null || $theirs === '') return false;
+    return (string) $mine === (string) $theirs;
 }
 
 /** The JSON a connection is written with: source and target, plus the fields to write that are known */

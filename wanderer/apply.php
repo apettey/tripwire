@@ -41,7 +41,7 @@ function wanderer_mapping(PDO $db, $maskID) {
 function wanderer_tw_state(PDO $db, $maskID, array $mapping, $since = null) {
     $tw = ['sigs' => [], 'holes' => [], 'notes' => [], 'structures' => []];
     $tw['userDeleted'] = wanderer_user_deletes($db, $maskID, $since);
-    $stmt = $db->prepare('SELECT id, signatureID, systemID, type FROM signatures WHERE maskID = ?');
+    $stmt = $db->prepare('SELECT id, signatureID, systemID, type, name FROM signatures WHERE maskID = ?');
     $stmt->execute([(string) $maskID]);
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) $tw['sigs'][(int) $r['id']] = $r;
     $stmt = $db->prepare('SELECT id, initialID, secondaryID, type, parent, life, mass FROM wormholes WHERE maskID = ?');
@@ -272,6 +272,11 @@ function wanderer_apply_one(PDO $db, $maskID, array $a, $quiet) {
     switch ($a['op']) {
         case 'hold':
             return 'skipped';
+        case 'rebase':
+            // (both ways) changed in Wanderer to what Tripwire has already: nothing to write, the new state is the sync's
+            $row = $a['row'];
+            wanderer_save_mapping($db, $maskID, $kind, $key, $row['ids'], $row['origin'], $row['quiet'], $st);
+            return 'seen';
         case 'seen':
             $db->prepare('UPDATE fork_wanderer_objects SET missing = 0, missingSince = NULL WHERE maskID = ? AND kind = ? AND wandererKey = ?')->execute([(string) $maskID, $kind, (string) $key]);
             return 'seen';
@@ -302,7 +307,7 @@ function wanderer_apply_one(PDO $db, $maskID, array $a, $quiet) {
             if ($q) wanderer_quiet_new($db, $maskID, $kind, $ids, $obj);
             return 'created';
         case 'adopt':
-            $ids = wanderer_adopt_object($db, $maskID, $kind, $obj, $a['target']);
+            $ids = wanderer_adopt_object($db, $maskID, $kind, $obj, $a['target'], empty($a['link']));
             if ($ids === null) {   // not adoptable after all (see wanderer_adopt_object): a new one
                 $q = $quiet || !empty($a['quiet']);
                 $ids = wanderer_create_object($db, $maskID, $kind, $obj);
@@ -347,8 +352,11 @@ function wanderer_create_object(PDO $db, $maskID, $kind, array $obj) {
     return null;
 }
 
-/** Links an existing Tripwire object, filling in what it lacks. Returns ids, or null when it can't be taken over. */
-function wanderer_adopt_object(PDO $db, $maskID, $kind, array $obj, array $target) {
+/**
+ * Links an existing Tripwire object, filling in what it lacks ($write false, both ways: as it is, unless Tripwire has only
+ * one side of a hole, which then gets the other). Returns ids, or null when it can't be taken over.
+ */
+function wanderer_adopt_object(PDO $db, $maskID, $kind, array $obj, array $target, $write = true) {
     $st = $obj['state'];
     $all = array_keys($st);
     if ($kind === 'hole') {
@@ -371,7 +379,7 @@ function wanderer_adopt_object(PDO $db, $maskID, $kind, array $obj, array $targe
                 $sideA = (int) $s1->systemID === (int) $obj['a'] ? $s1 : $s2;
                 $sideB = $sideA === $s1 ? $s2 : $s1;
             }
-            wanderer_write_hole($db, $w, $sideA, $sideB, $st, $all, true, null, $obj['statusFrom'] ?? null);
+            if ($write) wanderer_write_hole($db, $w, $sideA, $sideB, $st, $all, true, null, $obj['statusFrom'] ?? null);
             return [(int) $w->id, (int) $sideA->id, (int) $sideB->id];
         }
         $sig = wanderer_sig_fetch($db, $target['sig']);
@@ -389,7 +397,7 @@ function wanderer_adopt_object(PDO $db, $maskID, $kind, array $obj, array $targe
             if (!$s1 || !$s2) return null;
             $sideA = (int) $s1->id === (int) $target['sig'] ? $s1 : $s2;
             $sideB = $sideA === $s1 ? $s2 : $s1;
-            wanderer_write_hole($db, $w, $sideA, $sideB, $st + ['sigA' => $st['sig'], 'sigB' => null], ['type', 'parent', 'life', 'mass', 'timeStatus'], true, null, $obj['statusFrom'] ?? null);
+            if ($write) wanderer_write_hole($db, $w, $sideA, $sideB, $st + ['sigA' => $st['sig'], 'sigB' => null], ['type', 'parent', 'life', 'mass', 'timeStatus'], true, null, $obj['statusFrom'] ?? null);
             return [(int) $w->id, (int) $sideA->id, (int) $sideB->id];
         }
         $sig = wanderer_sig_fetch($db, $target['sig']);
@@ -399,6 +407,7 @@ function wanderer_adopt_object(PDO $db, $maskID, $kind, array $obj, array $targe
     if ($kind === 'sig') {
         $sig = wanderer_sig_fetch($db, $target['sig']);
         if (!$sig) return null;
+        if (!$write) return [(int) $sig->id];
         if ($sig->type === 'unknown' && $st['type'] !== 'unknown') $sig->type = $st['type'];
         if (($sig->name === null || $sig->name === '') && $st['name'] !== null && $sig->type === $st['type']) $sig->name = $st['name'];
         updateSignature($sig, $db);

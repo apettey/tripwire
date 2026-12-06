@@ -1010,12 +1010,12 @@ browser parse and merge share `structures/tests/fixtures.json`), mocha `app/js-t
 A mask admin links the mask to a [Wanderer](https://wanderer.ltd) map (wanderer.ltd or a self-hosted Wanderer) in
 Mask Admin > Wanderer: address, map slug or id, the map's API token (Wanderer: map settings > Public API), how often to
 poll, "Use live updates when available", a direction and an on/off switch. Tripwire then keeps the mask's chain and the
-map in step, one way, whether or not anyone has Tripwire open: **Wanderer -> Tripwire** (the default, "import"; nothing is
-ever written to Wanderer) or **Tripwire -> Wanderer** ("push", below; nothing is imported). Changing the direction starts
-the link afresh. Fork-owned:
+map in step, whether or not anyone has Tripwire open: **Wanderer -> Tripwire** (the default, "import"; nothing is ever
+written to Wanderer), **Tripwire -> Wanderer** ("push", below; nothing is imported) or **Both ways** ("both", below: the
+push, then the import, in one run). Changing the direction starts the link afresh. Fork-owned:
 `wanderer/` (`model.php` the pure snapshot -> objects -> plan, `apply.php` the writes, `http.php` requests and the SSRF
 guard, `sse.php` the event stream, `sync.php` one run, `refresh.inc.php` the browser marks, `push_model.php` / `push.php` the
-push), `wanderer_sync.worker.php`
+push, `both.php` a run both ways), `wanderer_sync.worker.php`
 (supervisord `wanderer-sync`), `public/wanderer.php` (Mask Admin endpoint), `app/js/fork/wanderer-sync.js` (the Mask
 Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wanderer_maps` / `fork_wanderer_objects` /
 `fork_wanderer_pushed` (created on first use; DDL in `wanderer/wanderer.inc.php`, reference copy `docker/sql/wanderer.sql`).
@@ -1082,6 +1082,21 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   hold, and removes no system meanwhile. Disconnect leaves everything on the Wanderer map ("Remove what the sync created" is refused for a push link).
   The mock (`docker/dev/wanderer-writes.inc.php`) takes the same writes; tests: `php wanderer/tests/wanderer_push_model_test.php`
   (pure) and `php wanderer/tests/wanderer_push_sync_test.php` (dev database).
+- **Both ways.** One run per mask (the same lock) does the push, then the import, so when both sides changed the same
+  field since the last run, Tripwire's value is on the map before the import reads it: **Tripwire wins**. A run starts
+  on a Wanderer event (live updates or the poll interval, as an import link), on a change of the mask's chain (as a push
+  link: 3 s later, at most every 10 s) and at the interval. No echo: the push writes no field Wanderer already has, and
+  the import no field Tripwire already has; either only moves its baseline ("rebase"), so a change that came in is not
+  sent back and one that went out does not come back. What both sides already have when linked (a hole between the same
+  systems, a signature with the same ID) is linked as it is on both sides, nothing written (a hole Tripwire has one side
+  of still gets the other). Removals go both ways, each with its own safety: deleted in Tripwire -> removed from the map
+  by the push (also what came from Wanderer); deleted in Wanderer -> removed in Tripwire by the import (held as an
+  import link's when many go at once). System notes and structures only come from Wanderer (they are not pushed). Only
+  what came from Wanderer is kept alive in Tripwire while Wanderer lists it; Tripwire's own holes and signatures expire
+  as usual (and the push then removes them from the map). W marks: only what came from Wanderer. Mask Admin shows the
+  import's rows plus "Sent to Wanderer"; "Remove them now" (held removals) and "Remove what the sync created" work as for
+  an import link (what was sent stays on the map). Tests: the both-ways checks in the two model tests and
+  `php wanderer/tests/wanderer_both_sync_test.php` (dev database).
 - **Disconnect.** "Keep the imported data" (default) leaves everything as ordinary Tripwire data; "Remove what the sync
   created" deletes what it created (adopted and Tripwire's own data stay).
 - **Dev.** `docker-compose.dev.yml` runs a fake Wanderer (`docker/dev/wanderer-mock.php`, map in

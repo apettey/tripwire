@@ -184,6 +184,29 @@ $m2 = wanderer_model($s2, $g2, $t2, 'Otherworld Chain');
 $plan = wanderer_plan($m2, $mapping, $tw2);
 $got = array_map(function ($a) { return $a['op'] . ':' . $a['kind'] . ':' . $a['key'] . (isset($a['fields']) ? ':' . implode(',', $a['fields']) : ''); }, $plan);
 check('changes (gone once: only missed)', $got, ['miss:hole:c0000000-0000-4000-8000-000000000002', 'update:hole:c0000000-0000-4000-8000-000000000001:life,eol,timeStatus', 'create:sig:new-relic']);
+// Both ways (opts both): what Tripwire has already (the push sent it, or a pilot set the same) isn't written, only rebased
+$h1key = 'c0000000-0000-4000-8000-000000000001';
+$h1id = $mapping['hole:' . $h1key]['ids'][0];
+$opsOf = function ($plan) { return array_map(function ($a) { return $a['op'] . ':' . $a['kind'] . ':' . $a['key'] . (isset($a['fields']) ? ':' . implode(',', $a['fields']) : ''); }, $plan); };
+check('both ways: a change Tripwire lacks comes in', $opsOf(wanderer_plan($m2, $mapping, $tw2, ['both' => true])), $got);
+$tw3 = $tw2; $tw3['holes'][$h1id]['life'] = $m2['holes'][$h1key]['state']['life'];
+check('both ways: one Tripwire has already is rebased', $opsOf(wanderer_plan($m2, $mapping, $tw3, ['both' => true])),
+    ['rebase:hole:' . $h1key, 'miss:hole:c0000000-0000-4000-8000-000000000002', 'create:sig:new-relic']);
+check('one way: still written', $opsOf(wanderer_plan($m2, $mapping, $tw3)), $got);
+$f3 = $f; $f3['signatures'][4]['name'] = 'Renamed in Wanderer';
+[$s3, $g3, $t3] = snapshot($f3);
+$m3 = wanderer_model($s3, $g3, $t3, 'Otherworld Chain');
+$skey = $f['signatures'][4]['id'];
+$tw4 = $tw2; $tw4['sigs'][$mapping['sig:' . $skey]['ids'][0]]['name'] = 'Renamed in Wanderer';
+check('both ways: a signature name Tripwire has already: rebased', $opsOf(wanderer_plan($m3, $mapping, $tw4, ['both' => true])), ['rebase:sig:' . $skey]);
+check('both ways: one Tripwire has otherwise comes in', $opsOf(wanderer_plan($m3, $mapping, $tw2, ['both' => true])), ['update:sig:' . $skey . ':name']);
+// Adopting what Tripwire has: linked as it is (holes and signatures; structures fill in as usual)
+$bothAdopt = array_values(array_filter(wanderer_plan($m, [], $tw, ['both' => true]), function ($a) { return $a['op'] === 'adopt'; }));
+check('both ways: adopts link without writing', array_map(function ($a) { return [$a['kind'], !empty($a['link'])]; }, $bothAdopt),
+    array_map(function ($a) { return [$a['kind'], $a['kind'] !== 'structure']; }, $bothAdopt));
+check('both ways: there is something to adopt', count($bothAdopt) >= 2, true);
+check('one way: adopts fill in', array_values(array_filter(wanderer_plan($m, [], $tw), function ($a) { return !empty($a['link']); })), []);
+
 $mappingMissed = $mapping;
 $mappingMissed['hole:c0000000-0000-4000-8000-000000000002']['missing'] = 1;
 $got = array_map(function ($a) { return $a['op'] . ':' . $a['key']; }, wanderer_plan($m2, $mappingMissed, $tw2));

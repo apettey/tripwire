@@ -158,15 +158,70 @@ describe('wanderer-sync (Mask Admin > Wanderer)', () => {
 			assert.ok(html.indexOf("<option value='push' selected>") > 0);
 			const fresh = wandererSync.formHtml({ link: null });
 			assert.ok(fresh.indexOf("<option value='pull' selected>") > 0, 'import by default');
-			assert.strictEqual(wandererSync.saveLabel(null, true), 'Save and push');
-			assert.strictEqual(wandererSync.saveLabel(null, false), 'Save and import');
-			assert.strictEqual(wandererSync.saveLabel(pushLink(), true), 'Save');
+			assert.strictEqual(wandererSync.saveLabel(null, 'push'), 'Save and push');
+			assert.strictEqual(wandererSync.saveLabel(null, 'pull'), 'Save and import');
+			assert.strictEqual(wandererSync.saveLabel(pushLink(), 'push'), 'Save');
 		});
 
 		it('disconnecting a push link leaves the Wanderer map as it is', () => {
 			const html = wandererSync.disconnectHtml(pushLink());
 			assert.ok(html.indexOf('What was sent stays on the Wanderer map') > 0);
 			assert.ok(html.indexOf("value='remove'") < 0);
+		});
+	});
+
+	describe('Both ways', () => {
+		const sent = { created: 2, adopted: 4, updated: 1, removed: 0, dismissed: 0, errors: 0, pending: 0, systems: 6, connections: 3, holes: 3, signatures: 5,
+			lastChange: { created: 2, adopted: 4, updated: 1, byKind: { conn: { created: 1, adopted: 1 }, sig: { created: 1, updated: 1 } }, at: '2026-12-04T22:36:00Z' } };
+		const bothLink = (extra) => link(Object.assign({ direction: 'both', homeSystemID: 0, unconnected: 0,
+			counts: { created: 0, adopted: 0, updated: 0, removed: 0, dismissed: 0, errors: 0, systems: 6, connections: 3, gates: 0, anomalies: 0, structuresRead: true,
+				lastChange: null, push: sent } }, extra || {}));
+
+		it('is neither an import nor a push link, and says both', () => {
+			assert.strictEqual(wandererSync.isBoth(bothLink()), true);
+			assert.strictEqual(wandererSync.isPush(bothLink()), false);
+			assert.strictEqual(wandererSync.isBoth(link()), false);
+			assert.strictEqual(wandererSync.direction('both'), 'both');
+			assert.strictEqual(wandererSync.direction('push'), 'push');
+			assert.strictEqual(wandererSync.direction('anything'), 'pull');
+			assert.strictEqual(wandererSync.modeText(bothLink(), true), "Both ways: Tripwire's changes go out within seconds; Wanderer's come in every 2 min");
+			assert.strictEqual(wandererSync.modeText(bothLink({ mode: 'live' }), true), "Both ways: Tripwire's changes go out within seconds; Wanderer's come in live (SSE), full check every 15 min");
+			assert.strictEqual(wandererSync.modeText(bothLink({ firstImportAt: null }), true), 'Waiting for the first sync');
+			assert.strictEqual(wandererSync.modeText(bothLink({ enabled: false }), true), 'Paused');
+		});
+
+		it('shows what came in and what went out', () => {
+			const rows = rowsOf({ link: bothLink(), serverEnabled: true });
+			assert.strictEqual(row(rows, 'Last sync'), '3 min ago: out 2 created, 4 linked, 1 updated', 'what both had is linked, not adopted');
+			assert.ok(row(rows, 'Sent to Wanderer').startsWith("2 created, 4 linked, 1 updated <span class='ws-dim'>4 min ago</span>"), row(rows, 'Sent to Wanderer'));
+			assert.ok(row(rows, 'Sent to Wanderer').indexOf('signatures: 1 created, 1 updated; connections: 1 created, 1 linked') > 0);
+			assert.strictEqual(row(rows, 'From Tripwire'), '3 holes between known systems, 5 signatures');
+			assert.strictEqual(row(rows, 'On the Wanderer map'), '6 systems, 3 wormhole connections', 'the import rows stay');
+			assert.strictEqual(row(rows, 'Next run'), 'in a few seconds');
+			const both = rowsOf({ link: bothLink({ counts: Object.assign({}, bothLink().counts, { created: 1, lastChange: { created: 1 } }) }), serverEnabled: true });
+			assert.strictEqual(row(both, 'Last sync'), '3 min ago: in 1 created, 0 updated; out 2 created, 4 linked, 1 updated');
+			const quiet = rowsOf({ link: bothLink({ counts: Object.assign({}, bothLink().counts, { push: { holes: 0, signatures: 0, lastChange: null } }) }), serverEnabled: true });
+			assert.strictEqual(row(quiet, 'Last sync'), '3 min ago: nothing changed');
+			assert.strictEqual(row(quiet, 'Sent to Wanderer'), 'nothing yet');
+			assert.strictEqual(row(rowsOf({ link: link(), serverEnabled: true }), 'Sent to Wanderer'), null, 'import links send nothing');
+		});
+
+		it('offers both ways in the form, with the import rows and both-ways words', () => {
+			const html = wandererSync.formHtml({ link: bothLink(), intervals: [1, 2, 5] });
+			assert.ok(html.indexOf("<table class='ws-form ws-both'>") === 0);
+			assert.ok(html.indexOf("<option value='both' selected>") > 0);
+			assert.ok(html.indexOf("<option value='pull' selected>") < 0);
+			assert.ok(html.indexOf("this mask's map and Wanderer in step") > 0);
+			assert.strictEqual(wandererSync.saveLabel(null, 'both'), 'Save and sync');
+			assert.ok(wandererSync.savedText('both').indexOf('(no alerts)') > 0);
+		});
+
+		it('held removals of the import can be approved; disconnecting may remove what came in', () => {
+			const held = bothLink({ counts: Object.assign({}, bothLink().counts, { held: { why: 'many', count: 4 } }) });
+			assert.deepStrictEqual(wandererSync.heldOf(held), { count: 4, releaseAt: null });
+			const html = wandererSync.disconnectHtml(bothLink());
+			assert.ok(html.indexOf("value='remove'") > 0);
+			assert.ok(html.indexOf('What was sent stays on the Wanderer map') > 0);
 		});
 	});
 });

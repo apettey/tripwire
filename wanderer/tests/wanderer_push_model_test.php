@@ -98,7 +98,7 @@ $snapSystems = ['data' => ['systems' => [
 $snapSigs = ['data' => [['id' => 's-1', 'solar_system_id' => HOME, 'eve_id' => 'ABC-123'], ['id' => 's-x', 'solar_system_id' => J2, 'eve_id' => 'ZZZ-999', 'deleted' => true]]];
 $w = wanderer_push_index($snapSystems, $snapSigs);
 check('index: visible systems, marked by status / lock / names', $w['systems'], [HOME => ['marked' => true], J2 => ['marked' => false], JITA => ['marked' => false]]);
-check('index: wormhole connections by pair, either way round', $w['conns'], [HOME . ':' . J2 => ['id' => 'c-1', 'source' => J2, 'target' => HOME]]);
+check('index: wormhole connections by pair, either way round', $w['conns'], [HOME . ':' . J2 => ['id' => 'c-1', 'source' => J2, 'target' => HOME, 'have' => []]]);
 check('index: links of any type count for a system', [$w['links'][JITA], $w['links'][HOME]], [1, 1]);
 check('index: signatures by system and ID, not deleted ones', $w['sigs'], [HOME . ':abc123' => ['id' => 's-1', 'have' => []]]);
 check('index: gates kept apart', $w['others'], [JITA . ':30000144' => true]);
@@ -255,6 +255,22 @@ check('before that: added again', in_array('create sys ' . J3, ops(wanderer_push
 $gate = $empty; $gate['others'] = [HOME . ':' . J2 => true]; $gate['systems'] = [HOME => ['marked' => false], J2 => ['marked' => false]];
 $gp = ops(wanderer_push_plan($d, [], $gate));
 check('a gate on the pair: no connection written', [in_array('create conn ' . HOME . ':' . J2, $gp, true), in_array('adopt sys ' . HOME, $gp, true)], [false, true]);
+
+// ---- Both ways (opts both) ----
+// What Wanderer has already is linked as it is: no write (the import links it too; neither side is changed)
+$bp = wanderer_push_plan($d, [], $w, null, ['both' => true]);
+$bk = []; foreach ($bp as $a) $bk[$a['kind'] . ':' . $a['key']] = $a;
+check('both ways: what Wanderer has is linked, not adopted', [$bk['conn:' . HOME . ':' . J2]['op'], $bk['sig:' . HOME . ':abc123']['op'], $bk['sys:' . HOME]['op'], $bk['sys:' . J3]['op']],
+    ['link', 'link', 'adopt', 'create']);
+// A change Wanderer has already (it came from Wanderer: the import wrote it to Tripwire): no write, a new baseline
+$fullHave = $full; $fullHave['conns'][HOME . ':' . J2]['have'] = ['mass_status' => 2];
+$fullHave['sigs'][HOME . ':mno333']['have'] = ['name' => 'Central Guristas Survey Site'];
+check('a change Wanderer has already: rebased, nothing written', array_map(function ($a) { return [$a['op'], $a['kind'], $a['key']]; }, wanderer_push_plan($d2, $map, $fullHave)),
+    [['rebase', 'conn', HOME . ':' . J2], ['rebase', 'sig', HOME . ':mno333']]);
+$fullHave['sigs'][HOME . ':mno333']['have'] = ['name' => 'Something else'];
+check('one Wanderer has otherwise: written (Tripwire wins)', array_map(function ($a) { return [$a['op'], $a['key'], $a['fields'] ?? null]; }, wanderer_push_plan($d2, $map, $fullHave)),
+    [['rebase', HOME . ':' . J2, null], ['update', HOME . ':mno333', ['name']]]);
+check('the same value: null and empty are one', [wanderer_push_same(null, ''), wanderer_push_same(2, '2'), wanderer_push_same('a', 'b'), wanderer_push_same(0, null)], [true, true, false, false]);
 
 echo ($failures ? "FAILED $failures of $count" : "OK: $count checks") . "\n";
 exit($failures ? 1 : 0);

@@ -2,7 +2,7 @@
 // Fork-owned: Wanderer map sync (docs: docker/README.md#wanderer-map-sync, changes/2026-12-04-wanderer-map-sync).
 //
 // A mask admin links a Wanderer map (wanderer.ltd or a self-hosted Wanderer) to the mask in Mask Admin > Wanderer, in
-// one of two directions (fork_wanderer_maps.direction):
+// one of three directions (fork_wanderer_maps.direction):
 //   'pull' (import, Wanderer -> Tripwire): wanderer_sync.worker.php keeps the mask's map in step with Wanderer, whether
 //          or not anyone has Tripwire open: a full snapshot (systems with connections, signatures, structures) every few
 //          minutes, and at once when Wanderer's event stream (SSE, where the map offers it) says something changed.
@@ -12,6 +12,10 @@
 //          signatures and the systems they need are written to Wanderer's Map API seconds after they change in
 //          Tripwire. Nothing is written to Tripwire. Pieces: push_model.php (pure: Tripwire rows -> objects -> plan),
 //          push.php (one run, the Wanderer writes).
+//   'both' (Tripwire <-> Wanderer): each run is a push, then an import (both.php), so a change on either side reaches the
+//          other; Tripwire's wins where both changed the same field between two runs. Each half leaves out what the
+//          other side already has, so what one half writes doesn't come back as a change. Structures and system notes
+//          come from Wanderer only.
 // Shared: http.php (requests with the SSRF guard), public/wanderer.php (Mask Admin endpoint).
 
 require_once(__DIR__ . '/model.php');
@@ -93,10 +97,10 @@ const WANDERER_COLUMNS = [
     ['fork_wanderer_maps', 'plannedAt', '`plannedAt` datetime DEFAULT NULL AFTER `lastSuccessAt`'],             // the last run that planned (wanderer_user_deletes)
     ['fork_wanderer_maps', 'removeHeld', '`removeHeld` int DEFAULT NULL AFTER `failures`'],                    // a mask admin approved removing that many held objects
     ['fork_wanderer_pushed', 'missingSince', '`missingSince` datetime DEFAULT NULL AFTER `missing`'],     // when it was first missing (UTC)
-    ['fork_wanderer_maps', 'direction', '`direction` varchar(4) NOT NULL DEFAULT \'pull\' AFTER `mapSlug`'],     // pull (Wanderer -> Tripwire) or push (Tripwire -> Wanderer)
+    ['fork_wanderer_maps', 'direction', '`direction` varchar(4) NOT NULL DEFAULT \'pull\' AFTER `mapSlug`'],     // pull (Wanderer -> Tripwire), push (Tripwire -> Wanderer) or both
 ];
 
-const WANDERER_DIRECTIONS = ['pull', 'push'];
+const WANDERER_DIRECTIONS = ['pull', 'push', 'both'];
 
 const WANDERER_INTERVALS = [1, 2, 5, 10, 15];
 const WANDERER_DEFAULT_URL = 'https://wanderer.ltd';
@@ -220,9 +224,10 @@ function wanderer_clean_slug($slug) {
     return preg_match('/^[A-Za-z0-9_-]{1,100}$/', $slug) ? $slug : null;
 }
 
-/** A link's direction: 'push' (Tripwire -> Wanderer) or 'pull' (Wanderer -> Tripwire, also for rows from before directions) */
+/** A link's direction: 'push' (Tripwire -> Wanderer), 'both' or 'pull' (Wanderer -> Tripwire, also for rows from before directions) */
 function wanderer_direction(?array $row) {
-    return $row && ($row['direction'] ?? '') === 'push' ? 'push' : 'pull';
+    $d = $row['direction'] ?? '';
+    return $row && ($d === 'push' || $d === 'both') ? $d : 'pull';
 }
 
 /** Status of a mask's link as Mask Admin shows it (never the token) */
@@ -285,11 +290,14 @@ function wanderer_marks(PDO $db, $maskID) {
         $stmt->execute([(string) $maskID]);
         $map = $stmt->fetch(PDO::FETCH_ASSOC);
         if (!$map || wanderer_direction($map) === 'push') return null;   // a push link imports nothing: no W marks
+        // both ways: only what came from Wanderer (created); what Tripwire's pilots had is theirs, even once linked
+        $both = wanderer_direction($map) === 'both';
         $stmt = $db->prepare("SELECT kind, ids, origin, quiet FROM fork_wanderer_objects WHERE maskID = ? AND dismissed = 0 AND kind IN ('hole', 'whsig', 'sig')");
         $stmt->execute([(string) $maskID]);
         $s = [];
         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
             $ids = array_map('intval', array_filter(explode(',', (string) $r['ids']), 'strlen'));
+            if ($both && $r['origin'] === 'adopted') continue;
             $v = $r['origin'] === 'adopted' ? 2 : ((int) $r['quiet'] ? 3 : 1);
             if ($r['kind'] === 'sig') { if (isset($ids[0])) $s[$ids[0]] = $v; }
             else foreach (array_slice($ids, 1) as $id) $s[$id] = $v;

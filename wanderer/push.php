@@ -127,6 +127,15 @@ function wanderer_push_apply(PDO $db, $maskID, $base, $slug, $token, array $acti
             case 'forget':
                 wanderer_push_forget($db, $maskID, $a['kind'], $a['key']);
                 break;
+            case 'link':
+                // (both ways) on the map already: linked as it is, nothing written
+                wanderer_push_save($db, $maskID, $a['kind'], $a['key'], ['origin' => 'adopted', 'seen' => 1, 'state' => $a['obj']['state'], 'wandererID' => (string) ($a['wid'] ?? '')]);
+                $bump('adopted', $a['kind']);
+                break;
+            case 'rebase':
+                // changed in Tripwire to what Wanderer has already: nothing to write
+                wanderer_push_save($db, $maskID, $a['kind'], $a['key'], ['state' => $a['obj']['state'], 'wandererID' => $a['wid'] !== '' ? $a['wid'] : $row['wid']]);
+                break;
         }
     }
 
@@ -235,51 +244,66 @@ function wanderer_push_mask(PDO $db, array $row, $reason = 'interval') {
         }
         $row = $fresh;
         if ($row['requestedAt'] !== null) $db->prepare('UPDATE fork_wanderer_maps SET requestedAt = NULL WHERE maskID = ?')->execute([$mask]);
-        $token = wanderer_unseal($row['token']);
-        if ($token === null || $token === '') {
-            return wanderer_record_failure($db, $row, 0, 'The saved token can\'t be read (the server\'s secret key changed): enter the token again');
-        }
-        // before reading the chain: a change made while this run reads is then seen by the next one
-        $fingerprint = wanderer_push_fingerprint($db, $mask);
-        [$sigs, $holes] = wanderer_push_tw_rows($db, $mask);
-        $desired = wanderer_push_desired($sigs, $holes, wanderer_push_hole_types(), time());
-        $snap = wanderer_fetch_snapshot($row['baseUrl'], $row['mapSlug'], $token, time());   // (structures: not needed)
-        if (!$snap['ok']) return wanderer_record_failure($db, $row, $snap['status'], $snap['error']);
-        $name = $row['mapName'];
-        if ($name === '') $name = wanderer_fetch_name($row['baseUrl'], $row['mapSlug'], $token) ?? $row['mapSlug'];
-        $w = wanderer_push_index($snap['systems'], $snap['signatures']);
-        $actions = wanderer_push_plan($desired, wanderer_push_mapping($db, $mask), $w, time());
-        $held = $actions && $actions[0]['op'] === 'hold';
-        $sigsHeld = $actions && $actions[0]['op'] === 'holdsigs' ? (int) $actions[0]['key'] : 0;
-        $counts = $held ? ['created' => 0, 'adopted' => 0, 'updated' => 0, 'removed' => 0, 'dismissed' => 0, 'errors' => 0, 'pending' => 0, 'byKind' => [], 'fatal' => null]
-            : wanderer_push_apply($db, $mask, $row['baseUrl'], $row['mapSlug'], $token, $actions);
-        if ($counts['fatal']) {
-            $f = $counts['fatal'];
-            return wanderer_record_failure($db, $row, $f['status'], 'Writing to Wanderer failed: ' . ($f['error'] ?? 'no answer'));
-        }
-        unset($counts['fatal']);
-        $counts['systems'] = count($w['systems']);
-        $counts['connections'] = count($w['conns']);
-        $counts['holes'] = $desired['stats']['holes'];
-        $counts['signatures'] = $desired['stats']['signatures'];
+        $p = wanderer_push_run($db, $row);
+        if (!$p['ok']) return wanderer_record_failure($db, $row, $p['status'], $p['error']) + ['fingerprint' => $p['fingerprint']];
+        $counts = $p['counts'];
         $counts['reason'] = $reason;
         $counts['first'] = $row['firstImportAt'] === null;
         $stored = $counts;
         $stored['lastChange'] = wanderer_last_change($counts, json_decode((string) ($row['lastCounts'] ?? ''), true));
-        $error = $held ? 'Wanderer returned no systems; not changing anything (if the map really is empty, disconnect and link it again)'
-            : ($counts['errors'] ? $counts['errors'] . ' change(s) could not be written; see the server log'
-            : ($sigsHeld ? 'Wanderer did not list ' . $sigsHeld . ' of the signatures it had; not taking them as deleted yet (only once they stay missing for '
-                . WANDERER_HOLD_RUNS . ' checks and ' . (WANDERER_HOLD_SECONDS / 60) . ' minutes)' : ''));
         // pending writes (over the per-run cap) are planned again at once; else the next full check after the interval
         $next = time() + ($counts['pending'] ? WANDERER_PUSH_GAP : 60 * (int) $row['intervalMin']);
         $db->prepare('UPDATE fork_wanderer_maps SET mapName = ?, lastRunAt = UTC_TIMESTAMP(), lastSuccessAt = UTC_TIMESTAMP(), lastError = ?, failures = 0,
                 lastCounts = ?, nextRunAt = ?, firstImportAt = COALESCE(firstImportAt, UTC_TIMESTAMP()), mode = \'push\' WHERE maskID = ?')
-            ->execute([$name, $error, json_encode($stored), wanderer_utc($next), $mask]);
-        return ['ok' => true, 'counts' => $counts, 'fingerprint' => $fingerprint];
+            ->execute([$p['mapName'], $p['problem'], json_encode($stored), wanderer_utc($next), $mask]);
+        return ['ok' => true, 'counts' => $counts, 'fingerprint' => $p['fingerprint']];
     } catch (Throwable $e) {
         wanderer_log('mask ' . $mask . ': push failed: ' . $e->getMessage());
         return wanderer_record_failure($db, $row, 0, 'Internal error while pushing (see the server log)');
     } finally {
         $db->prepare('SELECT RELEASE_LOCK(CONCAT(LEFT(DATABASE(), 40), ".", ?))')->execute([$lock]);
     }
+}
+
+/**
+ * The push itself, for a link the caller holds the lock of and has just read ($row): reads the chain and the map, plans
+ * and writes. Records nothing in fork_wanderer_maps. $opts['both']: a link both ways (wanderer_push_plan). Returns
+ * ['ok' => true, 'counts' => [... 'systems', 'connections', 'holes', 'signatures'], 'fingerprint', 'mapName', 'problem'
+ * (text for the status, '' when none), 'held' (bool: the answer had no systems)] or ['ok' => false, 'status', 'error',
+ * 'fingerprint'].
+ */
+function wanderer_push_run(PDO $db, array $row, array $opts = []) {
+    $mask = (string) $row['maskID'];
+    // before reading the chain: a change made while this run reads is then seen by the next one
+    $fingerprint = wanderer_push_fingerprint($db, $mask);
+    $token = wanderer_unseal($row['token']);
+    if ($token === null || $token === '') {
+        return ['ok' => false, 'status' => 0, 'error' => 'The saved token can\'t be read (the server\'s secret key changed): enter the token again', 'fingerprint' => $fingerprint];
+    }
+    [$sigs, $holes] = wanderer_push_tw_rows($db, $mask);
+    $desired = wanderer_push_desired($sigs, $holes, wanderer_push_hole_types(), time());
+    $snap = wanderer_fetch_snapshot($row['baseUrl'], $row['mapSlug'], $token, time());   // (structures: not needed)
+    if (!$snap['ok']) return ['ok' => false, 'status' => $snap['status'], 'error' => $snap['error'], 'fingerprint' => $fingerprint];
+    $name = $row['mapName'];
+    if ($name === '') $name = wanderer_fetch_name($row['baseUrl'], $row['mapSlug'], $token) ?? $row['mapSlug'];
+    $w = wanderer_push_index($snap['systems'], $snap['signatures']);
+    $actions = wanderer_push_plan($desired, wanderer_push_mapping($db, $mask), $w, time(), $opts);
+    $held = $actions && $actions[0]['op'] === 'hold';
+    $sigsHeld = $actions && $actions[0]['op'] === 'holdsigs' ? (int) $actions[0]['key'] : 0;
+    $counts = $held ? ['created' => 0, 'adopted' => 0, 'updated' => 0, 'removed' => 0, 'dismissed' => 0, 'errors' => 0, 'pending' => 0, 'byKind' => [], 'fatal' => null]
+        : wanderer_push_apply($db, $mask, $row['baseUrl'], $row['mapSlug'], $token, $actions);
+    if ($counts['fatal']) {
+        $f = $counts['fatal'];
+        return ['ok' => false, 'status' => $f['status'], 'error' => 'Writing to Wanderer failed: ' . ($f['error'] ?? 'no answer'), 'fingerprint' => $fingerprint];
+    }
+    unset($counts['fatal']);
+    $counts['systems'] = count($w['systems']);
+    $counts['connections'] = count($w['conns']);
+    $counts['holes'] = $desired['stats']['holes'];
+    $counts['signatures'] = $desired['stats']['signatures'];
+    $problem = $held ? 'Wanderer returned no systems; not changing anything (if the map really is empty, disconnect and link it again)'
+        : ($counts['errors'] ? $counts['errors'] . ' change(s) could not be written; see the server log'
+        : ($sigsHeld ? 'Wanderer did not list ' . $sigsHeld . ' of the signatures it had; not taking them as deleted yet (only once they stay missing for '
+            . WANDERER_HOLD_RUNS . ' checks and ' . (WANDERER_HOLD_SECONDS / 60) . ' minutes)' : ''));
+    return ['ok' => true, 'counts' => $counts, 'fingerprint' => $fingerprint, 'mapName' => $name, 'problem' => $problem, 'held' => $held];
 }

@@ -1,0 +1,229 @@
+<?php
+// Fork-owned: Wanderer sync both ways (wanderer/both.php: push, then import) against the dev database, with the requests
+// answered by a fake Wanderer in memory (the fixture docker/dev/wanderer-fixtures/map.json, written to by
+// docker/dev/wanderer-writes.inc.php, the dev mock's own write code). Covers: the first run sending what Tripwire has
+// and bringing in what Wanderer has, linking what both have without writing either side; no echo (a run after a change
+// on one side writes nothing back to it); Tripwire winning when both change the same thing; removals both ways; W marks
+// only on what the import created; the push and the import each leaving a both-ways link alone. Own test mask; cleans up.
+//   docker compose -f docker-compose.dev.yml exec -T app php wanderer/tests/wanderer_both_sync_test.php
+if (php_sapi_name() !== 'cli') { http_response_code(404); exit(); }
+
+chdir(__DIR__ . '/../..');
+require_once('config.php');
+require_once(__DIR__ . '/../both.php');
+require_once(__DIR__ . '/../../docker/dev/wanderer-writes.inc.php');
+
+$mask = '999990043.0';
+$failures = 0;
+$count = 0;
+function check($name, $actual, $expected) {
+    global $failures, $count;
+    $count++;
+    if ($actual !== $expected) {
+        $failures++;
+        fwrite(STDERR, "FAIL $name\n  expected: " . var_export($expected, true) . "\n  actual:   " . var_export($actual, true) . "\n");
+    }
+}
+function connect() {
+    $db = new PDO('mysql:host=' . getenv('DB_HOST') . ';dbname=' . getenv('DB_NAME') . ';charset=utf8mb4', getenv('DB_USER'), getenv('DB_PASSWORD'));
+    $db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    return $db;
+}
+function cleanup(PDO $db, $mask) {
+    foreach (['wormholes', 'signatures', 'fork_wanderer_pushed', 'fork_wanderer_objects', 'fork_wanderer_maps'] as $t) {
+        try { $db->prepare("DELETE FROM $t WHERE maskID = ?")->execute([$mask]); } catch (Throwable $e) { /* table not there */ }
+    }
+}
+function fixture() {
+    $text = preg_replace_callback('/\{\{now(?:-(\d+)([smhd]))?\}\}/', function ($m) {
+        $mult = ['s' => 1, 'm' => 60, 'h' => 3600, 'd' => 86400][$m[2] ?? 's'];
+        return gmdate('Y-m-d\TH:i:s', time() - (int) ($m[1] ?? 0) * $mult) . '.000000Z';
+    }, file_get_contents(__DIR__ . '/../../docker/dev/wanderer-fixtures/map.json'));
+    return json_decode($text, true);
+}
+function q(PDO $db, $sql, array $args = []) { $s = $db->prepare($sql); $s->execute($args); return $s->fetchAll(PDO::FETCH_ASSOC); }
+function linkRow(PDO $db, $mask) { return q($db, 'SELECT * FROM fork_wanderer_maps WHERE maskID = ?', [$mask])[0]; }
+function wsig(array $F, $sys, $eve) {
+    foreach ($F['signatures'] as $s) if (!$s['deleted'] && $s['solar_system_id'] === $sys && $s['eve_id'] === $eve) return $s;
+    return null;
+}
+function wconn(array $F, $a, $b) {
+    foreach ($F['connections'] as $c) if (($c['solar_system_source'] === $a && $c['solar_system_target'] === $b) || ($c['solar_system_source'] === $b && $c['solar_system_target'] === $a)) return $c;
+    return null;
+}
+function visible(array $F, $id) {
+    foreach ($F['systems'] as $s) if ($s['solar_system_id'] === $id) return $s['visible'];
+    return false;
+}
+
+const HOME = 31002238;   // J115405, the fixture's home
+const J2 = 31000376;     // J160941
+const NEWJ = 31001234;   // not on the Wanderer map yet
+
+// The fake Wanderer: reads as the API answers them, writes through the dev mock's write code; every write is logged
+$F = fixture();
+$apiStatus = 200;
+$noSystems = false;
+$writes = [];
+wanderer_resolver(function ($host) { return ['203.0.113.20']; });
+wanderer_transport(function ($url, $headers, $pin, $method = 'GET', $body = null) use (&$F, &$apiStatus, &$noSystems, &$writes) {
+    if (!in_array('Authorization: Bearer ' . $F['token'], $headers, true)) return [401, '{"error":"Unauthorized (invalid token for map)"}', null];
+    if ($apiStatus !== 200) return [$apiStatus, $apiStatus === 401 ? 'Unauthorized (map subscription not active)' : '{}', null];
+    $path = parse_url($url, PHP_URL_PATH);
+    parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
+    if (!preg_match('~^/api/maps/otherworld-chain/(.+)$~', $path, $m)) return [404, '{}', null];
+    if ($method !== 'GET') {
+        $writes[] = $method . ' ' . $m[1];
+        [$status, $answer] = wm_write($F, $method, $m[1], $query, $body === null ? null : json_decode($body, true));
+        return [$status, $answer === null ? '' : json_encode($answer), null];
+    }
+    $visible = array_values(array_filter($F['systems'], function ($s) { return $s['visible']; }));
+    $on = array_column($visible, 'solar_system_id');
+    if ($m[1] === 'systems') return [200, json_encode(['data' => $noSystems ? ['systems' => [], 'connections' => []] : ['systems' => $visible, 'connections' => $F['connections']]]), null];
+    if ($m[1] === 'signatures') return [200, json_encode(['data' => array_values(array_filter($F['signatures'], function ($s) use ($on) { return !$s['deleted'] && in_array($s['solar_system_id'], $on, true); }))]), null];
+    if ($m[1] === 'export') return [200, json_encode(['data' => ['map' => $F['map']]]), null];
+    return [404, '{}', null];
+});
+$logged = [];
+wanderer_log_sink(function ($m) use (&$logged) { $logged[] = $m; });
+
+function sigRows(PDO $db, $mask) { return q($db, 'SELECT id, signatureID, systemID, type, name, modifiedTime FROM signatures WHERE maskID = ? ORDER BY id', [$mask]); }
+function twSig(PDO $db, $mask, $sid) { return q($db, 'SELECT * FROM signatures WHERE maskID = ? AND signatureID = ?', [$mask, $sid])[0] ?? null; }
+function setW(array &$F, $eve, array $values) {
+    foreach ($F['signatures'] as &$s) if ($s['eve_id'] === $eve) { foreach ($values as $k => $v) $s[$k] = $v; }
+    unset($s);
+}
+function setConn(array &$F, $a, $b, array $values) {
+    foreach ($F['connections'] as &$c) if (($c['solar_system_source'] === $a && $c['solar_system_target'] === $b) || ($c['solar_system_source'] === $b && $c['solar_system_target'] === $a)) { foreach ($values as $k => $v) $c[$k] = $v; }
+    unset($c);
+}
+function both(PDO $db, $mask, $reason = 'interval') {
+    // the worker's run, with "now" a bit later each time (the import keeps what went missing for a while)
+    return wanderer_both_mask($db, linkRow($db, $mask), $reason);
+}
+
+$db = connect();
+wanderer_ensure_schema($db);
+cleanup($db, $mask);
+try {
+    // The mask's chain: HOME -> J2 (D383, on the Wanderer map already), J2 -> NEWJ (H296, not on it) and a data site
+    $ins = $db->prepare('INSERT INTO signatures (signatureID, systemID, type, name, lifeTime, lifeLeft, lifeLength, createdByID, createdByName, modifiedByID, modifiedByName, modifiedTime, maskID)
+        VALUES (?, ?, ?, ?, NOW(), NOW() + INTERVAL 1 DAY, 86400, 990201, "Scout", 990201, "Scout", NOW() - INTERVAL 1 MINUTE, ?)');
+    $sig = function ($sid, $sys, $type = 'wormhole', $name = null) use ($ins, $db, $mask) { $ins->execute([$sid, $sys, $type, $name, $mask]); return (int) $db->lastInsertId(); };
+    $hole = function ($a, $b, $type, $parent, $mass = 'stable') use ($db, $mask) {
+        $db->prepare('INSERT INTO wormholes (initialID, secondaryID, type, parent, life, mass, maskID) VALUES (?, ?, ?, ?, "stable", ?, ?)')->execute([$a, $b, $type, $parent, $mass, $mask]);
+        return (int) $db->lastInsertId();
+    };
+    $h1 = $hole($sig('abc123', HOME, 'wormhole', 'A'), $sig('xyz789', J2), 'D383', 'initial');
+    $pqr = $sig('pqr111', J2);
+    $stu = $sig('stu222', NEWJ);
+    $h2 = $hole($pqr, $stu, 'H296', 'secondary');
+    $site = $sig('mno777', HOME, 'data', 'Unsecured Frontier Enclave Relay');
+    $own = sigRows($db, $mask);
+
+    $db->prepare('INSERT INTO fork_wanderer_maps (maskID, baseUrl, mapSlug, direction, token, tokenHint, intervalMin, enabled, live, updatedAt) VALUES (?, ?, ?, "both", ?, ?, 2, 1, 0, UTC_TIMESTAMP())')
+        ->execute([$mask, 'https://wanderer.test', 'otherworld-chain', wanderer_seal($F['token']), '1234']);
+    check('the link goes both ways', wanderer_direction(linkRow($db, $mask)), 'both');
+    check('the import alone leaves it', wanderer_sync_mask($db, linkRow($db, $mask))['busy'] ?? false, true);
+    check('the push alone leaves it', wanderer_push_mask($db, linkRow($db, $mask))['busy'] ?? false, true);
+
+    // ---- first run: Tripwire's chain goes out, then Wanderer's map comes in ----
+    $abcBefore = wsig($F, HOME, 'ABC-123');
+    $r = both($db, $mask, 'requested');
+    check('first run ok', [$r['ok'], $r['counts']['errors'], $r['push']['errors']], [true, 0, 0]);
+    check('sent: the new system, connection and its 2 signatures, the site; linked: 2 systems, the connection, its 2 signatures',
+        [$r['push']['created'], $r['push']['adopted'], $r['push']['updated']], [5, 5, 0]);
+    check('writes: one batch for systems and connections, one per new signature', $writes, ['POST systems', 'POST signatures', 'POST signatures', 'POST signatures']);
+    check('what both had is linked, not written: the Wanderer signature as it was', wsig($F, HOME, 'ABC-123'), $abcBefore);
+    check('the new hole is on the map', [wconn($F, J2, NEWJ)['wormhole_type'] ?? null, visible($F, NEWJ)], ['H296', true]);
+    check("Wanderer's own holes and signatures came in", [twSig($db, $mask, 'ghi789')['name'] ?? null, twSig($db, $mask, 'def456') !== null, twSig($db, $mask, 'low111') !== null],
+        ['Unsecured Perimeter Information Center', true, true]);
+    check("Tripwire's own rows untouched", array_values(array_filter(sigRows($db, $mask), function ($s) use ($own) { return in_array((int) $s['id'], array_map('intval', array_column($own, 'id')), true); })), $own);
+    $sent = (int) q($db, 'SELECT COUNT(*) n FROM fork_wanderer_objects WHERE maskID = ? AND origin = "created"', [$mask])[0]['n'];
+    check('imported: only what Tripwire lacked', $sent > 0 && $sent === $r['counts']['created'], true);
+    $marks = wanderer_marks($db, $mask);
+    $marked = array_map('intval', array_keys((array) ($marks['s'] ?? [])));
+    check('W marks: what came in, never what was linked or sent', [in_array((int) twSig($db, $mask, 'ghi789')['id'], $marked, true), in_array((int) twSig($db, $mask, 'abc123')['id'], $marked, true),
+        in_array($site, $marked, true)], [true, false, false]);
+
+    // ---- nothing changed: no writes on either side, also not on the run after ----
+    for ($i = 0; $i < 2; $i++) {
+        $writes = [];
+        $tw = sigRows($db, $mask);
+        $r = both($db, $mask);
+        check("run $i after: nothing written to Wanderer", $writes, []);
+        check("run $i after: nothing written to Tripwire", [$r['counts']['created'], $r['counts']['updated'], $r['counts']['removed'], sigRows($db, $mask) === $tw], [0, 0, 0, true]);
+    }
+
+    // ---- a change in Wanderer comes in and doesn't go back ----
+    setW($F, 'GHI-789', ['name' => 'Renamed in Wanderer']);
+    setConn($F, HOME, J2, ['mass_status' => 1]);
+    $writes = [];
+    $r = both($db, $mask, 'event');
+    check('Wanderer edits come in', [twSig($db, $mask, 'ghi789')['name'], q($db, 'SELECT mass FROM wormholes WHERE id = ?', [$h1])[0]['mass']], ['Renamed in Wanderer', 'destab']);
+    check('and nothing goes out that run', $writes, []);
+    $writes = [];
+    $tw = sigRows($db, $mask);
+    $r = both($db, $mask);
+    check('nor on the next: no echo', [$writes, $r['counts']['updated'], $r['push']['updated']], [[], 0, 0]);
+
+    // ---- a change in Tripwire goes out and doesn't come back ----
+    $db->prepare('UPDATE wormholes SET mass = "critical" WHERE id = ?')->execute([$h2]);
+    $writes = [];
+    $r = both($db, $mask, 'change');
+    check('Tripwire edits go out', [$writes, wconn($F, J2, NEWJ)['mass_status']], [['POST systems'], 2]);
+    check('and nothing comes back', [$r['counts']['updated'], $r['counts']['created']], [0, 0]);
+    $writes = [];
+    $r = both($db, $mask);
+    check('nor on the next run', [$writes, $r['counts']['updated'], $r['push']['updated']], [[], 0, 0]);
+
+    // ---- both change the same thing: Tripwire wins, on both sides ----
+    $db->prepare('UPDATE wormholes SET mass = "critical" WHERE id = ?')->execute([$h1]);
+    setConn($F, HOME, J2, ['mass_status' => 0]);
+    $r = both($db, $mask, 'change');
+    check('a tie: Tripwire wins', [wconn($F, HOME, J2)['mass_status'], q($db, 'SELECT mass FROM wormholes WHERE id = ?', [$h1])[0]['mass']], [2, 'critical']);
+    $db->prepare('UPDATE signatures SET name = ? WHERE id = ?')->execute(['Named in Tripwire', twSig($db, $mask, 'ghi789')['id']]);
+    setW($F, 'GHI-789', ['name' => 'Named in Wanderer']);
+    both($db, $mask, 'change');
+    check('also for what came from Wanderer', [wsig($F, HOME, 'GHI-789')['name'], twSig($db, $mask, 'ghi789')['name']], ['Named in Tripwire', 'Named in Tripwire']);
+    $writes = [];
+    $r = both($db, $mask);
+    check('and then quiet', [$writes, $r['counts']['updated'], $r['push']['updated']], [[], 0, 0]);
+
+    // ---- removals both ways ----
+    // removed in Wanderer: gone from Tripwire, not sent back
+    setW($F, 'JKL-012', ['deleted' => true]);
+    $writes = [];
+    for ($i = 0; $i < 2; $i++) both($db, $mask);
+    check('removed in Wanderer: removed in Tripwire, not sent back', [twSig($db, $mask, 'jkl012'), $writes, wsig($F, HOME, 'JKL-012')], [null, [], null]);
+    // removed in Tripwire: gone from Wanderer, not brought back (also what came from Wanderer: a site, a hole Tripwire sent)
+    $db->prepare('DELETE FROM signatures WHERE id = ?')->execute([twSig($db, $mask, 'ghi789')['id']]);
+    $db->prepare('DELETE FROM wormholes WHERE id = ?')->execute([$h2]);
+    $db->prepare('DELETE FROM signatures WHERE id IN (?, ?)')->execute([$pqr, $stu]);
+    $r = both($db, $mask, 'change');
+    check('removed in Tripwire: removed from Wanderer', [wsig($F, HOME, 'GHI-789'), wconn($F, J2, NEWJ), visible($F, NEWJ)], [null, null, false]);
+    for ($i = 0; $i < 2; $i++) $r = both($db, $mask);
+    check('and not brought back', [twSig($db, $mask, 'ghi789'), twSig($db, $mask, 'pqr111'), $r['counts']['created']], [null, null, 0]);
+    check('no problem shown', linkRow($db, $mask)['lastError'], '');
+
+    // ---- the status keeps both halves ----
+    $counts = json_decode(linkRow($db, $mask)['lastCounts'], true);
+    check('the status has the push counts', [isset($counts['push']['holes']), array_key_exists('lastChange', $counts['push'])], [true, true]);
+
+    // ---- Wanderer refuses: the run fails before anything is written to Tripwire ----
+    $apiStatus = 401;
+    $r = both($db, $mask);
+    $link = linkRow($db, $mask);
+    check('refused: failed, backing off', [$r['ok'], (int) $link['failures'], strpos($link['lastError'], 'Sending to Wanderer: ') === 0], [false, 1, true]);
+    $apiStatus = 200;
+    check('back: ok again', [both($db, $mask)['ok'], (int) linkRow($db, $mask)['failures']], [true, 0]);
+
+    $db->prepare('UPDATE fork_wanderer_maps SET direction = "pull" WHERE maskID = ?')->execute([$mask]);
+    check('switched to import: no both-ways run', wanderer_both_mask($db, linkRow($db, $mask))['busy'] ?? false, true);
+} finally {
+    cleanup($db, $mask);
+    wanderer_transport(null, true);
+}
+
+echo ($failures ? "FAILED $failures of $count" : "OK: $count checks") . "\n";
+exit($failures ? 1 : 0);

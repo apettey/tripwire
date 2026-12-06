@@ -62,8 +62,10 @@ function wanderer_backoff($failures, $intervalMin) {
 /**
  * One run for a mask (row of fork_wanderer_maps). Returns ['ok' => bool, 'counts' => [...] | 'error' => text].
  * Two runs for one mask never overlap (a MySQL named lock), also with several workers on one database.
+ * $push: a link both ways (wanderer/both.php), whose push half just ran: its result (wanderer_push_run) is stored with
+ * this run's counts (lastCounts.push) and its problem shown when the import has none.
  */
-function wanderer_sync_mask(PDO $db, array $row, $reason = 'interval') {
+function wanderer_sync_mask(PDO $db, array $row, $reason = 'interval', ?array $push = null) {
     $mask = (string) $row['maskID'];
     $lock = 'wanderer.' . $mask;
     $got = $db->prepare('SELECT GET_LOCK(CONCAT(LEFT(DATABASE(), 40), ".", ?), 0)');
@@ -73,7 +75,8 @@ function wanderer_sync_mask(PDO $db, array $row, $reason = 'interval') {
         // The link as it is now (Mask Admin may have disconnected or changed it while this run waited): a run never
         // writes mappings for a link that is gone or now points at another map
         $fresh = wanderer_map_row($db, $mask);
-        if (!$fresh || !(int) $fresh['enabled'] || $fresh['baseUrl'] !== $row['baseUrl'] || $fresh['mapSlug'] !== $row['mapSlug'] || wanderer_direction($fresh) !== 'pull') {
+        if (!$fresh || !(int) $fresh['enabled'] || $fresh['baseUrl'] !== $row['baseUrl'] || $fresh['mapSlug'] !== $row['mapSlug']
+            || wanderer_direction($fresh) !== ($push === null ? 'pull' : 'both')) {
             return ['ok' => false, 'error' => 'the link changed', 'busy' => true];
         }
         $row = $fresh;
@@ -97,13 +100,17 @@ function wanderer_sync_mask(PDO $db, array $row, $reason = 'interval') {
         }
         $tw = wanderer_tw_state($db, $mask, $mapping, !empty($row['plannedAt']) ? strtotime($row['plannedAt'] . ' UTC') : null);
         // Save and Sync now never approve held removals: only Mask Admin's "Remove them now" (removeHeld) does
-        $actions = wanderer_plan($model, $mapping, $tw, ['approve' => $approve]);
+        $actions = wanderer_plan($model, $mapping, $tw, ['approve' => $approve, 'both' => $push !== null]);
         $quiet = $row['firstImportAt'] === null;
         $counts = wanderer_apply($db, $mask, $actions, $quiet, $name);
-        // what Wanderer still lists doesn't expire in Tripwire meanwhile (not on a snapshot without systems: nothing listed)
+        // what Wanderer still lists doesn't expire in Tripwire meanwhile (not on a snapshot without systems: nothing listed).
+        // Both ways, only what came from Wanderer: what Tripwire had (and sent) expires in Tripwire as usual, and the push
+        // then removes it from Wanderer (kept alive because Wanderer lists it, it would never expire on either side)
         $present = [];
         foreach (['holes' => 'hole', 'whsigs' => 'whsig', 'sigs' => 'sig'] as $list => $kind) foreach ($model[$list] as $key => $o) $present[$kind . ':' . $key] = true;
-        $counts['keptAlive'] = wanderer_keep_alive($db, $mask, wanderer_mapping($db, $mask), $present);
+        $alive = wanderer_mapping($db, $mask);
+        if ($push !== null) $alive = array_filter($alive, function ($m) { return $m['origin'] === 'created'; });
+        $counts['keptAlive'] = wanderer_keep_alive($db, $mask, $alive, $present);
         wanderer_record_expiry($db, $mask, wanderer_mapping($db, $mask), $present);
         $counts['systems'] = $model['stats']['systems'];
         $counts['connections'] = $model['stats']['connections'];
@@ -113,15 +120,22 @@ function wanderer_sync_mask(PDO $db, array $row, $reason = 'interval') {
         $counts['reason'] = $reason;
         $counts['first'] = $quiet;
         // Stored: this run's counts, and 'lastChange': those of the last run that changed something (this one, or kept)
+        $previous = json_decode((string) ($row['lastCounts'] ?? ''), true);
+        if ($push !== null) {
+            $pc = $push['counts'];
+            $pc['lastChange'] = wanderer_last_change($pc, is_array($previous['push'] ?? null) ? $previous['push'] : null);
+            $counts['push'] = $pc;
+        }
         $stored = $counts;
-        $stored['lastChange'] = wanderer_last_change($counts, json_decode((string) ($row['lastCounts'] ?? ''), true));
+        $stored['lastChange'] = wanderer_last_change($counts, $previous);
         // a snapshot without systems plans nothing (only the hold): the audit log is read from the last run that planned
         $planned = ($counts['held']['why'] ?? '') !== 'empty';
         $next = time() + 60 * (int) $row['intervalMin'];
         $db->prepare('UPDATE fork_wanderer_maps SET mapName = ?, lastRunAt = UTC_TIMESTAMP(), lastSuccessAt = UTC_TIMESTAMP(), lastError = ?, failures = 0,
                 lastCounts = ?, nextRunAt = ?, firstImportAt = COALESCE(firstImportAt, UTC_TIMESTAMP()), homeSystemID = ?, unconnected = ?,
                 removeHeld = IF(removeHeld <=> ?, NULL, removeHeld), plannedAt = IF(?, UTC_TIMESTAMP(), plannedAt) WHERE maskID = ?')
-            ->execute([$name, $counts['errors'] ? $counts['errors'] . ' change(s) could not be written; see the server log' : (($counts['held']['why'] ?? '') === 'empty' ? wanderer_held_text($counts['held']) : ''), json_encode($stored), wanderer_utc($next),
+            ->execute([$name, $counts['errors'] ? $counts['errors'] . ' change(s) could not be written; see the server log' : (($counts['held']['why'] ?? '') === 'empty' ? wanderer_held_text($counts['held'])
+                : ($push !== null && $push['problem'] !== '' ? 'Sending to Wanderer: ' . $push['problem'] : '')), json_encode($stored), wanderer_utc($next),
                 (int) $model['stats']['homeSystemID'], (int) $model['stats']['unconnected'], $approve ?: null, $planned ? 1 : 0, $mask]);
         return ['ok' => true, 'counts' => $counts];
     } catch (Throwable $e) {

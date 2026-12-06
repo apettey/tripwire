@@ -1,0 +1,53 @@
+# Wanderer sync both ways
+
+**Date:** 2026-12-06
+
+## Description
+
+A mask's Wanderer link can now go both ways: Mask Admin > Wanderer > Direction "Both ways". Tripwire's holes and
+signatures go to the Wanderer map within seconds of a change, and what Wanderer users add or change comes into Tripwire
+(live with Wanderer's event stream, or at the poll interval). Corps where some pilots scan in Tripwire and others map
+in Wanderer get one chain instead of two half chains. When both sides change the same thing, Tripwire's value wins.
+
+## Before / After
+
+| Before | After |
+| --- | --- |
+| ![before](before.png) | ![after](after.png) |
+
+Before: one direction at a time (here Tripwire -> Wanderer). After: "Both ways", with what came in ("Last changes",
+"On the Wanderer map") and what went out ("Sent to Wanderer", "From Tripwire"); what both sides had is "linked".
+Taken on the dev stack against the fake Wanderer.
+
+## Settings
+
+No per-user toggle, because this is a mask-wide link a mask admin sets up (and pauses or disconnects) in Mask Admin >
+Wanderer; nothing changes for anyone until an admin picks the new direction. Links saved before keep their direction.
+
+## Tip
+
+No new tip: the existing Mask Admin > Wanderer tip leads to the same page, where "Both ways" is the third Direction.
+
+## Change
+
+- `fork_wanderer_maps.direction` takes `both` (no schema change: `varchar(4)`).
+- `wanderer/both.php`: one run both ways under the mask's lock: the push (`wanderer_push_run`, split out of
+  `wanderer_push_mask`), then the import (`wanderer_sync_mask` with the push's result, stored as `lastCounts.push`).
+  Push first, so Tripwire wins a tie.
+- No echo: `wanderer_push_plan(..., ['both' => true])` links what Wanderer has (`link`, no write) and writes no field
+  Wanderer already has (`rebase`, any direction); `wanderer_plan(..., ['both' => true])` links what Tripwire has without
+  writing (`adopt` with `link`) and writes no field Tripwire already has (`wanderer_both_fields`, `rebase`).
+- Both ways, only what came from Wanderer is kept alive in Tripwire while Wanderer lists it: Tripwire's own holes expire
+  as usual and the push then removes them (kept alive because Wanderer lists what Tripwire sent, they would never expire).
+- W marks only on what came from Wanderer.
+- `wanderer_sync.worker.php`: a both-ways link runs on Wanderer events, on a change of the mask's chain and at the
+  interval; the heartbeat counts both-ways links.
+- `public/wanderer.php` saves `both`; held removals and "Remove what the sync created" work as for an import link.
+- `app/js/fork/wanderer-sync.js` / `.css`: the third Direction, the both-ways form words, status rows "Sent to Wanderer"
+  / "From Tripwire", "linked" counts; usage action `connected_both` (feature catalog).
+- Tests: both-ways checks in `wanderer/tests/wanderer_model_test.php` and `wanderer_push_model_test.php`, the new
+  `wanderer/tests/wanderer_both_sync_test.php` (dev database: first run, no echo either way, a tie, removals both ways,
+  W marks, a refused token), mocha.
+- Checked on the dev stack: switching the dev mask to "Both ways" linked the 6 objects both had without a write and
+  brought in 9 from Wanderer; renaming a site in Wanderer came into Tripwire and setting a hole critical in Tripwire went
+  to the map, each within seconds, and the run after wrote nothing on either side.

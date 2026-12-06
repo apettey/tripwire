@@ -4,8 +4,8 @@
 //	Author: 	Tripwire fork
 //
 //	Purpose:	Mask Admin > Wanderer (see docker/README.md#wanderer-map-sync): link the session's mask to a Wanderer
-//				map, which wanderer_sync.worker.php then keeps in step, one way: Wanderer -> Tripwire (direction
-//				'pull', import) or Tripwire -> Wanderer (direction 'push', export). Mask admins
+//				map, which wanderer_sync.worker.php then keeps in step: Wanderer -> Tripwire (direction 'pull', import),
+//				Tripwire -> Wanderer (direction 'push', export) or both ways ('both': push, then import). Mask admins
 //				only (maskadmin_is_admin); the mask is always the session's mask. The Map API token is write-only: it
 //				is stored encrypted and never sent back (only "ends ...abcd").
 //
@@ -13,7 +13,7 @@
 //				POST JSON {mode, ...}          -> save {baseUrl, mapSlug, token?, direction, intervalMin, enabled, live},
 //				                                  test {baseUrl, mapSlug, token?} (the only request that calls Wanderer;
 //				                                  read-only), sync-now, remove-held {count} (approve held removals),
-//				                                  disconnect {remove: bool; import links only: a push link's data
+//				                                  disconnect {remove: bool; not for a push link: a push link's data
 //				                                  on the Wanderer map stays}
 //				POSTs need the X-CSRF-Token header (token from mode=get, per session), X-Requested-With:
 //				XMLHttpRequest, Content-Type: application/json and, if the browser sends Origin, this host.
@@ -163,7 +163,7 @@ try {
 			->execute(array($mask, $check['base'], $slug, $direction, $sealed, $hint, $interval, $enabled, $live, mb_substr($characterName, 0, 100), mb_substr($characterName, 0, 100), $enabled));
 		if ($locked) wanderer_unlock($mysql, $mask);
 		maskadmin_audit($mysql, $mask, $actor, 'wanderer', 0, '', ($row ? ($sameMap ? 'changed the link to ' : 'linked another map: ') : 'linked ') . preg_replace('~^https://~', '', $check['base']) . '/' . $slug
-			. ($direction === 'push' ? ' (Tripwire -> Wanderer)' : ' (Wanderer -> Tripwire)') . ($enabled ? '' : ', paused'));
+			. ($direction === 'push' ? ' (Tripwire -> Wanderer)' : ($direction === 'both' ? ' (both ways)' : ' (Wanderer -> Tripwire)')) . ($enabled ? '' : ', paused'));
 		wanderer_answer($mysql, $mask, $csrf, array('saved' => true));
 		exit();
 	}

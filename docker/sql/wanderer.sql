@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS `fork_wanderer_maps` (
       `maskID` decimal(12,1) NOT NULL,
       `baseUrl` varchar(255) NOT NULL,
       `mapSlug` varchar(100) NOT NULL,
-      `direction` varchar(4) NOT NULL DEFAULT 'pull',
+      `direction` varchar(4) NOT NULL DEFAULT 'pull',   -- pull (Wanderer -> Tripwire), push (Tripwire -> Wanderer), both
       `token` text NOT NULL,
       `tokenHint` varchar(8) NOT NULL DEFAULT '',
       `intervalMin` tinyint unsigned NOT NULL DEFAULT 2,

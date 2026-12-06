@@ -415,6 +415,39 @@ function wanderer_changed(?array $old, array $new) {
     return $out;
 }
 
+/**
+ * (both ways) The changed fields of a mapped object that Tripwire doesn't have yet: those it has as Wanderer now does are
+ * left out. $row: the mapping (ids: hole, side A, side B / the signature), $tw: wanderer_plan's.
+ */
+function wanderer_both_fields($kind, array $row, array $obj, array $fields, array $tw) {
+    $st = $obj['state'];
+    $ids = $row['ids'];
+    $drop = [];
+    $same = function ($a, $b) { return strtolower(trim((string) $a)) === strtolower(trim((string) $b)); };
+    if ($kind === 'hole' || $kind === 'whsig') {
+        $h = $tw['holes'][(int) ($ids[0] ?? 0)] ?? null;
+        if (!$h) return $fields;
+        $sa = $tw['sigs'][(int) ($ids[1] ?? 0)] ?? null;
+        $sb = $tw['sigs'][(int) ($ids[2] ?? 0)] ?? null;
+        if (($st['mass'] ?? null) === $h['mass']) $drop[] = 'mass';
+        if (($st['life'] ?? null) === $h['life']) array_push($drop, 'life', 'eol', 'timeStatus', 'lifeLength');
+        if (wanderer_blank_type($st['type'] ?? null) || $same($st['type'], $h['type'])) array_push($drop, 'type', 'parent');
+        $sigA = $kind === 'whsig' ? ($st['sig'] ?? null) : ($st['sigA'] ?? null);
+        if ($sigA === null || ($sa && $same($sa['signatureID'], $sigA))) $drop[] = $kind === 'whsig' ? 'sig' : 'sigA';
+        if ($kind === 'hole' && (($st['sigB'] ?? null) === null || ($sb && $same($sb['signatureID'], $st['sigB'])))) $drop[] = 'sigB';
+        if ($kind === 'whsig' && $sb && (int) $sb['systemID'] === (int) ($st['dest'] ?? -1)) $drop[] = 'dest';
+    } elseif ($kind === 'sig') {
+        $s = $tw['sigs'][(int) ($ids[0] ?? 0)] ?? null;
+        if (!$s) return $fields;
+        if ($same($s['signatureID'], $st['sig'] ?? '')) $drop[] = 'sig';
+        if (($st['type'] ?? null) === $s['type']) $drop[] = 'type';
+        if ((string) ($s['name'] ?? '') === (string) ($st['name'] ?? '')) $drop[] = 'name';
+    } else {
+        return $fields;
+    }
+    return array_values(array_diff($fields, $drop));
+}
+
 /** A signature ID that says nothing yet (Tripwire's blanks) */
 function wanderer_blank_sig($sig) {
     return $sig === null || $sig === '' || $sig === '???';
@@ -439,6 +472,11 @@ function wanderer_blank_type($type) {
  * them now): held removals go now when there are no more than that. $opts['now']: unix time (tests).
  * A 'hold' action: ['op' => 'hold', 'key' => 'empty' | 'share' | 'sigs', 'count' => objects held, 'releaseAt' => unix
  * time they go on their own (null for 'empty')].
+ * $opts['both'] (a link both ways, wanderer/both.php): a field Tripwire has already as Wanderer now does is not written,
+ * and an update with nothing left only takes Wanderer's state as the sync's ('rebase'): what the push just sent comes
+ * back from Wanderer as a change, and must not be written again (or, for a hole's life, rewritten from Wanderer's coarser
+ * time_status). A hole whose life is the same on both sides keeps Tripwire's life left (Wanderer's step-downs are not
+ * taken), so the two never fight over it.
  */
 function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []) {
     $now = (int) ($opts['now'] ?? time());
@@ -532,6 +570,10 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
         }
         if ($row) {
             $fields = wanderer_changed($row['state'], $obj['state']);
+            if ($fields && !empty($opts['both'])) {
+                $fields = wanderer_both_fields($kind, $row, $obj, $fields, $tw);
+                if (!$fields) { $actions[] = ['op' => 'rebase', 'kind' => $kind, 'key' => $obj['key'], 'row' => $row, 'obj' => $obj]; continue; }
+            }
             if ($fields) {
                 $action = ['op' => 'update', 'kind' => $kind, 'key' => $obj['key'], 'row' => $row, 'obj' => $obj, 'fields' => $fields];
                 // A side that gets a signature ID a Tripwire user already scanned there as a plain signature: take that
@@ -601,6 +643,8 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
         }
         $action = $target ? ['op' => 'adopt', 'kind' => $kind, 'key' => $obj['key'], 'obj' => $obj, 'target' => $target]
             : ['op' => 'create', 'kind' => $kind, 'key' => $obj['key'], 'obj' => $obj];
+        // both ways: a hole or signature Tripwire has already is linked as it is (Tripwire's wins; the push sends it)
+        if ($target && !empty($opts['both']) && $kind !== 'structure') $action['link'] = true;
         if ($back) { $action['quiet'] = true; $action['origin'] = $back['origin']; }
         $actions[] = $action;
     }
@@ -648,7 +692,7 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
     }
     // Deletes last: a signature that becomes part of a hole is taken over (adopt) before its old mapping is looked at
     usort($actions, function ($x, $y) {
-        $order = ['forget' => 0, 'dismiss' => 0, 'seen' => 0, 'miss' => 0, 'hold' => 0, 'adopt' => 1, 'update' => 2, 'create' => 3, 'delete' => 4];
+        $order = ['forget' => 0, 'dismiss' => 0, 'seen' => 0, 'miss' => 0, 'hold' => 0, 'rebase' => 0, 'adopt' => 1, 'update' => 2, 'create' => 3, 'delete' => 4];
         return $order[$x['op']] - $order[$y['op']];
     });
     return $actions;
