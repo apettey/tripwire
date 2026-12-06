@@ -4,9 +4,7 @@
       "pr": 208,
       "date": "2026-12-06",
       "title": "Wanderer sync both ways",
-      "description": "Some of your pilots scan in Tripwire and others map in Wanderer? A mask admin can now set the Wanderer link to go both ways: Mask Admin > Wanderer > Direction > Both ways. Holes and signatures you add or change in Tripwire appear on the Wanderer map within seconds, and what Wanderer users add or change comes into Tripwire. You get one chain instead of two half chains.
-
-When both sides change the same thing, Tripwire's value wins. A hole you close or delete in Tripwire removes its connection and signatures from the Wanderer map; the systems stay. Links saved before keep their direction.",
+      "description": "Some of your pilots scan in Tripwire and others map in Wanderer? A mask admin can now set the Wanderer link to go both ways: Mask Admin > Wanderer > Direction > Both ways. Holes and signatures you add or change in Tripwire appear on the Wanderer map within seconds, and what Wanderer users add or change comes into Tripwire. You get one chain instead of two half chains.\n\nWhen both sides change the same thing, Tripwire's value wins. A hole you close or delete in Tripwire removes its connection and signatures from the Wanderer map; the systems stay. Links saved before keep their direction.",
       "images": [
         { "src": "whats-new/img/pr-208-wanderer-both.png", "caption": "Mask Admin > Wanderer: Both ways, with what came in and what went out" }
       ]
