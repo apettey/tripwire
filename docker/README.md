@@ -1095,8 +1095,8 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   the top left of Wanderer's 130 x 34 box; `update_existing: false`, so a system a Wanderer user added meanwhile stays
   where they put it); Wanderer's `GET /systems` answers every system's position, so nothing lands on a box already on the
   map (20 px clear). The mask's chain is laid out like Tripwire's chain map, left to right: the group of connections with
-  the mask's home system (Mask Admin > Discord's home, also while it has no connection; else the system marked Home in
-  Wanderer, the lowest id of several) is a tree from home, one
+  the mask's home system (Mask Admin > Discord's home when it is in the chain or on the map, else the system marked Home
+  in Wanderer, the lowest id of several; home also while it has no connection) is a tree from home, one
   column (210 px) per jump, one row (75 px, Wanderer's own spacing) per branch, children in system id order; other groups
   go to the side (right of home's group, one under the other; without a home the biggest group goes first, where it
   fits). A system added to a group with more than one system on the map goes next to the system it hangs from (the

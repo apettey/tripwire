@@ -451,6 +451,11 @@ check('layout: no home: the biggest group first, from its lowest system, as a bl
     [$nh[HOME], $nh[L1], $nh[S1]], [[630, 75], [840, 75], [1470, 75]]);
 $mk = $lw; $mk['home'] = HOME;
 check('layout: the system marked Home in Wanderer is home when the mask has none', $posOf(wanderer_push_layout(wanderer_push_plan($ld, [], $mk), $ld, [], $mk, 0)), $lp);
+check('layout: and when the home of the mask is neither in the chain nor on the map', $posOf(wanderer_push_layout(wanderer_push_plan($ld, [], $mk), $ld, [], $mk, 31009999)), $lp);
+$afterMk = $after; $afterMk['home'] = HOME;
+$leftMk = []; foreach (wanderer_push_layout(wanderer_push_plan($left, $amap, $afterMk), $left, $amap, $afterMk, 0) as $a) if ($a['op'] === 'move' || $a['op'] === 'place') $leftMk[(int) $a['key']] = $a['state']['r'] ?? null;
+ksort($leftMk);
+check('layout: the Home mark stays home without a connection too: the group that left is laid out again at once', $leftMk, [L1 => L1, L2 => L1, L3 => L1]);
 
 // ---- Review round 1 (layout) ----
 // Several systems marked Home: the lowest id, whatever order Wanderer answers in

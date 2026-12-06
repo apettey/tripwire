@@ -11,8 +11,8 @@
 //
 // The layout, by the mask's chain (Tripwire's connections the push keeps, and the wormhole connections that stay on the
 // map, grouped into connected groups):
-//   - the group with the mask's home system (Mask Admin > Discord's home, home also while it has no connection; else the
-//     system marked Home in Wanderer) is a
+//   - the group with the mask's home system (Mask Admin > Discord's home when it is in the chain or on the map, else the
+//     system marked Home in Wanderer; home also while it has no connection) is a
 //     tree from home, left to right: each jump from home one column (WANDERER_LAYOUT_COL apart), each branch its own rows
 //     (WANDERER_LAYOUT_ROW apart; a parent on the row of its first child), children in system id order;
 //   - other groups the same from their own root, to the side: right of the home group, one under the other;
@@ -91,7 +91,8 @@ function wanderer_layout_tree(array $adj, array $members, $root) {
 /**
  * Positions for the plan's new systems, and moves of systems the push placed before. $actions: wanderer_push_plan()'s;
  * $desired: wanderer_push_desired(); $mapping, $w: as wanderer_push_plan's ($w['pos'], $w['home']: wanderer_push_index);
- * $homeID: the mask's home system (0: none; then the system marked Home on the map, if it is in the chain); $opts:
+ * $homeID: the mask's home system (0, or neither in the chain nor on the map: the system marked Home on the map, if it
+ * is in the chain or on it); $opts:
  * wanderer_push_plan's ('protect': connections that stay on the map; 'gone'). A system the plan lets go of or removes
  * this run ('forget' / 'miss' / 'delete' sys) is left where it is, without a record.
  * Returns $actions with:
@@ -129,9 +130,11 @@ function wanderer_push_layout(array $actions, array $desired, array $mapping, ar
     // new systems that stand on signatures only (no connection: not in a group) start a group of their own
     foreach ($create as $id => $_) if (!isset($adj[$id])) $adj[$id] = [];
     if (!$adj) return $actions;
-    // (the mask's home stays home while it has no connection: a group that left its chain is still known as such)
+    // Home: the mask's, when it is in the chain or on the map; else the system marked Home on the map. Either stays home
+    // while it has no connection (on the map), so a group that left its chain is still known as such
+    $isHere = function ($id) use ($adj, $w) { return $id && (isset($adj[$id]) || isset($w['systems'][$id])); };
     $home = (int) $homeID;
-    if (!$home) $home = isset($adj[(int) ($w['home'] ?? 0)]) ? (int) $w['home'] : 0;
+    if (!$isHere($home)) $home = $isHere((int) ($w['home'] ?? 0)) ? (int) $w['home'] : $home;
     // systems the plan lets go of or removes this run: not the push's to place any more
     $letGo = [];
     foreach ($actions as $a) if ($a['kind'] === 'sys' && in_array($a['op'], ['forget', 'miss', 'delete'], true)) $letGo[(int) $a['key']] = true;

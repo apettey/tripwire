@@ -62,7 +62,8 @@ No tip: nothing to find; the map just looks right.
   connection is taken as before (Wanderer lists `[]` on its errors).
 - **Layout** (`wanderer/push_layout.php`, pure): groups of the mask's connections (Tripwire's, plus the map's wormhole
   connections that stay). Home's group (Mask Admin > Discord's home system, else the system marked Home in Wanderer, the
-  lowest id of several; the mask's home stays home while it has no connection) is a tree from home, left to right: a column (210 px) per jump, a row (75 px) per branch, children in system id order, a
+  lowest id of several, when the Discord home is neither in the chain nor on the map; home stays home while it has no
+  connection) is a tree from home, left to right: a column (210 px) per jump, a row (75 px) per branch, children in system id order, a
   taken spot pushing that row and the rows under it down; other groups to the side of it (without a home, the biggest
   group where it fits). A new system in a group with more than one system on the map goes next to the system it hangs
   from. Nothing lands within 20 px of a box on the map. New systems are sent with their position and
@@ -92,7 +93,9 @@ No tip: nothing to find; the map just looks right.
 - A system the plan lets go of or removes in a run (forget, miss, delete) is never moved or recorded by the layout.
 - Known limits: the import counts snapshots for "solo" and "gone" with the same counter, so a signature counted once
   while its system had no connection, then deleted in Wanderer in the very snapshot its system is connected again, is
-  deleted in Tripwire after that one snapshot (not two); a group with more than one system on the map gets new systems
+  deleted in Tripwire after that one snapshot (not two); a system a Wanderer user removes between the push's read and
+  its write is put back by that write (a create or a move: Wanderer re-adds a hidden system at the position sent), as
+  before for creates; a group with more than one system on the map gets new systems
   next to their parent, not a re-drawn tree
   (so a branch can end up slightly off the tree's rows); systems the push added and forgot before this change (a closed
   hole's systems) aren't known to it and stay; a system dragged by a Wanderer user stays where they put it even when its
