@@ -11,8 +11,10 @@
 //          through signatures.php), sse.php (event stream), refresh.inc.php (the "from Wanderer" marks for the browser).
 //   'push' (export, Tripwire -> Wanderer): the worker keeps the Wanderer map in step with the mask's chain: holes,
 //          signatures and the systems they need are written to Wanderer's Map API seconds after they change in
-//          Tripwire. Nothing is written to Tripwire. Pieces: push_model.php (pure: Tripwire rows -> objects -> plan),
-//          push.php (one run, the Wanderer writes).
+//          Tripwire (no solo systems: only systems on a connection, and so only their signatures; the systems it adds
+//          are laid out by the mask's chain, push_layout.php). Nothing is written to Tripwire. Pieces: push_model.php
+//          (pure: Tripwire rows -> objects -> plan), push_layout.php (pure: where systems go), push.php (one run, the
+//          Wanderer writes).
 //   'both' (Tripwire <-> Wanderer): each run is a push, then an import (both.php), so a change on either side reaches the
 //          other; Tripwire's wins where both changed the same field between two runs. Each half leaves out what the
 //          other side already has, so what one half writes doesn't come back as a change. Structures and system notes

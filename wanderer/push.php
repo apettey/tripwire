@@ -2,15 +2,19 @@
 // Fork-owned: Wanderer push (Tripwire -> Wanderer), one run of a mask (wanderer/wanderer.inc.php): read the mask's chain,
 // read the Wanderer map, plan (push_model.php), write to Wanderer's Map API, record the status. Nothing is written to
 // Tripwire's own tables. Wanderer's write endpoints (lib/wanderer_app_web/router.ex, /api/maps/<map>/...):
-//   POST   /systems                 {systems: [{solar_system_id}], connections: [{solar_system_source, ..._target, ...}]}
-//                                    upserts both (a connection is found by its two systems, either way round)
+//   POST   /systems                 {systems: [{solar_system_id, position_x, position_y}], connections: [{solar_system_source,
+//                                    ..._target, ...}]} upserts both (a connection is found by its two systems, either way
+//                                    round); a new system goes where position_x / position_y say (push_layout.php), with
+//                                    update_existing false (one a Wanderer user added meanwhile stays where they put it); a
+//                                    system the push moves is sent with its new position only
 //   POST   /signatures              one signature; upserts by signature ID in its system; answers it with its id
 //   PUT    /signatures/<id>         the fields given (the rest stay as Wanderer has them)
-//   DELETE /signatures/<id>, /connections/<id> (systems stay on the map)
+//   DELETE /signatures/<id>, /connections/<id>, /systems/<solar system id> (only a bare system the push added)
 // Every write is made as the map's owner (Wanderer has no other author for Map API writes).
 
 require_once(__DIR__ . '/sync.php');
 require_once(__DIR__ . '/push_model.php');
+require_once(__DIR__ . '/push_layout.php');
 
 const WANDERER_PUSH_MAX_WRITES = 120;   // requests a run may write; the rest are planned again by the next run
 const WANDERER_PUSH_DEBOUNCE = 3;       // a change in Tripwire is pushed this many seconds later (more changes: still one run)
@@ -55,6 +59,21 @@ function wanderer_push_tw_rows(PDO $db, $maskID) {
     return [$sigs, $holes];
 }
 
+/**
+ * The mask's home system for the push's layout: Mask Admin > Discord's home (discord_settings.homeSystemID), or 0 (none,
+ * or no Discord settings table)
+ */
+function wanderer_push_home(PDO $db, $maskID) {
+    try {
+        $stmt = $db->prepare('SELECT settings FROM discord_settings WHERE maskID = ?');
+        $stmt->execute([(string) $maskID]);
+        $settings = json_decode((string) $stmt->fetchColumn(), true);
+        return is_array($settings) ? max(0, (int) ($settings['homeSystemID'] ?? 0)) : 0;
+    } catch (Throwable $e) {
+        return 0;
+    }
+}
+
 /** A link's rows of fork_wanderer_pushed: "kind:key" => [...] (wanderer_push_plan's $mapping) */
 function wanderer_push_mapping(PDO $db, $linkID) {
     $stmt = $db->prepare('SELECT kind, pushKey, wandererID, origin, seen, attempts, missing, missingSince, dismissed, state FROM fork_wanderer_pushed WHERE linkID = ?');
@@ -93,11 +112,11 @@ function wanderer_push_fatal(array $r) {
 
 /**
  * Carries out wanderer_push_plan()'s actions for a link. Returns the counts ['created', 'adopted', 'updated', 'removed',
- * 'dismissed', 'errors', 'pending' (left for the next run), 'byKind' => [...], 'fatal' => null | the answer that stopped it].
+ * 'dismissed', 'moved' (systems the layout moved), 'errors', 'pending' (left for the next run), 'byKind' => [...], 'fatal' => null | the answer that stopped it].
  */
 function wanderer_push_apply(PDO $db, $linkID, $base, $slug, $token, array $actions) {
     $path = '/api/maps/' . rawurlencode($slug);
-    $counts = ['created' => 0, 'adopted' => 0, 'updated' => 0, 'removed' => 0, 'dismissed' => 0, 'errors' => 0, 'pending' => 0, 'byKind' => [], 'fatal' => null];
+    $counts = ['created' => 0, 'adopted' => 0, 'updated' => 0, 'removed' => 0, 'dismissed' => 0, 'moved' => 0, 'errors' => 0, 'pending' => 0, 'byKind' => [], 'fatal' => null];
     $bump = function ($op, $kind) use (&$counts) {
         $counts[$op]++;
         $counts['byKind'][$kind][$op] = ($counts['byKind'][$kind][$op] ?? 0) + 1;
@@ -132,6 +151,10 @@ function wanderer_push_apply(PDO $db, $linkID, $base, $slug, $token, array $acti
                 wanderer_push_save($db, $linkID, $a['kind'], $a['key'], ['origin' => 'adopted', 'seen' => 1, 'state' => $a['obj']['state'], 'wandererID' => (string) ($a['wid'] ?? '')]);
                 $bump('adopted', $a['kind']);
                 break;
+            case 'place':
+                // the layout's record of a system (where the push placed it, or 'pin': a Wanderer user moved it)
+                wanderer_push_save($db, $linkID, 'sys', $a['key'], ['state' => $a['state']]);
+                break;
             case 'rebase':
                 // changed in Tripwire to what Wanderer has already: nothing to write
                 wanderer_push_save($db, $linkID, $a['kind'], $a['key'], ['state' => $a['obj']['state'], 'wandererID' => $a['wid'] !== '' ? $a['wid'] : $row['wid']]);
@@ -141,10 +164,15 @@ function wanderer_push_apply(PDO $db, $linkID, $base, $slug, $token, array $acti
 
     // Systems and connections: one batch upsert (it answers counts, not one result per item: the next snapshot shows what
     // it took, and anything not taken is written again, see wanderer_push_plan's 'seen')
-    $batch = array_values(array_filter($actions, function ($a) { return in_array($a['op'], ['create', 'adopt', 'update'], true) && $a['kind'] !== 'sig'; }));
+    $batch = array_values(array_filter($actions, function ($a) { return in_array($a['op'], ['create', 'adopt', 'update', 'move'], true) && $a['kind'] !== 'sig'; }));
     $body = ['systems' => [], 'connections' => []];
     foreach ($batch as $a) {
-        if ($a['kind'] === 'sys') { if ($a['op'] === 'create') $body['systems'][] = ['solar_system_id' => (int) $a['key']]; }
+        if ($a['kind'] === 'sys') {
+            if ($a['op'] === 'create') $body['systems'][] = isset($a['pos'])
+                ? ['solar_system_id' => (int) $a['key'], 'position_x' => (int) $a['pos'][0], 'position_y' => (int) $a['pos'][1], 'update_existing' => false]
+                : ['solar_system_id' => (int) $a['key']];
+            elseif ($a['op'] === 'move') $body['systems'][] = ['solar_system_id' => (int) $a['key'], 'position_x' => (int) $a['pos'][0], 'position_y' => (int) $a['pos'][1]];
+        }
         else $body['connections'][] = wanderer_push_conn_body($a['obj'], $a['op'] === 'update' ? $a['fields'] : null);
     }
     if ($body['systems'] || $body['connections']) {
@@ -161,6 +189,9 @@ function wanderer_push_apply(PDO $db, $linkID, $base, $slug, $token, array $acti
         if ($a['op'] === 'update') {
             wanderer_push_save($db, $linkID, $a['kind'], $a['key'], ['state' => $a['obj']['state']]);
             $bump('updated', $a['kind']);
+        } elseif ($a['op'] === 'move') {
+            wanderer_push_save($db, $linkID, 'sys', $a['key'], ['state' => $a['state']]);
+            $bump('moved', 'sys');
         } elseif ($a['op'] === 'adopt') {
             wanderer_push_save($db, $linkID, $a['kind'], $a['key'], ['origin' => 'adopted', 'seen' => 1, 'state' => $a['obj']['state'], 'wandererID' => (string) ($a['wid'] ?? '')]);
             $bump('adopted', $a['kind']);
@@ -271,8 +302,9 @@ function wanderer_push_mask(PDO $db, array $row, $reason = 'interval') {
 /**
  * The push itself, for a link the caller holds the lock of and has just read ($row): reads the chain and the map, plans
  * and writes. Records nothing in fork_wanderer_maps. $opts['both']: a link both ways (wanderer_push_plan). Returns
- * ['ok' => true, 'counts' => [... 'systems', 'connections', 'holes', 'signatures'], 'fingerprint', 'mapName', 'problem'
- * (text for the status, '' when none), 'held' (bool: the answer had no systems), 'unsent' (both ways: wanderer_push_unsent)] or ['ok' => false, 'status', 'error',
+ * ['ok' => true, 'counts' => [... 'systems', 'connections', 'holes', 'signatures' (sent), 'solo' (not sent: in a system with no connection)], 'fingerprint', 'mapName', 'problem'
+ * (text for the status, '' when none), 'held' (bool: the answer had no systems), 'unsent' (both ways: wanderer_push_unsent),
+ * 'soloRemoved' (both ways: [Wanderer signature id => true] taken off the map as solo this run)] or ['ok' => false, 'status', 'error',
  * 'fingerprint'].
  */
 function wanderer_push_run(PDO $db, array $row, array $opts = []) {
@@ -294,30 +326,43 @@ function wanderer_push_run(PDO $db, array $row, array $opts = []) {
     $mapping = wanderer_push_mapping($db, $link);
     if (!empty($opts['both'])) $opts['gone'] = wanderer_both_gone($db, $link, $desired, $sigs, $w);
     if (!empty($opts['both'])) $opts['protect'] = wanderer_both_protect($db, $row, $desired, $mapping, $w);
+    // (what goes out: signatures in a system with no connection don't, wanderer_push_drop_solo)
+    [$withoutSolo, $soloKeys] = wanderer_push_drop_solo($desired, $mapping, $w, $opts);
+    $sent = $withoutSolo['stats'];
+    $opts['home'] = wanderer_push_home($db, $mask);
     $actions = wanderer_push_plan($desired, $mapping, $w, time(), $opts);
     $held = $actions && $actions[0]['op'] === 'hold';
+    if (!$held) $actions = wanderer_push_layout($actions, $desired, $mapping, $w, $opts['home'], $opts);
     $sigsHeld = $actions && $actions[0]['op'] === 'holdsigs' ? (int) $actions[0]['key'] : 0;
-    $counts = $held ? ['created' => 0, 'adopted' => 0, 'updated' => 0, 'removed' => 0, 'dismissed' => 0, 'errors' => 0, 'pending' => 0, 'byKind' => [], 'fatal' => null]
+    $counts = $held ? ['created' => 0, 'adopted' => 0, 'updated' => 0, 'removed' => 0, 'dismissed' => 0, 'moved' => 0, 'errors' => 0, 'pending' => 0, 'byKind' => [], 'fatal' => null]
         : wanderer_push_apply($db, $link, $row['baseUrl'], $row['mapSlug'], $token, $actions);
     // both ways: what didn't go out, so the import doesn't take Wanderer's value over it (Tripwire wins a tie)
     $unsent = !empty($opts['both']) && !$held ? wanderer_push_unsent($desired, wanderer_push_mapping($db, $link), $w) : [];
+    // both ways: the Wanderer ids of the signatures this run took off the map because their system has no connection any
+    // more (the import lets go of them, wanderer_plan $opts['soloRemoved'], rather than taking it as a Wanderer user's delete)
+    $soloRemoved = [];
+    if (!empty($opts['both']) && !$held) foreach ($actions as $a) {
+        if ($a['op'] === 'delete' && $a['kind'] === 'sig' && isset($soloKeys['sig:' . $a['key']]) && (string) ($a['wid'] ?? '') !== '') $soloRemoved[(string) $a['wid']] = true;
+    }
     if ($counts['fatal']) {
         $f = $counts['fatal'];
         unset($counts['fatal']);
         // ('counts': what this run did write; both.php still imports after a server error on a write)
         return ['ok' => false, 'status' => $f['status'], 'error' => 'Writing to Wanderer failed: ' . ($f['error'] ?? 'no answer'), 'fingerprint' => $fingerprint,
-            'writeFailed' => true, 'unsent' => $unsent, 'counts' => $counts + ['systems' => count($w['systems']), 'connections' => count($w['conns']), 'holes' => $desired['stats']['holes'], 'signatures' => $desired['stats']['signatures']]];
+            'writeFailed' => true, 'unsent' => $unsent, 'soloRemoved' => $soloRemoved, 'counts' => $counts + ['systems' => count($w['systems']), 'connections' => count($w['conns']), 'holes' => $desired['stats']['holes'], 'signatures' => $sent['signatures'], 'solo' => $sent['solo']]];
     }
     unset($counts['fatal']);
     $counts['systems'] = count($w['systems']);
     $counts['connections'] = count($w['conns']);
     $counts['holes'] = $desired['stats']['holes'];
-    $counts['signatures'] = $desired['stats']['signatures'];
+    $counts['signatures'] = $sent['signatures'];
+    $counts['solo'] = $sent['solo'];   // signatures not sent: in a system with no connection
     $problem = $held ? 'Wanderer returned no systems; not changing anything (if the map really is empty, disconnect and link it again)'
         : ($counts['errors'] ? $counts['errors'] . ' change(s) could not be written; see the server log'
         : ($sigsHeld ? 'Wanderer did not list ' . $sigsHeld . ' of the signatures it had; not taking them as deleted yet (only once they stay missing for '
             . WANDERER_HOLD_RUNS . ' checks and ' . (WANDERER_HOLD_SECONDS / 60) . ' minutes)' : ''));
     return ['ok' => true, 'counts' => $counts, 'fingerprint' => $fingerprint, 'mapName' => $name, 'problem' => $problem, 'held' => $held, 'unsent' => $unsent,
+        'soloRemoved' => $soloRemoved,
         // the history's words for a problem (not a hold: on purpose); without the count, so repeats group
         'historyText' => !$held && $counts['errors'] > 0 ? 'Some changes could not be written; see the server log' : ''];
 }

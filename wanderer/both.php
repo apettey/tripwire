@@ -112,6 +112,8 @@ function wanderer_both_seen(PDO $db, array $row, array $snap) {
     $mapping = wanderer_push_mapping($db, $link);
     [$sigs, $holes] = wanderer_push_tw_rows($db, (string) $row['maskID']);
     $desired = wanderer_push_desired($sigs, $holes, wanderer_push_hole_types(), time());
+    // (not a signature in a system with no connection: the push doesn't keep those, wanderer_push_drop_solo)
+    $desired = wanderer_push_drop_solo($desired, $mapping, $w)[0];
     foreach (['conns' => 'conn', 'sigs' => 'sig'] as $list => $kind) {
         foreach ($desired[$list] as $key => $obj) {
             if (isset($mapping[$kind . ':' . $key]) || !isset($w[$list][$key])) continue;
@@ -251,7 +253,7 @@ function wanderer_both_mask(PDO $db, array $row, $reason = 'interval') {
         // so Wanderer's changes still come in and what came from it is kept alive; the push error is the status problem
         // (also 429, Wanderer slowing the writes down, and 403, a token that may read but not write)
         if (!$p['ok'] && !empty($p['writeFailed']) && ((int) $p['status'] >= 500 || in_array((int) $p['status'], [403, 429], true))) {
-            $p = ['ok' => true, 'counts' => $p['counts'], 'fingerprint' => $p['fingerprint'], 'problem' => $p['error'], 'held' => false, 'unsent' => $p['unsent'] ?? [], 'historyText' => $p['error']];
+            $p = ['ok' => true, 'counts' => $p['counts'], 'fingerprint' => $p['fingerprint'], 'problem' => $p['error'], 'held' => false, 'unsent' => $p['unsent'] ?? [], 'soloRemoved' => $p['soloRemoved'] ?? [], 'historyText' => $p['error']];
         }
         if (!$p['ok']) {
             return wanderer_record_failure($db, $fresh, $p['status'], 'Sending to Wanderer: ' . $p['error'], 'send') + ['fingerprint' => $p['fingerprint']];

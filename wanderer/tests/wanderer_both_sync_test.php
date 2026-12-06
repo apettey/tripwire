@@ -601,9 +601,44 @@ try {
     check('unlinked both ways: the run after changes nothing', [$writes, $r['counts']['created'], $r['counts']['updated'], $r['counts']['removed'], $r['push']['created'], $r['push']['updated']], [[], 0, 0, 0, 0, 0]);
     cleanup($db, $mask3);
     $F = $F0;
+
+    // ---- No solo systems both ways: a hole closes, the site in the far system stays in Tripwire ----
+    // (the push takes the site off the map with the hole, a system with no connection isn't synced; the import must not
+    // then take Wanderer's "gone" as a delete of Tripwire's site)
+    $mask4 = '999990050.0';
+    cleanup($db, $mask4);
+    $F = fixture();
+    // (the map's own wormhole connections gone: the closing hole is its last one, the answer then lists none)
+    $F['connections'] = array_values(array_filter($F['connections'], function ($c) { return (int) ($c['type'] ?? 0) !== 0; }));
+    $ins4 = function ($sid, $sys, $type = 'wormhole', $name = null) use ($db, $mask4) {
+        $db->prepare('INSERT INTO signatures (signatureID, systemID, type, name, lifeTime, lifeLeft, lifeLength, createdByID, createdByName, modifiedByID, modifiedByName, modifiedTime, maskID)
+            VALUES (?, ?, ?, ?, NOW(), NOW() + INTERVAL 1 DAY, 86400, 990201, "Scout", 990201, "Scout", NOW() - INTERVAL 1 MINUTE, ?)')->execute([$sid, $sys, $type, $name, $mask4]);
+        return (int) $db->lastInsertId();
+    };
+    $db->prepare('INSERT INTO wormholes (initialID, secondaryID, type, parent, life, mass, maskID) VALUES (?, ?, "H296", "initial", "stable", "stable", ?)')
+        ->execute([$ins4('pqr111', J2), $ins4('stu222', NEWJ), $mask4]);
+    $hole4 = (int) $db->lastInsertId();
+    $ins4('far100', NEWJ, 'data', 'Far Data Site');
+    $db->prepare('INSERT INTO fork_wanderer_maps (maskID, baseUrl, mapSlug, direction, token, tokenHint, intervalMin, enabled, live, updatedAt) VALUES (?, ?, ?, "both", ?, ?, 2, 1, 0, UTC_TIMESTAMP())')
+        ->execute([$mask4, 'https://wanderer.test', 'otherworld-chain', wanderer_seal($F['token']), '1234']);
+    for ($i = 0; $i < 2; $i++) wanderer_both_mask($db, linkRow($db, $mask4), 'interval');
+    check('solo both ways: the hole and the site in its far system on the map', [wconn($F, J2, NEWJ) !== null, wsig($F, NEWJ, 'FAR-100') !== null], [true, true]);
+    $db->prepare('DELETE FROM wormholes WHERE id = ?')->execute([$hole4]);
+    $db->prepare('DELETE FROM signatures WHERE maskID = ? AND signatureID IN ("pqr111", "stu222")')->execute([$mask4]);
+    $runs4 = [];
+    for ($i = 0; $i < 4; $i++) { $r = wanderer_both_mask($db, linkRow($db, $mask4), 'interval'); $runs4[] = [$r['ok'], $r['counts']['errors'], $r['push']['errors'] ?? 0]; }
+    check('solo both ways: the runs ok', $runs4, array_fill(0, 4, [true, 0, 0]));
+    check('solo both ways: the hole closes in Tripwire, the site and the bare system go from the map', [wconn($F, J2, NEWJ), wsig($F, NEWJ, 'FAR-100'), visible($F, NEWJ)], [null, null, false]);
+    check('solo both ways: the site stays in Tripwire (not taken as a delete by the import)', twSig($db, $mask4, 'far100')['name'] ?? null, 'Far Data Site');
+    $writes = [];
+    $r = wanderer_both_mask($db, linkRow($db, $mask4), 'interval');
+    check('solo both ways: the run after writes nothing either side', [$writes, $r['counts']['created'], $r['counts']['removed'], $r['push']['created']], [[], 0, 0, 0]);
+    cleanup($db, $mask4);
+    $F = $F0;
 } finally {
     cleanup($db, $mask);
     cleanup($db, '999990049.0');
+    cleanup($db, '999990050.0');
     wanderer_transport(null, true);
 }
 

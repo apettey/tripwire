@@ -10,6 +10,15 @@
       ]
     },
     {
+      "pr": 214,
+      "date": "2026-12-06",
+      "title": "Wanderer push: your chain, laid out",
+      "description": "Sending your chain to a Wanderer map? The systems Tripwire adds there are now laid out like Tripwire's chain map: home's chain as a tree from home, left to right, a column per jump and a row per branch, other groups to the side, clear of what is already on the map. A system keeps its place once placed, and one a Wanderer user drags stays where they put it.\n\nOnly systems on a wormhole connection are synced now, so sites in systems off the chain no longer add lone systems to the Wanderer map; the ones added before are cleaned up.",
+      "images": [
+        { "src": "whats-new/img/pr-214-wanderer-push-layout.png", "caption": "Systems the push added to a Wanderer map, laid out by the chain" }
+      ]
+    },
+    {
       "pr": 211,
       "date": "2026-12-06",
       "title": "Wanderer sync: several maps per mask",
