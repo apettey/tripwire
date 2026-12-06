@@ -44,28 +44,33 @@ No new tip: the existing Mask Admin > Wanderer tip leads to the same page, where
   when they began) and the event stream's refusals and reconnects (`wanderer_sync.worker.php`, where it sets the stream
   status; a map or server without live updates is not a problem). Disconnect, or pointing a link at another map or
   direction, deletes its rows.
-- `fork_wanderer_maps` gets `alertDiscord` (on by default), `alertWebhookID` (0: the mask's first working webhook),
-  `failingSince` (when the failed runs in a row began) and `alertedAt` (the outage was posted), added to existing tables
-  on first use like the earlier columns (`WANDERER_COLUMNS`).
-- Discord: after 3 failed runs in a row over at least 5 minutes, one `wandererDown` message through the Discord outbox
-  and sender (mask, map, direction, failed runs, last error; no pings; addresses and the token are cut from the error);
-  `alertedAt` is set in the same transaction, so an outage is posted once. The first run that works again posts one
-  `wandererUp` ("works again, after 25 min of problems"), only after a `wandererDown`. Text in
+- `fork_wanderer_maps` gets `alertDiscord` (on by default), `alertWebhookID` (0: the mask's first working webhook) and
+  `alertedAt` (the outage was posted), added to existing tables on first use like the earlier columns
+  (`WANDERER_COLUMNS`).
+- Discord: an outage is the run problems in the history since the last recovery (failed runs, and runs that worked with
+  one half's problem, e.g. a both-ways token that may read but not write). After 3 such runs over at least 5 minutes,
+  one `wandererDown` message through the Discord outbox and sender (mask, map, direction, the runs, "failing" or "has
+  problems", last error; no pings; addresses and the token are cut from the error); `alertedAt` is set in the same
+  transaction, so an outage is posted once. The first run without a problem posts one `wandererUp` ("works again, after
+  25 min of problems", timed from the outage's first problem), only after a `wandererDown`. Text in
   `discord/wanderer_alert.php`. Only for masks that can have Discord notifications and have a webhook that works.
 - Mask Admin > Wanderer (`public/wanderer.php`, `app/js/fork/wanderer-sync.js` / `.css`): the history under each
   link's status, a "Discord alerts" row, and the tick (with a webhook choice when the mask has several) in the link form.
   Mask admins only, as the rest of the page.
-- Usage: `wandererSync.alerts_on` (a link saved with alerts on, or turned on) and the event `alerts_off`.
+- Usage: `wandererSync.alerts_on` (an existing link's alerts turned on) and the event `alerts_off` (a new link saved
+  unticked, or an existing link's alerts turned off); a new link left on the default sends neither.
 - Tests: `wanderer/tests/wanderer_alerts_test.php` (pure helpers; history from real runs, grouping, recovery, pruning,
-  live updates, both ways and push; the threshold, one alert per outage, the recovery message, unticked, no webhook, a
-  private mask; no token or address in a message; the new columns); mocha for the page.
+  live updates, both ways and push; the threshold, one alert per outage, runs with one half's problem counting, the
+  recovery message, unticked, no webhook, a private mask, a link that is gone; no token or address in a message; the new
+  columns); mocha for the page.
 - Checked on the dev stack (fake Wanderer and fake Discord): the both-ways dev link with the fake map answering 401 had
   5 failed runs grouped as one "x5" row (and the live updates' "token rejected" as its own), one "failing" message in the
   fake Discord after 5 minutes and none for the later failed runs; with the map answering again, Sync now added "Working
   again, after 7 min of problems" and posted one "works again" message. Unticking and ticking the alert in Change... sent
   `alerts_off` / `alerts_on`. The Discord sender renders the new kinds only after it restarts (a new image does).
-- Known limit: a run that works but with one half failing (a both-ways link whose token may read but not write) shows
-  in the history and status, not in Discord: only failed runs count for the alert.
 - Known limit: the alert check runs when a run fails, so with long backoffs (up to 30 minutes) the alert can come up to
   one backoff after the 5 minutes.
-- Known limit: an outage posted before an admin points the link at another map gets no recovery message.
+- Known limit: an outage posted before an admin disconnects the link or points it at another map gets no recovery
+  message.
+- Known limit: the history keeps the last 10 rows, so an outage whose rows were pruned (many different errors) counts
+  its runs, and its recovery time, from the rows still there.

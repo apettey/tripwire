@@ -341,7 +341,7 @@ describe('wanderer-sync (Mask Admin > Wanderer)', () => {
 		});
 
 		it('tracks turning alerts on or off', () => {
-			assert.strictEqual(wandererSync.alertAction(null, { alertDiscord: true }), 'alerts_on');
+			assert.strictEqual(wandererSync.alertAction(null, { alertDiscord: true }), null, 'a new link on the default: no choice');
 			assert.strictEqual(wandererSync.alertAction(null, { alertDiscord: false }), 'alerts_off');
 			assert.strictEqual(wandererSync.alertAction(link({ alertDiscord: true }), { alertDiscord: true }), null);
 			assert.strictEqual(wandererSync.alertAction(link({ alertDiscord: true }), { alertDiscord: false }), 'alerts_off');

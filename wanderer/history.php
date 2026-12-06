@@ -11,13 +11,15 @@
 //     stream connecting again after a refusal;
 //   - only the newest WANDERER_HISTORY_KEEP rows of a link are kept; Disconnect, or pointing the link at another map or
 //     direction, deletes them.
-// Discord alert (outbox kinds 'wandererDown' / 'wandererUp', text: discord/wanderer_alert.php): once a link's runs have
-// failed WANDERER_ALERT_RUNS times in a row for at least WANDERER_ALERT_SECONDS (fork_wanderer_maps.failingSince), one
-// message goes to the mask's Discord; alertedAt marks the outage as told (set in the same transaction as the message is
-// queued, so it is queued once whatever runs). The first run that works again clears it and, when the alert went out,
-// posts once that it recovered. Only failed runs count: a run that works with a problem of one half (both ways: Wanderer
-// refusing the writes) shows in the history, not in Discord. Off for a link whose alertDiscord an admin unticked, and for a
-// mask without Discord (not a corporation mask, no Tripwire admin, or no webhook that works: wanderer_alert_target).
+// Discord alert (outbox kinds 'wandererDown' / 'wandererUp', text: discord/wanderer_alert.php): an outage is the run
+// problems after the last recovery in the history (failed runs, and runs that worked with one half's error, e.g. a
+// both-ways link whose token may read but not write). Once it spans WANDERER_ALERT_RUNS runs (the problems' repeats) and
+// WANDERER_ALERT_SECONDS, one message goes to the mask's Discord; alertedAt marks the outage as told (set in the same
+// transaction as the message is queued, so it is queued once whatever runs). The first run without a problem ends it
+// (the recovery row) and, when the alert went out, posts once that it works again, with how long it was broken (from the
+// history, so a Save in Mask Admin meanwhile doesn't shorten it). Off for a link whose alertDiscord an admin unticked,
+// and for a mask without Discord (not a corporation mask, no Tripwire admin, or no webhook that works:
+// wanderer_alert_target). Disconnecting a link (or pointing it at another map) mid-outage posts nothing more.
 // Neither the history nor the messages ever hold the token or an address: errors are wanderer/http.php's plain words, and
 // anything looking like a URL (or the token, should a server echo it) is cut out before a message is queued.
 
@@ -25,9 +27,8 @@ require_once(__DIR__ . '/wanderer.inc.php');
 require_once(__DIR__ . '/../discord/discord.inc.php');
 
 const WANDERER_HISTORY_KEEP = 10;        // rows per link
-const WANDERER_ALERT_RUNS = 3;           // failed runs in a row before the Discord alert...
-const WANDERER_ALERT_SECONDS = 300;      // ...and failing for at least this long (s)
-const DISCORD_PRIORITY_WANDERER = 12;    // after chain alerts (13), before kills and k-space (10)
+const WANDERER_ALERT_RUNS = 3;           // runs in a row with a problem before the Discord alert...
+const WANDERER_ALERT_SECONDS = 300;      // ...and having problems for at least this long (s)
 
 // ---- Pure ----
 
@@ -61,15 +62,30 @@ function wanderer_history_open(array $rows, $source) {
     return $since;
 }
 
+/**
+ * The open outage of a source: [since ('Y-m-d H:i:s', or null: none), runs (the repeats of its problems; a run with two
+ * problems, import and send, counts twice)]
+ */
+function wanderer_history_streak(array $rows, $source) {
+    usort($rows, function ($a, $b) { return (int) $b['id'] <=> (int) $a['id']; });
+    $runs = 0;
+    foreach ($rows as $r) {
+        if ($r['source'] !== $source) continue;
+        if ($r['kind'] === 'recovered') break;
+        $runs += (int) $r['repeats'];
+    }
+    return [wanderer_history_open($rows, $source), $runs];
+}
+
 /** The ids to delete so the newest $keep rows stay (newest: the latest lastAt, then the highest id) */
 function wanderer_history_prune_ids(array $rows, $keep = WANDERER_HISTORY_KEEP) {
     usort($rows, function ($a, $b) { return strcmp($b['lastAt'], $a['lastAt']) ?: (int) $b['id'] <=> (int) $a['id']; });
     return array_map(function ($r) { return (int) $r['id']; }, array_slice($rows, $keep));
 }
 
-/** Whether a link is due its outage alert: failed $failures times in a row since $failingSince (unix), none sent yet */
-function wanderer_alert_due($failures, $failingSince, $alerted, $now) {
-    return !$alerted && $failingSince !== null && (int) $failures >= WANDERER_ALERT_RUNS && $now - (int) $failingSince >= WANDERER_ALERT_SECONDS;
+/** Whether a link is due its outage alert: $runs runs in a row with a problem since $since (unix), none sent yet */
+function wanderer_alert_due($runs, $since, $alerted, $now) {
+    return !$alerted && $since !== null && (int) $runs >= WANDERER_ALERT_RUNS && $now - (int) $since >= WANDERER_ALERT_SECONDS;
 }
 
 /** An error as a Discord message may show it: no addresses (they may carry a secret) and never the token */
@@ -115,8 +131,17 @@ function wanderer_history_prune(PDO $db, $linkID) {
     if ($ids) $db->exec('DELETE FROM fork_wanderer_history WHERE id IN (' . implode(',', $ids) . ')');
 }
 
-/** Record a problem ($source 'run' or 'live', $dir 'import' or 'send'), grouped with the same one before it */
+/** Whether the link still exists (a stream's last word may come after a Disconnect: no rows for a link that is gone) */
+function wanderer_history_link_exists(PDO $db, $linkID) {
+    $stmt = $db->prepare('SELECT 1 FROM fork_wanderer_maps WHERE linkID = ?');
+    $stmt->execute([(int) $linkID]);
+    return (bool) $stmt->fetchColumn();
+}
+
+/** Record a problem ($source 'run' or 'live', $dir 'import' or 'send'), grouped with the same one before it. False when
+    the link is gone. */
 function wanderer_history_problem(PDO $db, $linkID, $source, $dir, $error, $now = null) {
+    if (!wanderer_history_link_exists($db, $linkID)) return false;
     $at = wanderer_utc($now ?? time());
     $error = mb_substr(trim((string) $error), 0, 255);
     $id = wanderer_history_group(wanderer_history_rows($db, $linkID), $source, $dir, $error);
@@ -127,12 +152,13 @@ function wanderer_history_problem(PDO $db, $linkID, $source, $dir, $error, $now 
             ->execute([(int) $linkID, $source, $dir, $error, $at, $at]);
     }
     wanderer_history_prune($db, $linkID);
+    return true;
 }
 
 /** A source works again: a 'recovered' row when it had problems since its last recovery. Returns whether it added one. */
 function wanderer_history_recovered(PDO $db, $linkID, $source, $now = null) {
     $since = wanderer_history_open(wanderer_history_rows($db, $linkID), $source);
-    if ($since === null) return false;
+    if ($since === null || !wanderer_history_link_exists($db, $linkID)) return false;
     $at = wanderer_utc($now ?? time());
     $db->prepare("INSERT INTO fork_wanderer_history (linkID, source, dir, kind, error, repeats, firstAt, lastAt) VALUES (?, ?, '', 'recovered', '', 1, ?, ?)")
         ->execute([(int) $linkID, $source, $since, $at]);
@@ -192,13 +218,15 @@ function wanderer_alert_context(PDO $db, array $row) {
         'direction' => wanderer_direction_words(wanderer_direction($row))];
 }
 
-/** Queue the outage alert when it is due (once per outage: the claim of alertedAt). Returns the outbox id or null. */
-function wanderer_alert_down(PDO $db, array $row, $error, $now) {
-    $since = $row['failingSince'] ? strtotime($row['failingSince'] . ' UTC') : null;
-    if (!wanderer_alert_due($row['failures'], $since, $row['alertedAt'] !== null, $now)) return null;
+/**
+ * Queue the outage alert when it is due (once per outage: the claim of alertedAt). $partial: the runs worked with one
+ * half's problem (not failed). Returns the outbox id or null.
+ */
+function wanderer_alert_down(PDO $db, array $row, $runs, $since, $error, $partial, $now) {
+    if (!wanderer_alert_due($runs, $since, $row['alertedAt'] !== null, $now)) return null;
     $webhookID = wanderer_alert_target($db, $row);
     if (!$webhookID) return null;
-    $data = ['kind' => 'wandererDown'] + wanderer_alert_context($db, $row) + ['failures' => (int) $row['failures'], 'since' => $since,
+    $data = ['kind' => 'wandererDown'] + wanderer_alert_context($db, $row) + ['runs' => (int) $runs, 'partial' => (bool) $partial, 'since' => (int) $since,
         'error' => wanderer_alert_clean($error, wanderer_unseal($row['token']))];
     $claim = function () use ($db, $row, $now) {
         $stmt = $db->prepare('UPDATE fork_wanderer_maps SET alertedAt = ? WHERE linkID = ? AND alertedAt IS NULL');
@@ -206,12 +234,13 @@ function wanderer_alert_down(PDO $db, array $row, $error, $now) {
         return $stmt->rowCount() > 0;
     };
     $id = discord_enqueue_once($db, (string) $row['maskID'], $webhookID, 'wandererDown', $data, $claim, DISCORD_PRIORITY_WANDERER);
-    if ($id !== null) wanderer_log(wanderer_link_label($row) . ": Discord alert queued ({$row['failures']} failed runs)");
+    if ($id !== null) wanderer_log(wanderer_link_label($row) . ": Discord alert queued ($runs runs with a problem)");
     return $id;
 }
 
-/** The outage is over: clear alertedAt and, when its alert went out (and alerts still go somewhere), say so once */
-function wanderer_alert_up(PDO $db, array $row, $problem, $now) {
+/** The outage that began at $since (unix; null: unknown, then from the alert) is over: clear alertedAt and, when its alert
+    went out (and alerts still go somewhere), say so once */
+function wanderer_alert_up(PDO $db, array $row, $since, $now) {
     if ($row['alertedAt'] === null) return null;
     $claim = function () use ($db, $row) {
         $stmt = $db->prepare('UPDATE fork_wanderer_maps SET alertedAt = NULL WHERE linkID = ? AND alertedAt IS NOT NULL');
@@ -220,13 +249,20 @@ function wanderer_alert_up(PDO $db, array $row, $problem, $now) {
     };
     $webhookID = wanderer_alert_target($db, $row);
     if (!$webhookID) { $claim(); return null; }
-    $since = $row['failingSince'] ? strtotime($row['failingSince'] . ' UTC') : strtotime($row['alertedAt'] . ' UTC');
-    $data = ['kind' => 'wandererUp'] + wanderer_alert_context($db, $row) + ['after' => wanderer_duration_text($now - $since),
-        'problem' => $problem !== '' ? wanderer_alert_clean($problem, wanderer_unseal($row['token'])) : ''];
+    $since = $since ?? strtotime($row['alertedAt'] . ' UTC');
+    $data = ['kind' => 'wandererUp'] + wanderer_alert_context($db, $row) + ['after' => wanderer_duration_text($now - $since)];
     $id = discord_enqueue_once($db, (string) $row['maskID'], $webhookID, 'wandererUp', $data, $claim, DISCORD_PRIORITY_WANDERER);
     if ($id === null) $claim();   // (the mask's queue is full: still over)
     else wanderer_log(wanderer_link_label($row) . ': Discord recovery message queued');
     return $id;
+}
+
+/** After a run's problem was recorded: the alert, when the outage is due one */
+function wanderer_alert_check(PDO $db, $linkID, $error, $partial, $now) {
+    $row = wanderer_link_row($db, $linkID);
+    if (!$row || $db->inTransaction()) return null;
+    [$since, $runs] = wanderer_history_streak(wanderer_history_rows($db, $linkID), 'run');
+    return wanderer_alert_down($db, $row, $runs, $since === null ? null : strtotime($since . ' UTC'), $error, $partial, $now);
 }
 
 // ---- Run outcomes (called by wanderer/sync.php, push.php, both.php and the worker) ----
@@ -238,10 +274,8 @@ function wanderer_alert_up(PDO $db, array $row, $problem, $now) {
 function wanderer_history_failed(PDO $db, $linkID, $dir, $error, $now = null) {
     $now = $now ?? time();
     try {
-        wanderer_history_problem($db, $linkID, 'run', $dir, $error, $now);
-        $row = wanderer_link_row($db, $linkID);
-        if (!$row || $db->inTransaction()) return null;
-        return wanderer_alert_down($db, $row, $error, $now);
+        if (!wanderer_history_problem($db, $linkID, 'run', $dir, $error, $now)) return null;
+        return wanderer_alert_check($db, $linkID, $error, false, $now);
     } catch (Throwable $e) {
         wanderer_log('link ' . (int) $linkID . ': could not record the problem: ' . $e->getMessage());
         return null;
@@ -249,19 +283,22 @@ function wanderer_history_failed(PDO $db, $linkID, $dir, $error, $now = null) {
 }
 
 /**
- * A run worked (after its status was stored, failures 0): $problems = [[dir, text], ...] it still had (one half's errors).
- * Records them, or the recovery; ends an alerted outage. Never throws; returns the outbox id of a message or null.
+ * A run worked (after its status was stored): $problems = [[dir, text], ...] it still had (one half's errors: the outage
+ * goes on, and may be due its alert), none: the recovery, which ends an alerted outage. Never throws; returns the outbox
+ * id of a message or null.
  */
 function wanderer_history_succeeded(PDO $db, $linkID, array $problems = [], $now = null) {
     $now = $now ?? time();
     try {
-        foreach ($problems as [$dir, $text]) wanderer_history_problem($db, $linkID, 'run', $dir, $text, $now);
-        if (!$problems) wanderer_history_recovered($db, $linkID, 'run', $now);
+        if ($problems) {
+            foreach ($problems as [$dir, $text]) if (!wanderer_history_problem($db, $linkID, 'run', $dir, $text, $now)) return null;
+            return wanderer_alert_check($db, $linkID, $problems[0][1], true, $now);
+        }
+        $since = wanderer_history_open(wanderer_history_rows($db, $linkID), 'run');
+        wanderer_history_recovered($db, $linkID, 'run', $now);
         $row = wanderer_link_row($db, $linkID);
         if (!$row || $db->inTransaction()) return null;
-        $id = wanderer_alert_up($db, $row, $problems ? $problems[0][1] : '', $now);
-        if ($row['failingSince'] !== null) $db->prepare('UPDATE fork_wanderer_maps SET failingSince = NULL WHERE linkID = ? AND failures = 0')->execute([(int) $linkID]);
-        return $id;
+        return wanderer_alert_up($db, $row, $since === null ? null : strtotime($since . ' UTC'), $now);
     } catch (Throwable $e) {
         wanderer_log('link ' . (int) $linkID . ': could not record the run: ' . $e->getMessage());
         return null;

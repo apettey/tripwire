@@ -71,9 +71,11 @@ function run(PDO $db, $linkID) {
 }
 function history(PDO $db, $linkID) { return wanderer_history_list($db, $linkID); }
 function outbox(PDO $db, $mask) { return q($db, 'SELECT kind, webhookID, data FROM discord_outbox WHERE maskID = ? ORDER BY id', [$mask]); }
-/** The link's failed runs in a row began $seconds ago */
+/** The link's open outage (its run problems since the last recovery) began $seconds ago */
 function age(PDO $db, $linkID, $seconds) {
-    $db->prepare('UPDATE fork_wanderer_maps SET failingSince = UTC_TIMESTAMP() - INTERVAL ? SECOND WHERE linkID = ?')->execute([(int) $seconds, $linkID]);
+    $last = (int) q($db, "SELECT COALESCE(MAX(id), 0) id FROM fork_wanderer_history WHERE linkID = ? AND source = 'run' AND kind = 'recovered'", [$linkID])[0]['id'];
+    $db->prepare("UPDATE fork_wanderer_history SET firstAt = UTC_TIMESTAMP() - INTERVAL ? SECOND WHERE linkID = ? AND source = 'run' AND kind = 'problem' AND id > ?")
+        ->execute([(int) $seconds, $linkID, $last]);
 }
 
 // ---- Pure ----
@@ -93,6 +95,12 @@ check('group: a recovery of runs does not end the live problem', wanderer_histor
 check('open: since the earliest problem of the source', wanderer_history_open($rows, 'run'), '2026-12-06 10:00:00');
 check('open: none after a recovery', wanderer_history_open($recovered, 'run'), null);
 check('open: none at all', wanderer_history_open([], 'run'), null);
+$rows[0]['repeats'] = 4; $rows[1]['repeats'] = 2; $rows[2]['repeats'] = 7;
+check('streak: since the first open run problem, the runs its repeats', wanderer_history_streak($rows, 'run'), ['2026-12-06 10:00:00', 6]);
+$recovered[0]['repeats'] = 4; $recovered[1]['repeats'] = 2; $recovered[2]['repeats'] = 7; $recovered[3]['repeats'] = 1;
+$recovered[] = ['id' => 5, 'source' => 'run', 'dir' => 'import', 'kind' => 'problem', 'error' => 'A', 'repeats' => 2, 'firstAt' => '2026-12-06 10:08:00', 'lastAt' => '2026-12-06 10:09:00'];
+check('streak: only the problems after the last recovery', wanderer_history_streak($recovered, 'run'), ['2026-12-06 10:08:00', 2]);
+check('streak: none', wanderer_history_streak([], 'run'), [null, 0]);
 $many = [];
 for ($i = 1; $i <= 12; $i++) $many[] = ['id' => $i, 'lastAt' => sprintf('2026-12-06 10:%02d:00', $i)];
 $many[0]['lastAt'] = '2026-12-06 11:00:00';   // the first row repeated last: it stays
@@ -109,10 +117,12 @@ check('clean: addresses and the token go', wanderer_alert_clean("Connection fail
 check('clean: plain words stay', wanderer_alert_clean('Token rejected: check the Map API token (401)'), 'Token rejected: check the Map API token (401)');
 check('duration', [wanderer_duration_text(30), wanderer_duration_text(25 * 60), wanderer_duration_text(3 * 3600 + 600), wanderer_duration_text(3 * 86400 + 7200)], ['1 min', '25 min', '3 h 10 min', '3 days 2 h']);
 check('direction words', [wanderer_direction_words('pull'), wanderer_direction_words('push'), wanderer_direction_words('both')], ['Wanderer -> Tripwire', 'Tripwire -> Wanderer', 'both ways']);
-$down = discord_wanderer_payload(['kind' => 'wandererDown', 'mask' => 'Corp', 'map' => 'Otherworld *Chain*', 'direction' => 'both ways', 'failures' => 4, 'since' => 1800000000, 'error' => 'Token rejected (401)']);
+$down = discord_wanderer_payload(['kind' => 'wandererDown', 'mask' => 'Corp', 'map' => 'Otherworld *Chain*', 'direction' => 'both ways', 'runs' => 4, 'since' => 1800000000, 'error' => 'Token rejected (401)']);
 check('message: failing names the map, the runs and the error; no pings', [strpos($down['content'], 'Otherworld \*Chain\*') !== false, strpos($down['content'], '4 failed runs in a row since <t:1800000000:R>') !== false,
     strpos($down['content'], 'Token rejected \(401\)') !== false, $down['allowed_mentions']], [true, true, true, ['parse' => []]]);
-$up = discord_wanderer_payload(['kind' => 'wandererUp', 'mask' => 'Corp', 'map' => 'Otherworld Chain', 'direction' => 'both ways', 'after' => '25 min', 'problem' => '']);
+$partial = discord_wanderer_payload(['kind' => 'wandererDown', 'mask' => 'Corp', 'map' => 'M', 'direction' => 'both ways', 'runs' => 3, 'partial' => true, 'since' => 1800000000, 'error' => 'Sending to Wanderer: x']);
+check('message: a partial outage has problems, not failing', [strpos($partial['content'], 'has problems for') !== false, strpos($partial['content'], '3 runs in a row with a problem') !== false, strpos($partial['content'], 'failing')], [true, true, false]);
+$up = discord_wanderer_payload(['kind' => 'wandererUp', 'mask' => 'Corp', 'map' => 'Otherworld Chain', 'direction' => 'both ways', 'after' => '25 min']);
 check('message: works again, after how long', [strpos($up['content'], 'works again') !== false, strpos($up['content'], 'after 25 min of problems') !== false, strpos($up['content'], 'Still') === false], [true, true, true]);
 check('payload is dispatched by kind', discord_payload(['kind' => 'wandererUp', 'map' => 'M', 'mask' => 'Corp', 'direction' => 'x', 'after' => '1 min']) === discord_wanderer_payload(['kind' => 'wandererUp', 'map' => 'M', 'mask' => 'Corp', 'direction' => 'x', 'after' => '1 min']), true);
 
@@ -144,7 +154,7 @@ try {
     // the columns of #207 on a table without them: added, and again a no-op (also when "missing" twice: the race)
     wanderer_add_columns($db);
     wanderer_add_columns($db, true);
-    check('alert columns there', count(q($db, "SHOW COLUMNS FROM fork_wanderer_maps WHERE Field IN ('alertDiscord', 'alertWebhookID', 'failingSince', 'alertedAt')")), 4);
+    check('alert columns there', count(q($db, "SHOW COLUMNS FROM fork_wanderer_maps WHERE Field IN ('alertDiscord', 'alertWebhookID', 'alertedAt')")), 3);
 
     $db->exec('INSERT INTO accounts (id, username, password) VALUES (' . WA_USER . ", 'wanderer-alerts-test', 'x')");
     $db->exec('INSERT INTO characters (userID, characterID, characterName, corporationID, corporationName, admin) VALUES (' . WA_USER . ', ' . WA_USER . ", 'Alerts Admin', 999990207, 'Alerts Corp', 1)");
@@ -167,7 +177,6 @@ try {
     $h = history($db, $link);
     check('two failed runs with one error: one row, x2', [count($h), $h[0]['kind'], $h[0]['source'], $h[0]['dir'], $h[0]['repeats']], [1, 'problem', 'run', 'import', 2]);
     check('the error in plain words', strpos($h[0]['error'], '(401)') !== false, true);
-    check('failingSince set at the first failure', link_row($db, $link)['failingSince'] !== null, true);
     check('no alert after 2 runs', outbox($db, WA_MASK), []);
     run($db, $link);
     check('no alert after 3 runs within 5 minutes', outbox($db, WA_MASK), []);
@@ -179,8 +188,8 @@ try {
     $out = outbox($db, WA_MASK);
     check('the alert: one message to the webhook', [count($out), $out[0]['kind'] ?? null, (int) ($out[0]['webhookID'] ?? 0)], [1, 'wandererDown', $hook]);
     $data = json_decode($out[0]['data'] ?? '{}', true);
-    check('the alert names the map, the runs and the last error', [$data['map'], $data['direction'], $data['failures'], strpos($data['error'], '(500)') !== false, $data['mask']],
-        ['Otherworld Chain', 'Wanderer -> Tripwire', 4, true, 'Corp']);
+    check('the alert names the map, the runs and the last error', [$data['map'], $data['direction'], $data['runs'], $data['partial'], strpos($data['error'], '(500)') !== false, $data['mask']],
+        ['Otherworld Chain', 'Wanderer -> Tripwire', 4, false, true, 'Corp']);
     check('the alert holds no token or address', [strpos($out[0]['data'], $F['token']), strpos($out[0]['data'], 'wanderer.test'), strpos($out[0]['data'], '://')], [false, false, false]);
     check('alertedAt set', link_row($db, $link)['alertedAt'] !== null, true);
     run($db, $link);
@@ -194,9 +203,9 @@ try {
     $out = outbox($db, WA_MASK);
     check('the recovery message: once', [count($out), $out[1]['kind'] ?? null], [2, 'wandererUp']);
     $data = json_decode($out[1]['data'] ?? '{}', true);
-    check('the recovery says after how long (from the first failure)', [$data['after'], $data['problem']], ['7 min', '']);
+    check('the recovery says after how long (from the first failure)', $data['after'], '7 min');
     $row = link_row($db, $link);
-    check('outage over: alertedAt and failingSince cleared', [$row['alertedAt'], $row['failingSince'], (int) $row['failures']], [null, null, 0]);
+    check('outage over: alertedAt cleared', [$row['alertedAt'], (int) $row['failures']], [null, 0]);
     run($db, $link);
     check('no second recovery', [count(outbox($db, WA_MASK)), count(history($db, $link))], [2, 3]);
 
@@ -265,6 +274,32 @@ try {
     $r = wanderer_push_mask($db, link_row($db, $push), 'test');
     $h = history($db, $push);
     check('push: writes refused', [$r['ok'], $h[0]['kind'], $h[0]['dir']], [false, 'problem', 'send']);
+
+    // ---- runs that work with one half's problem (both ways: the token may read but not write) count for the alert ----
+    $half = add_link($db, WA_MASK, 'foxtrot-chain', 'both');
+    $before = count(outbox($db, WA_MASK));
+    for ($i = 0; $i < 3; $i++) wanderer_history_succeeded($db, $half, [['send', 'Sending to Wanderer: Wanderer answered 403']]);
+    check('half problems: under 5 minutes, no alert', count(outbox($db, WA_MASK)) - $before, 0);
+    age($db, $half, 600);
+    wanderer_history_succeeded($db, $half, [['send', 'Sending to Wanderer: Wanderer answered 403']]);
+    $out = outbox($db, WA_MASK);
+    $data = json_decode(end($out)['data'] ?? '{}', true);
+    check('half problems: one alert, "had problems"', [count($out) - $before, end($out)['kind'], $data['runs'], $data['partial']], [1, 'wandererDown', 4, true]);
+    // a failed run then: the same outage (no second alert); then a clean run: the recovery, from the first half problem
+    wanderer_history_failed($db, $half, 'import', 'Wanderer answered 500');
+    check('half problems then a failed run: the same outage', count(outbox($db, WA_MASK)) - $before, 1);
+    wanderer_history_succeeded($db, $half, []);
+    $out = outbox($db, WA_MASK);
+    $data = json_decode(end($out)['data'] ?? '{}', true);
+    check('then a clean run: works again, after the whole outage', [count($out) - $before, end($out)['kind'], $data['after']], [2, 'wandererUp', '10 min']);
+
+    // ---- a link that is gone (a stream's last word after a Disconnect): no rows, no message ----
+    $gone = add_link($db, WA_MASK, 'golf-chain');
+    $db->prepare('DELETE FROM fork_wanderer_maps WHERE linkID = ?')->execute([$gone]);
+    wanderer_history_live($db, $gone, 'Live updates: token rejected');
+    wanderer_history_failed($db, $gone, 'import', 'x');
+    wanderer_history_succeeded($db, $gone, [['send', 'x']]);
+    check('a link that is gone: no history rows', (int) q($db, 'SELECT COUNT(*) n FROM fork_wanderer_history WHERE linkID = ?', [$gone])[0]['n'], 0);
 } finally {
     cleanup($db);
 }

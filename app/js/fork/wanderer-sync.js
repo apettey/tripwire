@@ -232,11 +232,13 @@ const wandererSync = {
 			+ "<table class='ws-history-table'>" + rows.join("") + "</table></div>";
 	},
 
-	/** The usage action of a save for the Discord alerts: "alerts_on" / "alerts_off" for a new link with the tick, or a link
-	whose tick changed; null otherwise (no tick in the form: the mask has no Discord) */
+	/** The usage action of a save for the Discord alerts: "alerts_off" for a new link saved unticked, "alerts_on" /
+	"alerts_off" for a link whose tick changed; null otherwise (a new link left on the default, so the counts are choices;
+	no tick in the form: the mask has no Discord) */
 	alertAction: function(link, f) {
 		if (!f || typeof f.alertDiscord !== "boolean") { return null; }
-		if (link && !!link.alertDiscord === f.alertDiscord) { return null; }
+		if (!link) { return f.alertDiscord ? null : "alerts_off"; }
+		if (!!link.alertDiscord === f.alertDiscord) { return null; }
 		return f.alertDiscord ? "alerts_on" : "alerts_off";
 	},
 

@@ -35,7 +35,6 @@ CREATE TABLE IF NOT EXISTS `fork_wanderer_maps` (
       `unconnected` int NOT NULL DEFAULT 0,
       `alertDiscord` tinyint(1) NOT NULL DEFAULT 1,      -- Discord alerts on (wanderer/history.php)
       `alertWebhookID` int unsigned NOT NULL DEFAULT 0,  -- their webhook (0: the mask's first that works)
-      `failingSince` datetime DEFAULT NULL,              -- when the failed runs in a row began
       `alertedAt` datetime DEFAULT NULL,                 -- when this outage's alert was queued (NULL: none)
       `createdBy` varchar(100) NOT NULL DEFAULT '',
       `updatedBy` varchar(100) NOT NULL DEFAULT '',

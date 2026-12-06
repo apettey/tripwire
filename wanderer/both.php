@@ -245,17 +245,19 @@ function wanderer_both_mask(PDO $db, array $row, $reason = 'interval') {
             }
             $fresh = wanderer_link_row($db, $link, $mask);
         }
+        $half = 'send';   // (what the catch below calls a failure: the import's own catch records its failures)
         $p = wanderer_push_run($db, $fresh, ['both' => true]);
         // Wanderer answered a write with an error (it may do so for one object every time): the import still runs,
         // so Wanderer's changes still come in and what came from it is kept alive; the push error is the status problem
         // (also 429, Wanderer slowing the writes down, and 403, a token that may read but not write)
         if (!$p['ok'] && !empty($p['writeFailed']) && ((int) $p['status'] >= 500 || in_array((int) $p['status'], [403, 429], true))) {
-            $p = ['ok' => true, 'counts' => $p['counts'], 'fingerprint' => $p['fingerprint'], 'problem' => $p['error'], 'held' => false, 'unsent' => $p['unsent'] ?? [], 'problemIsError' => true];
+            $p = ['ok' => true, 'counts' => $p['counts'], 'fingerprint' => $p['fingerprint'], 'problem' => $p['error'], 'held' => false, 'unsent' => $p['unsent'] ?? [], 'historyText' => $p['error']];
         }
         if (!$p['ok']) {
             return wanderer_record_failure($db, $fresh, $p['status'], 'Sending to Wanderer: ' . $p['error'], 'send') + ['fingerprint' => $p['fingerprint']];
         }
         // the import (the lock is the same one, taken again: MySQL named locks count per connection)
+        $half = 'import';
         $r = wanderer_sync_mask($db, $fresh, $reason, $p);
         // more to send than one run writes: the next run soon, as for a push link (not at the interval)
         if ($r['ok'] && !empty($p['counts']['pending'])) {
@@ -264,7 +266,7 @@ function wanderer_both_mask(PDO $db, array $row, $reason = 'interval') {
         return $r + ['fingerprint' => $p['fingerprint'], 'push' => $p['counts']];
     } catch (Throwable $e) {
         wanderer_log(wanderer_link_label($row) . ': run both ways failed: ' . $e->getMessage());
-        return wanderer_record_failure($db, $row, 0, 'Internal error while syncing (see the server log)');
+        return wanderer_record_failure($db, $row, 0, 'Internal error while syncing (see the server log)', $half ?? 'import');
     } finally {
         $db->prepare('SELECT RELEASE_LOCK(CONCAT(LEFT(DATABASE(), 40), ".", ?))')->execute([$lock]);
     }

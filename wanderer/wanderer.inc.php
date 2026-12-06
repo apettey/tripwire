@@ -19,7 +19,7 @@
 //          come from Wanderer only.
 // Shared: http.php (requests with the SSRF guard), public/wanderer.php (Mask Admin endpoint), history.php (each link's
 // last problems and recoveries, fork_wanderer_history, and the Discord alert when a link fails for a while and when it
-// works again: once per outage, per link alertDiscord / alertWebhookID, state in failingSince / alertedAt).
+// works again: once per outage, per link alertDiscord / alertWebhookID, state in alertedAt).
 //
 // Several links of one mask: each keeps its own mappings (fork_wanderer_objects / fork_wanderer_pushed, by linkID) and
 // status, and runs on its own schedule; runs of one mask take turns (the mask's lock), so two never write its chain at
@@ -63,7 +63,6 @@ const WANDERER_DDL = [
       `unconnected` int NOT NULL DEFAULT 0,
       `alertDiscord` tinyint(1) NOT NULL DEFAULT 1,
       `alertWebhookID` int unsigned NOT NULL DEFAULT 0,
-      `failingSince` datetime DEFAULT NULL,
       `alertedAt` datetime DEFAULT NULL,
       `createdBy` varchar(100) NOT NULL DEFAULT '',
       `updatedBy` varchar(100) NOT NULL DEFAULT '',
@@ -134,8 +133,7 @@ const WANDERER_COLUMNS = [
     // working one), when the failed runs in a row began, and when the outage's alert was queued (NULL: none yet)
     ['fork_wanderer_maps', 'alertDiscord', '`alertDiscord` tinyint(1) NOT NULL DEFAULT 1 AFTER `unconnected`'],
     ['fork_wanderer_maps', 'alertWebhookID', '`alertWebhookID` int unsigned NOT NULL DEFAULT 0 AFTER `alertDiscord`'],
-    ['fork_wanderer_maps', 'failingSince', '`failingSince` datetime DEFAULT NULL AFTER `alertWebhookID`'],
-    ['fork_wanderer_maps', 'alertedAt', '`alertedAt` datetime DEFAULT NULL AFTER `failingSince`'],
+    ['fork_wanderer_maps', 'alertedAt', '`alertedAt` datetime DEFAULT NULL AFTER `alertWebhookID`'],
 ];
 
 const WANDERER_DIRECTIONS = ['pull', 'push', 'both'];
@@ -329,7 +327,7 @@ function wanderer_public_state(?array $row, $now = null) {
         'firstImportAt' => $iso($row['firstImportAt']), 'homeSystemID' => (int) $row['homeSystemID'], 'unconnected' => (int) $row['unconnected'],
         'updatedBy' => $row['updatedBy'], 'updatedAt' => $iso($row['updatedAt']),
         'alertDiscord' => (bool) ($row['alertDiscord'] ?? 1), 'alertWebhookID' => (int) ($row['alertWebhookID'] ?? 0),
-        'failingSince' => $iso($row['failingSince'] ?? null), 'alertedAt' => $iso($row['alertedAt'] ?? null),
+        'alertedAt' => $iso($row['alertedAt'] ?? null),
     ];
 }
 

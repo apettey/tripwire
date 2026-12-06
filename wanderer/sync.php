@@ -155,8 +155,9 @@ function wanderer_sync_mask(PDO $db, array $row, $reason = 'interval', ?array $p
                 (int) $model['stats']['homeSystemID'], (int) $model['stats']['unconnected'], $approve ?: null, $planned ? 1 : 0, $link]);
         // the history: what still went wrong (changes not written; both ways: the sending half's errors), else a recovery
         $problems = [];
-        if ($counts['errors']) $problems[] = ['import', $counts['errors'] . ' change(s) could not be written; see the server log'];
-        if ($push !== null && !empty($push['problemIsError']) && $push['problem'] !== '') $problems[] = ['send', 'Sending to Wanderer: ' . $push['problem']];
+        // (without the count, so repeats group: the status has it)
+        if ($counts['errors']) $problems[] = ['import', 'Some changes could not be written; see the server log'];
+        if ($push !== null && ($push['historyText'] ?? '') !== '') $problems[] = ['send', 'Sending to Wanderer: ' . $push['historyText']];
         wanderer_history_succeeded($db, $link, $problems);
         return ['ok' => true, 'counts' => $counts, 'seeded' => $seeded];
     } catch (Throwable $e) {
@@ -176,15 +177,13 @@ function wanderer_held_text($held) {
 }
 
 /**
- * A failed run: the status, the backoff, failingSince (when the failed runs in a row began; set before failures, which
- * the same statement raises) and the history row and Discord alert (wanderer/history.php). $dir: 'import' or 'send'
- * (default: 'send' for a push link, else 'import').
+ * A failed run: the status, the backoff, and the history row and Discord alert (wanderer/history.php). $dir: 'import'
+ * or 'send' (default: 'send' for a push link, else 'import').
  */
 function wanderer_record_failure(PDO $db, array $row, $status, $error, $dir = null) {
     $failures = (int) $row['failures'] + 1;
     $next = time() + wanderer_backoff($failures, $row['intervalMin']);
-    $db->prepare('UPDATE fork_wanderer_maps SET lastRunAt = UTC_TIMESTAMP(), lastError = ?, lastErrorAt = UTC_TIMESTAMP(),
-            failingSince = IF(failures = 0 OR failingSince IS NULL, UTC_TIMESTAMP(), failingSince), failures = ?, nextRunAt = ? WHERE linkID = ?')
+    $db->prepare('UPDATE fork_wanderer_maps SET lastRunAt = UTC_TIMESTAMP(), lastError = ?, lastErrorAt = UTC_TIMESTAMP(), failures = ?, nextRunAt = ? WHERE linkID = ?')
         ->execute([mb_substr((string) $error, 0, 255), $failures, wanderer_utc($next), (int) $row['linkID']]);
     wanderer_log(wanderer_link_label($row) . ': ' . $error . ($status ? " (HTTP $status)" : ''));
     wanderer_history_failed($db, (int) $row['linkID'], $dir ?? (wanderer_direction($row) === 'push' ? 'send' : 'import'), $error);

@@ -515,7 +515,8 @@ to its "Set a home system" warning when the notice was posted ("A notice was pos
 (against the dev stack's MySQL, worker and `discord-mock`).
 
 **Wanderer link failing / working again** (`discord/wanderer_alert.php`, no type of its own: a tick per Wanderer link in
-Mask Admin > Wanderer, on by default). A link whose runs have failed 3 times in a row over 5 minutes posts once to the
+Mask Admin > Wanderer, on by default). A link whose last 3 runs or more failed (or had one half's problem) over 5 minutes
+posts once to the
 mask's first working webhook (or the one picked for the link), and once when it works again; fixed text, no pings. See
 [Wanderer map sync](#wanderer-map-sync) > Problem history and Discord alerts.
 
@@ -1131,12 +1132,14 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   a run that works after problems adds "Working again, after 2 h of problems". Recorded by every run (a failed run, and
   a run that works with changes Wanderer refused or a both-ways link's sending half failing) and by the event stream (a
   refusal such as a rejected token; a map or server without live updates is not a problem). Disconnect, or pointing the
-  link at another map or direction, deletes its history. A link whose runs have failed 3 times in a row
-  (`WANDERER_ALERT_RUNS`) over at least 5 minutes (`WANDERER_ALERT_SECONDS`; `fork_wanderer_maps.failingSince`) posts
-  once to the mask's Discord (outbox kind `wandererDown`, text in `discord/wanderer_alert.php`: the mask, the map, the
-  direction, the failed runs and the last error; no pings, no address or token); `alertedAt` marks the outage as told,
-  so nothing more is posted until a run works again, which posts once that it recovered (`wandererUp`, with how long it
-  was failing). A run that works with one half's problem counts as working (history only). Per link, Change... has the
+  link at another map or direction, deletes its history. An outage is the run problems in the history since the last
+  recovery (failed runs, and runs that worked with one half's problem); once it spans 3 runs (`WANDERER_ALERT_RUNS`)
+  and at least 5 minutes (`WANDERER_ALERT_SECONDS`), the link posts once to the mask's Discord (outbox kind
+  `wandererDown`, text in `discord/wanderer_alert.php`: the mask, the map, the direction, the runs, "failing" or "has
+  problems", and the last error; no pings, no address or token); `fork_wanderer_maps.alertedAt` marks the outage as
+  told, so nothing more is posted until a run works without a problem, which posts once that it recovered
+  (`wandererUp`, with how long since the outage's first problem). Disconnecting a link, or pointing it at another map,
+  mid-outage posts nothing more. Per link, Change... has the
   tick "Post when this map stops syncing, and when it works again" (on by default; `alertDiscord`) and, with several
   webhooks, which one (`alertWebhookID`; 0 or a webhook that is gone or broken: the mask's first that works). Only masks
   that can have [Discord notifications](#discord-notifications) (corporation masks with a Tripwire admin) and have a
