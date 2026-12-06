@@ -234,7 +234,7 @@ function wanderer_push_desired(array $sigs, array $holes, array $holeTypes, $now
  * ["low:high" => true] (gates, jump bridges: other connection types), 'links' => [system id => number of connections of
  * any type], 'sigs' => ["system:abc123" => ['id', 'have' => the fields as Wanderer has them now]], 'pos' => [system id =>
  * [x, y]] (where the map shows it: position_x / position_y, the top left of its box, in px; only when both are numbers),
- * 'home' => the first system marked Home (status 8) or null].
+ * 'home' => the system marked Home (status 8; of several, the lowest id, whatever the answer's order) or null].
  */
 function wanderer_push_index(array $systems, array $signatures) {
     $data = wanderer_data($systems);
@@ -249,7 +249,7 @@ function wanderer_push_index(array $systems, array $signatures) {
             || trim((string) ($s['description'] ?? '')) !== '' || wanderer_labels($s['labels'] ?? '') !== [];
         $out['systems'][$id] = ['marked' => $marked];
         if (is_numeric($s['position_x'] ?? null) && is_numeric($s['position_y'] ?? null)) $out['pos'][$id] = [(int) round($s['position_x']), (int) round($s['position_y'])];
-        if ($out['home'] === null && (int) ($s['status'] ?? 0) === 8) $out['home'] = $id;
+        if ((int) ($s['status'] ?? 0) === 8 && ($out['home'] === null || $id < $out['home'])) $out['home'] = $id;
     }
     foreach ((isset($data['connections']) && is_array($data['connections']) ? $data['connections'] : []) as $c) {
         if (!is_array($c)) continue;
@@ -277,14 +277,19 @@ function wanderer_push_index(array $systems, array $signatures) {
 
 /**
  * No solo systems: a system with no wormhole connection is not synced. Leaves out of $desired the signatures whose system
- * is neither an end of a connection Tripwire has ($desired's conns) nor an end of a wormhole connection on the Wanderer
+ * is neither an end of a connection Tripwire has ($desired's conns; not one a Wanderer user deleted, 'dismissed', nor one
+ * in $opts['gone']) nor an end of a wormhole connection on the Wanderer
  * map that stays (not one the push removes this run: its mapping row, not dismissed, gone from Tripwire and not
  * protected). A gate or jump bridge doesn't count. Returns [$desired without them (stats: 'signatures' lowered, 'solo' =
  * how many were left out), ["sig:key" => true] (the keys left out)]. $mapping, $w, $opts: as wanderer_push_plan's.
  */
 function wanderer_push_drop_solo(array $desired, array $mapping, array $w, array $opts = []) {
     $anchor = [];
-    foreach ($desired['conns'] as $c) $anchor[(int) $c['source']] = $anchor[(int) $c['target']] = true;
+    foreach ($desired['conns'] as $key => $c) {
+        // (not one a Wanderer user deleted while Tripwire keeps the hole, or one the import knows is gone from the map)
+        if (!empty($mapping['conn:' . $key]['dismissed']) || isset($opts['gone']['conn:' . $key])) continue;
+        $anchor[(int) $c['source']] = $anchor[(int) $c['target']] = true;
+    }
     foreach ($w['conns'] ?? [] as $key => $c) {
         $row = $mapping['conn:' . $key] ?? null;
         if ($row && empty($row['dismissed']) && !isset($desired['conns'][$key]) && !isset($opts['protect']['conn:' . $key])) continue;
@@ -327,8 +332,9 @@ function wanderer_push_drop_solo(array $desired, array $mapping, array $w, array
  * new (wanderer_both_gone).
  * Signatures in a system with no connection are left out first (wanderer_push_drop_solo; not with $opts['keepSolo']):
  * what the push created of them is removed from Wanderer, anything else (adopted, linked: Wanderer users') only forgotten.
- * A system the push created ('created') that nothing needs any more, unmarked, is removed ('delete' sys, its Wanderer id is
- * the solar system id) once no connection (of any type) or signature is left on it in Wanderer; while the push still
+ * A system the push created ('created') that nothing needs any more, unmarked and not pinned (a Wanderer user moved it,
+ * push_layout.php), is removed ('delete' sys, its Wanderer id is the solar system id) once no connection (of any type) or
+ * signature is left on it in Wanderer, in two snapshots in a row ('miss' first: the row's 'missing' counts them); while the push still
  * removes some of them this run, it waits for the next run; with others' connections or signatures it is only forgotten.
  * No system is removed while the answer lists no connections at all but the push has seen some (a broken answer).
  */
@@ -435,6 +441,7 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
         if (isset($desired[$list][$row['key']])) continue;
         $there = $w[$list][$row['key']] ?? null;
         if (!$there && $row['kind'] === 'sig' && $sigsHeld && !$row['dismissed']) continue;   // (removed next time, if still there)
+        if (isset($solo[$mk]) && $row['dismissed']) continue;   // (still in Tripwire: a Wanderer user's delete stays respected)
         if ($row['dismissed'] || !$there) { $actions[] = ['op' => 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row]; continue; }
         // still in Tripwire, in a system with no connection: removed only where the push created it (a Wanderer user's
         // signature the push adopted or linked stays theirs)
@@ -471,7 +478,7 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
         $id = (int) $row['key'];
         if ($row['kind'] !== 'sys' || isset($needed[$id]) || isset($holding[$id])) continue;
         if ($sigsHeld) continue;   // its signatures aren't known this time: decided next run
-        if (($row['origin'] ?? '') === 'created' && isset($w['systems'][$id]) && empty($w['systems'][$id]['marked'])) {
+        if (($row['origin'] ?? '') === 'created' && isset($w['systems'][$id]) && empty($w['systems'][$id]['marked']) && empty($row['state']['pin'])) {
             if (!$connsListed) continue;
             $others = (int) ($w['links'][$id] ?? 0) - (int) ($leavingConn[$id] ?? 0);
             $waiting = !empty($leavingConn[$id]);
@@ -481,8 +488,10 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
                 else $others++;
             }
             if (!$others) {
-                // bare once this run's removals are done: removed then (next run), or now
-                if (!$waiting) $actions[] = ['op' => 'delete', 'kind' => 'sys', 'key' => $row['key'], 'row' => $row, 'wid' => (string) $id];
+                // bare once this run's removals are done: removed then; bare now: removed once it is so in two snapshots
+                // in a row (a Wanderer user adding something to it meanwhile keeps it)
+                if (!$waiting) $actions[] = (int) ($row['missing'] ?? 0) < 1 ? ['op' => 'miss', 'kind' => 'sys', 'key' => $row['key'], 'row' => $row]
+                    : ['op' => 'delete', 'kind' => 'sys', 'key' => $row['key'], 'row' => $row, 'wid' => (string) $id];
                 continue;
             }
         }

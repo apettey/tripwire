@@ -452,6 +452,15 @@ $soloOps = function ($plan) { return array_values(array_filter(array_map(functio
 check('solo now: missing once', $soloOps(wanderer_plan($soloSnap, $zRow, $zTw)), ['miss:sig:zSite']);
 $zRow['sig:zSite']['missing'] = 1;
 check('solo now, twice: let go of (not deleted from Tripwire)', $soloOps(wanderer_plan($soloSnap, $zRow, $zTw)), ['forget:sig:zSite']);
+// gone from the map while its Tripwire signature is in a system with no connection there (the push removed it as solo,
+// both ways): let go of the same way, never deleted from Tripwire
+$zGone = $usnap(['cHX' => [$H, $X]], ['site' => ['solar_system_id' => $X, 'eve_id' => 'GGG-777', 'group' => 'Data Site', 'name' => 'Ruins']]);
+$zRow['sig:zSite']['missing'] = 0;
+check('gone, its system with no connection: missing once', $soloOps(wanderer_plan($zGone, $zRow, $zTw)), ['miss:sig:zSite']);
+$zRow['sig:zSite']['missing'] = 1;
+check('gone, its system with no connection, twice: let go of (not deleted from Tripwire)', $soloOps(wanderer_plan($zGone, $zRow, $zTw)), ['forget:sig:zSite']);
+$xTw = $zTw; $xTw['sigs'][70]['systemID'] = $X;
+check('gone from a connected system: deleted from Tripwire as before', $soloOps(wanderer_plan($zGone, $zRow, $xTw)), ['delete:sig:zSite']);
 // a side linked in Wanderer leaves no blank side there: X's other unlinked signature is a lone hole as before
 $um3 = $usnap(['cHX' => [$H, $X]], ['sX1' => ['solar_system_id' => $X, 'eve_id' => 'AAA-111', 'linked_system_id' => $H], 'sX2' => ['solar_system_id' => $X, 'eve_id' => 'HHH-888'],
     'sH1' => ['solar_system_id' => $H, 'eve_id' => 'III-999', 'linked_system_id' => $X]]);

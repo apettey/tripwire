@@ -22,7 +22,8 @@
 // the group's systems were placed for another group (it joined home's chain, left it, two groups merged, home moved).
 // Each system the push places keeps ['x', 'y', 'r' (the group it was placed for: home's id, or another group's)] in its
 // mapping state (fork_wanderer_pushed). Only systems the push created and nobody marked are ever moved; one a Wanderer
-// user moved (it isn't where the push put it) is theirs from then on ('pin'), as are marked, locked and adopted ones. So
+// user moved (it isn't where the push put it; one added before the layout: not on Wanderer's own grid) is theirs from
+// then on ('pin'), as are marked, locked and adopted ones. So
 // a run that changes nothing moves nothing, and the push and Wanderer users never move the same system back and forth.
 
 const WANDERER_LAYOUT_COL = 210;     // px between columns (Wanderer's box is 130 wide)
@@ -100,9 +101,15 @@ function wanderer_layout_tree(array $adj, array $members, $root) {
 function wanderer_push_layout(array $actions, array $desired, array $mapping, array $w, $homeID = 0, array $opts = []) {
     // the groups: Tripwire's connections, and the wormhole connections on the map that stay (not ones the push removes
     // this run, as wanderer_push_drop_solo): what the map will show
+    // An answer without positions (an older Wanderer?): nothing to lay out against; Wanderer places the new systems
+    if (!empty($w['systems']) && empty($w['pos'])) return $actions;
     $adj = [];
     $edges = [];
-    foreach ($desired['conns'] as $c) $edges[] = [(int) $c['source'], (int) $c['target']];
+    foreach ($desired['conns'] as $key => $c) {
+        // (not one a Wanderer user deleted while Tripwire keeps the hole, nor one gone from the map: not drawn)
+        if (!empty($mapping['conn:' . $key]['dismissed']) || isset($opts['gone']['conn:' . $key])) continue;
+        $edges[] = [(int) $c['source'], (int) $c['target']];
+    }
     foreach ($w['conns'] ?? [] as $key => $c) {
         $row = $mapping['conn:' . $key] ?? null;
         if ($row && empty($row['dismissed']) && !isset($desired['conns'][$key]) && !isset($opts['protect']['conn:' . $key])) continue;
@@ -135,8 +142,10 @@ function wanderer_push_layout(array $actions, array $desired, array $mapping, ar
         $state[$id] = $st;
         if (isset($w['systems'][$id]) && $pos) {
             $ours = $row && ($row['origin'] ?? '') === 'created' && empty($w['systems'][$id]['marked']) && empty($st['pin']);
-            if ($ours && isset($st['x'], $st['y']) && [(int) $st['x'], (int) $st['y']] !== $pos) {
-                // not where the push put it: a Wanderer user moved it, theirs from now on
+            // not where the push put it: a Wanderer user moved it, theirs from now on. Added before the layout (no record):
+            // where Wanderer put it is a spot of its grid (180 x 75 px from 0,0), anywhere else a Wanderer user dragged it
+            $moved = isset($st['x'], $st['y']) ? [(int) $st['x'], (int) $st['y']] !== $pos : ($pos[0] % 180 !== 0 || $pos[1] % 75 !== 0);
+            if ($ours && $moved) {
                 $out[] = ['op' => 'place', 'kind' => 'sys', 'key' => (string) $id, 'row' => $row, 'state' => $st + ['pin' => true]];
                 $ours = false;
             }

@@ -205,7 +205,9 @@ try {
     check('gone from the map, the system left on it', [wconn($F, J2, NEWJ), visible($F, NEWJ), wsig($F, J2, 'PQR-111')], [null, true, null]);
     wanderer_push_mask($db, linkRow($db, $mask), 'interval');
     check('the other side is forgotten by the next run', (int) q($db, 'SELECT COUNT(*) n FROM fork_wanderer_pushed WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?) AND pushKey LIKE ?', [$mask, NEWJ . ':%'])[0]['n'], 0);
-    check('and the system the push added, bare now, is removed from the map (no solo systems)', [visible($F, NEWJ), in_array('DELETE systems/' . NEWJ, $writes, true)], [false, true]);
+    check('the system the push added, bare now, waits for a second snapshot', [visible($F, NEWJ), in_array('DELETE systems/' . NEWJ, $writes, true)], [true, false]);
+    wanderer_push_mask($db, linkRow($db, $mask), 'interval');
+    check('and is removed from the map the run after (no solo systems)', [visible($F, NEWJ), in_array('DELETE systems/' . NEWJ, $writes, true)], [false, true]);
     check('the adopted hole and the home system stay', [wconn($F, HOME, J2) !== null, visible($F, HOME), visible($F, J2)], [true, true, true]);
 
     // ---- Wanderer refuses: the run fails and backs off; nothing is lost ----

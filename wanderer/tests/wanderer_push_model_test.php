@@ -162,7 +162,13 @@ check('gone from Wanderer once: counted', ops($plan), ['miss conn ' . J2 . ':' .
 $map2 = $map; $map2['conn:' . J2 . ':' . J3]['missing'] = 1;
 check('gone twice: left alone (not written again)', ops(wanderer_push_plan($d, $map2, $gone)), ['dismiss conn ' . J2 . ':' . J3]);
 $map2['conn:' . J2 . ':' . J3]['dismissed'] = true;
-check('dismissed: nothing while Tripwire keeps it', wanderer_push_plan($d, $map2, $gone), []);
+check('dismissed: not written again while Tripwire keeps it; J3 has no connection on the map now (solo): the signature the push wrote there goes',
+    ops(wanderer_push_plan($d, $map2, $gone)), ['delete sig ' . J3 . ':ghi111']);
+$goneJ3 = $gone; unset($goneJ3['sigs'][J3 . ':ghi111'], $goneJ3['links'][J3]);
+$map2b = $map2; unset($map2b['sig:' . J3 . ':ghi111']);
+check('dismissed, the runs after: nothing (J3 is left to Wanderer users while Tripwire keeps the hole they deleted), the connection never written again',
+    [ops(wanderer_push_plan($d, $map2b, $goneJ3)), ops(wanderer_push_plan($d, array_merge($map2b, ['sys:' . J3 => array_merge($map2b['sys:' . J3], ['missing' => 1])]), $goneJ3))],
+    [[], []]);
 check('back on the map: seen again', ops(wanderer_push_plan($d, array_merge($map, ['conn:' . J2 . ':' . J3 => array_merge($map['conn:' . J2 . ':' . J3], ['missing' => 1])]), $full)), ['seen conn ' . J2 . ':' . J3]);
 
 // Written but never seen (Wanderer didn't take it): written again, given up after WANDERER_PUSH_ATTEMPTS
@@ -186,7 +192,14 @@ check('removed by its Wanderer id', array_map(function ($a) { return $a['wid'] ?
 $bare = $full; unset($bare['conns'][J2 . ':' . J3], $bare['sigs'][J2 . ':def456'], $bare['sigs'][J3 . ':ghi111']); $bare['links'] = [HOME => 1, J2 => 1];
 $mapBare = $map; unset($mapBare['conn:' . J2 . ':' . J3], $mapBare['sig:' . J2 . ':def456'], $mapBare['sig:' . J3 . ':ghi111']);
 $planBare = wanderer_push_plan($d3, $mapBare, $bare);
-check('the run after: the bare system the push added is removed, by its solar system id', [ops($planBare), $planBare[0]['wid']], [['delete sys ' . J3], (string) J3]);
+check('the run after: the bare system the push added is counted (bare once)', ops($planBare), ['miss sys ' . J3]);
+$mapBare['sys:' . J3]['missing'] = 1;
+$planBare = wanderer_push_plan($d3, $mapBare, $bare);
+check('bare in two snapshots in a row: removed, by its solar system id', [ops($planBare), $planBare[0]['wid']], [['delete sys ' . J3], (string) J3]);
+$pinned = $mapBare; $pinned['sys:' . J3]['state'] = ['x' => 420, 'y' => 0, 'r' => HOME, 'pin' => true];
+check('a bare system a Wanderer user moved (pinned) stays: only forgotten', ops(wanderer_push_plan($d3, $pinned, $bare)), ['forget sys ' . J3]);
+$notBare = $bare; $notBare['links'][J3] = 1;
+check('a Wanderer user connects it meanwhile: it stays (forgotten)', ops(wanderer_push_plan($d3, $mapBare, $notBare)), ['forget sys ' . J3]);
 $kept = $full; $kept['systems'][J3]['marked'] = true;
 check('a system a Wanderer user marked stays (forgotten)', [in_array('forget sys ' . J3, ops(wanderer_push_plan($d3, $map, $kept)), true), in_array('delete sys ' . J3, ops(wanderer_push_plan($d3, $map, $kept)), true)], [true, false]);
 $linked = $full; $linked['links'][J3] = 2;
@@ -339,7 +352,9 @@ check("solo now: a Wanderer user's signature the push adopted is only let go of 
     ['forget sig ' . SOLO . ':vvv100', 'forget sys ' . SOLO]);
 $soloGone = $soloW; unset($soloGone['sigs'][SOLO . ':vvv100']);
 $soloMap2 = $soloMap; unset($soloMap2['sig:' . SOLO . ':vvv100']);
-check('solo now, the run after: the bare system the push created is removed', ops(wanderer_push_plan($ds, $soloMap2, $soloGone)), ['delete sys ' . SOLO]);
+check('solo now, the run after: the bare system the push created is counted', ops(wanderer_push_plan($ds, $soloMap2, $soloGone)), ['miss sys ' . SOLO]);
+$soloMap2['sys:' . SOLO]['missing'] = 1;
+check('and removed the run after that', ops(wanderer_push_plan($ds, $soloMap2, $soloGone)), ['delete sys ' . SOLO]);
 $soloMarked = $soloGone; $soloMarked['systems'][SOLO]['marked'] = true;
 check('a marked (or locked) system is never removed: only forgotten', ops(wanderer_push_plan($ds, $soloMap2, $soloMarked)), ['forget sys ' . SOLO]);
 $soloAdoptedSys = $soloMap2; $soloAdoptedSys['sys:' . SOLO]['origin'] = 'adopted';
@@ -412,6 +427,26 @@ check('layout: no home: the biggest group first, from its lowest system, as a bl
     [$nh[HOME], $nh[L1], $nh[S1]], [[630, 75], [840, 75], [1470, 75]]);
 $mk = $lw; $mk['home'] = HOME;
 check('layout: the system marked Home in Wanderer is home when the mask has none', $posOf(wanderer_push_layout(wanderer_push_plan($ld, [], $mk), $ld, [], $mk, 0)), $lp);
+
+// ---- Review round 1 (layout) ----
+// Several systems marked Home: the lowest id, whatever order Wanderer answers in
+$twoHomes = function ($ids) { return ['data' => ['systems' => array_map(function ($id) { return ['solar_system_id' => $id, 'status' => 8, 'position_x' => 0, 'position_y' => 0]; }, $ids)]]; };
+check('home mark: the lowest id of several, in any order', [wanderer_push_index($twoHomes([J3, J2]), ['data' => []])['home'], wanderer_push_index($twoHomes([J2, J3]), ['data' => []])['home']], [J2, J2]);
+// One of the push's systems from before the layout, dragged off Wanderer's grid by a Wanderer user: theirs (pinned), the rest laid out
+$grid2 = $grid; $grid2['pos'][L5] = [905, 610];
+$re2 = wanderer_push_layout(wanderer_push_plan($ld, $legacy, $grid2), $ld, $legacy, $grid2, HOME);
+$l5 = array_values(array_filter($re2, function ($a) { return $a['kind'] === 'sys' && $a['key'] === (string) L5; }));
+check('layout: a system from before the layout off the grid Wanderer uses (dragged) is pinned, never moved', [count($l5), $l5[0]['op'], $l5[0]['state']['pin'] ?? null, isset($l5[0]['pos'])], [1, 'place', true, false]);
+check('layout: the others from before are still laid out once', isset($posOf($re2)[L1], $posOf($re2)[S1]), true);
+// An answer without positions: nothing to lay out against; the creates go without one (Wanderer places them), nothing moves
+$nopos = $lw; $nopos['pos'] = [];
+check('layout: an answer without positions changes nothing', wanderer_push_layout($lplan, $ld, [], $nopos, HOME), $lplan);
+// A connection the import knows is gone from the map ($opts['gone']) or one a Wanderer user deleted ('dismissed') anchors nothing
+$offMap = $full; unset($offMap['conns'][J2 . ':' . J3]);
+$dg = wanderer_push_drop_solo($d, [], $offMap, ['gone' => ['conn:' . J2 . ':' . J3 => true]]);
+check('solo: a connection gone from the map anchors nothing', isset($dg[1]['sig:' . J3 . ':ghi111']), true);
+$lone = function ($o) use ($lw) { return wanderer_push_layout([['op' => 'create', 'kind' => 'sys', 'key' => (string) L2, 'obj' => ['state' => []]]], ldesired([[HOME, L2]]), [], $lw, HOME, $o)[0]['pos']; };
+check('layout: nor groups anything (no longer next to home: a group of its own, to the side)', [$lone([]), $lone(['gone' => ['conn:' . HOME . ':' . L2 => true]])], [[210, 0], [630, 0]]);
 
 echo ($failures ? "FAILED $failures of $count" : "OK: $count checks") . "\n";
 exit($failures ? 1 : 0);

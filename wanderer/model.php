@@ -14,6 +14,8 @@
 //   solo       key = Wanderer signature id    a signature left out because its system has no wormhole connection on the
 //                                             map (no solo systems: such a system isn't synced either way, see
 //                                             wanderer_push_drop_solo); => true. Its notes and structures still come in
+//   connected  key = solar system id          the systems on a wormhole connection on the map (=> true; empty on an answer
+//                                             without any: not taken as "nothing connected")
 // wanderer_plan() compares that with what the last sync stored (fork_wanderer_objects) and what Tripwire has now, and
 // says what to create, adopt, update, delete or leave alone. wanderer/apply.php does it.
 
@@ -455,6 +457,7 @@ function wanderer_model(array $systems, array $signatures, ?array $structures, $
             'note' => wanderer_clip($s['notes'] ?? '', 450),
         ]];
     }
+    $out['connected'] = $connected;
     return $out;
 }
 
@@ -794,9 +797,13 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
             elseif ($row['kind'] === 'sig') $taken = isset($claimedSig[(int) $ids[0]]);
             elseif ($row['kind'] === 'structure') $taken = isset($claimedStructure[(int) $ids[0]]);
         }
-        // its system has no connection on the map any more (wanderer_model 'solo'): let go of once that is so in two
-        // snapshots in a row; Tripwire keeps it as it is (not counted for the holds: nothing is removed)
-        if (($row['kind'] === 'sig' || $row['kind'] === 'whsig') && isset($model['solo'][$row['key']])) {
+        // its system has no connection on the map any more (wanderer_model 'solo'), or it is gone from the map while its
+        // Tripwire signature is in a system with no connection there (the push removed it as solo, wanderer_push_drop_solo;
+        // or a Wanderer user did, in a system that isn't synced): let go of once that is so in two snapshots in a row;
+        // Tripwire keeps it as it is (not counted for the holds: nothing is removed)
+        $soloSys = $row['kind'] === 'sig' && $still && !empty($model['connected'])
+            && !isset($model['connected'][(int) ($tw['sigs'][(int) $row['ids'][0]]['systemID'] ?? 0)]);
+        if (($row['kind'] === 'sig' || $row['kind'] === 'whsig') && (isset($model['solo'][$row['key']]) || $soloSys)) {
             $actions[] = ['op' => (int) ($row['missing'] ?? 0) < 1 ? 'miss' : 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row];
             continue;
         }
