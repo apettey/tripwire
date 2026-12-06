@@ -60,6 +60,9 @@ No new tip: the existing Mask Admin > Wanderer tip leads to the same page, where
   Tripwire), so a stable band is never sent over Wanderer's stable band (else each keep-alive reset Wanderer's count and
   the hole never went EOL on either side); stable <-> EOL still goes out.
 - Linking a signature Tripwire has as "unknown" fills in Wanderer's type and name.
+- The push (also one way) writes only the destination class into a signature's `custom_info` and keeps the rest of
+  Wanderer's (`wanderer_push_info`): replacing it lost a lone wormhole signature's EOL and mass, and both ways the import
+  then set the hole stable in Tripwire. The K162 side is also told when the type isn't known (from the hole's side).
 - Linking a hole Tripwire has one side of still fills in what Tripwire doesn't know: the far side's system and a blank
   signature ID (a pilot scans in Tripwire, a Wanderer user jumps it).
 - "Sync now" is cleared as soon as a both-ways run starts, also one that fails.
@@ -82,6 +85,8 @@ No new tip: the existing Mask Admin > Wanderer tip leads to the same page, where
 - Known limit: a hole Wanderer had first (for example one it added itself from a pilot's jump before Tripwire's first
   look) lives as long as Wanderer says, also when Tripwire knows it has longer: Wanderer's "normal" band turns it EOL
   after 24 h, and that comes into Tripwire.
+- Known limit: a hole to a system not on the map (a signature only in Wanderer) keeps Wanderer's EOL and mass: a pilot
+  marking it EOL in Tripwire doesn't go out.
 - Known limit: a pilot's edit made during a run (seconds), to a field Wanderer also changed, can lose to Wanderer's value.
 - Checked on the dev stack: switching the dev mask to "Both ways" linked the 6 objects both had without a write and
   brought in 9 from Wanderer; renaming a site in Wanderer came into Tripwire and setting a hole critical in Tripwire went

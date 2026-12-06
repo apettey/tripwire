@@ -284,6 +284,21 @@ try {
     both($db, $mask);
     check("Wanderer's EOL comes in, and nothing is sent back", [q($db, 'SELECT life FROM wormholes WHERE id = ?', [$h1])[0]['life'], wconn($F, HOME, J2)['time_status'], $writes], ['critical', 2, []]);
 
+    // ---- a lone wormhole signature (EOL in Wanderer, which keeps that in its custom_info): a pilot corrects the far
+    // side's class in Tripwire; the class goes out, Wanderer's EOL stays on both sides ----
+    $mno = twSig($db, $mask, 'mno345');
+    $mnoHole = q($db, 'SELECT id, life, IF(initialID = ?, secondaryID, initialID) far FROM wormholes WHERE maskID = ? AND ? IN (initialID, secondaryID)', [$mno['id'], $mask, $mno['id']])[0];
+    $db->prepare('UPDATE signatures SET systemID = 1 WHERE id = ?')->execute([$mnoHole['far']]);   // low-sec
+    $writes = [];
+    both($db, $mask, 'change');
+    $info = json_decode(wsig($F, HOME, 'MNO-345')['custom_info'], true);
+    check("a lone wormhole signature's far class corrected in Tripwire: sent, Wanderer's EOL kept",
+        [$writes, $info['k162Type'] ?? null, $info['time_status'] ?? null, q($db, 'SELECT life FROM wormholes WHERE id = ?', [$mnoHole['id']])[0]['life']],
+        [['PUT signatures/' . wsig($F, HOME, 'MNO-345')['id']], 'ls', 1, $mnoHole['life']]);
+    $writes = [];
+    both($db, $mask);
+    check('and then quiet', $writes, []);
+
     // ---- a pilot edits a linked signature's ID: the old one leaves the map, no copy in Tripwire ----
     $db->prepare('UPDATE signatures SET signatureID = "def450" WHERE maskID = ? AND signatureID = "def456"')->execute([$mask]);
     for ($i = 0; $i < 3; $i++) both($db, $mask, 'change');

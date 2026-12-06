@@ -292,5 +292,14 @@ check('both ways, a linked hole turned EOL in Tripwire: sent', $ops(wanderer_pus
 check('unsent: by Wanderer id, as the plan would write them', wanderer_push_unsent($d2, $map, $full), ['c-' . $hk => ['mass_status'], 's-' . HOME . ':mno333' => ['name']]);
 check('unsent: nothing once written', wanderer_push_unsent($d2, mapped($d2, $full), $full), []);
 
+// custom_info: only the destination class is Tripwire's; Wanderer's other keys stay
+check('custom_info: the class put in, the rest kept', json_decode(wanderer_push_info('{"destType":"ls"}', '{"k162Type":"ns","time_status":1,"mass_status":2}'), true),
+    ['destType' => 'ls', 'time_status' => 1, 'mass_status' => 2]);
+check('custom_info: no class known, the rest kept', [wanderer_push_info(null, '{"destType":"ns","time_status":1}'), wanderer_push_info(null, null)], ['{"time_status":1}', null]);
+check('custom_info: the same class is no change (key order, other keys)', [wanderer_push_info_same('{"k162Type":"ns"}', '{"time_status":1,"k162Type":"ns"}'),
+    wanderer_push_info_same('{"destType":"ns"}', '{"k162Type":"ns"}'), wanderer_push_info_same(null, '{"time_status":1}')], [true, false, true]);
+check('custom_info: an update merges with what Wanderer has', wanderer_push_sig_body(['systemID' => HOME, 'state' => ['custom_info' => '{"destType":"ls"}']], ['custom_info'], ['custom_info' => '{"destType":"ns","time_status":1}']),
+    ['custom_info' => '{"destType":"ls","time_status":1}']);
+
 echo ($failures ? "FAILED $failures of $count" : "OK: $count checks") . "\n";
 exit($failures ? 1 : 0);

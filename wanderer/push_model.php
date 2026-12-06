@@ -78,6 +78,27 @@ function wanderer_push_time_status($life, $lifeLeft, $now) {
     return $s > 86400 ? 6 : ($s > 57600 ? 5 : ($s > 16200 ? 4 : 3));
 }
 
+/**
+ * A signature's custom_info as the push writes it: Wanderer's ($have, a JSON text) with only the destination class
+ * Tripwire knows ($mine: {"destType"|"k162Type": class}, or null: none) put in. Wanderer keeps more there (a lone
+ * wormhole signature's time_status and mass_status, which the import reads): replacing it all lost them. Null when empty.
+ */
+function wanderer_push_info($mine, $have) {
+    $out = is_string($have) ? json_decode($have, true) : null;
+    if (!is_array($out)) $out = [];
+    unset($out['destType'], $out['k162Type']);
+    $add = is_string($mine) ? json_decode($mine, true) : null;
+    if (is_array($add)) $out = $add + $out;
+    return $out ? json_encode($out) : null;
+}
+
+/** Whether writing $mine (wanderer_push_info) would leave Wanderer's custom_info as it is */
+function wanderer_push_info_same($mine, $have) {
+    $theirs = is_string($have) ? json_decode($have, true) : null;
+    $merged = wanderer_push_info($mine, $have);
+    return (is_array($theirs) ? $theirs : []) == ($merged === null ? [] : json_decode($merged, true));
+}
+
 /** Whether a Wanderer time_status is a stable band (not EOL: 1 and 2) */
 function wanderer_push_stable_band($status) {
     return in_array((int) $status, [0, 3, 4, 5, 6], true);
@@ -161,7 +182,8 @@ function wanderer_push_desired(array $sigs, array $holes, array $holeTypes, $now
             if ($real !== null && $parent !== null) $type = $parent === $side ? $real : 'K162';
             $info = null;
             if ($other !== null && !wanderer_push_real_system($other) && ($dest = wanderer_push_dest($other)) !== null) {
-                $info = json_encode([$type === 'K162' ? 'k162Type' : 'destType' => $dest]);
+                // (the K162 side: also when the type isn't known, from which side the hole is on)
+                $info = json_encode([$parent !== null && $parent !== $side ? 'k162Type' : 'destType' => $dest]);
             }
             $name = wanderer_clip($s['name'] ?? '', 100);
             $out['sigs'][$key] = ['key' => $key, 'systemID' => $sys, 'state' => [
@@ -332,6 +354,7 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
             $fields = wanderer_changed($row['state'], $obj['state']);
             // Wanderer has it already (the import brought it from there, or someone set it there too): nothing to write
             $write = array_values(array_filter($fields, function ($k) use ($obj, $there, $row, $both, $kind) {
+                if ($k === 'custom_info') return !wanderer_push_info_same($obj['state'][$k], $there['have'][$k] ?? null);
                 if (wanderer_push_same($obj['state'][$k], $there['have'][$k] ?? null)) return false;
                 // a name Wanderer has with extra spaces or over the length is what Tripwire has, as the import clips it
                 if (($k === 'name' || $k === 'description') && is_string($there['have'][$k] ?? null)
@@ -429,6 +452,8 @@ function wanderer_push_sig_body(array $obj, ?array $fields = null, array $have =
     $body = $fields === null ? ['solar_system_id' => (int) $obj['systemID']] : [];
     foreach ($obj['state'] as $k => $v) {
         if ($fields !== null && !in_array($k, $fields, true)) continue;
+        // only the destination class is Tripwire's: the rest of Wanderer's custom_info stays
+        if ($k === 'custom_info') $v = wanderer_push_info($v, $have['custom_info'] ?? null);
         if ($fields === null && ($v === null || $v === '') && isset($have[$k])) { $body[$k] = $have[$k]; continue; }
         // a field Tripwire no longer knows is cleared on update; on create it is left out
         if ($v === null) { if ($fields !== null) $body[$k] = $k === 'linked_system_id' ? null : ''; continue; }
