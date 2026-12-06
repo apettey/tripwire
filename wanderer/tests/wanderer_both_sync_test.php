@@ -64,7 +64,7 @@ const NEWJ = 31001234;   // not on the Wanderer map yet
 $F = fixture();
 $apiStatus = 200;
 $writes = [];
-$failWrites = false;   // Wanderer answers every write with a server error
+$failWrites = false;   // a status (500, 429, 403): Wanderer answers every write with it
 wanderer_resolver(function ($host) { return ['203.0.113.20']; });
 wanderer_transport(function ($url, $headers, $pin, $method = 'GET', $body = null) use (&$F, &$apiStatus, &$noSystems, &$writes, &$failWrites) {
     if (!in_array('Authorization: Bearer ' . $F['token'], $headers, true)) return [401, '{"error":"Unauthorized (invalid token for map)"}', null];
@@ -72,7 +72,7 @@ wanderer_transport(function ($url, $headers, $pin, $method = 'GET', $body = null
     $path = parse_url($url, PHP_URL_PATH);
     parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
     if (!preg_match('~^/api/maps/otherworld-chain/(.+)$~', $path, $m)) return [404, '{}', null];
-    if ($method !== 'GET' && $failWrites) return [500, '{"error":"internal"}', null];
+    if ($method !== 'GET' && $failWrites) return [$failWrites, '{"error":"refused"}', null];
     if ($method !== 'GET') {
         $writes[] = $method . ' ' . $m[1];
         [$status, $answer] = wm_write($F, $method, $m[1], $query, $body === null ? null : json_decode($body, true));
@@ -254,15 +254,34 @@ try {
     both($db, $mask);
     check('and then quiet', array_values(array_filter($writes, function ($x) { return strpos($x, 'DELETE') === 0; })), []);
 
-    // ---- a hole with over a day to live: Wanderer is told 48 h, not its "normal" (24 h, then EOL early, which would come
-    // back to Tripwire); Wanderer counting it down meanwhile changes nothing in Tripwire ----
-    $hh = q($db, 'SELECT initialID, secondaryID FROM wormholes WHERE id = ?', [$h1])[0];
+    // ---- a hole Tripwire sent with over a day to live: Wanderer is told 48 h, not its "normal" (24 h, then EOL early,
+    // which would come back to Tripwire); Wanderer counting it down meanwhile changes nothing in Tripwire ----
+    $hh = q($db, 'SELECT initialID, secondaryID FROM wormholes WHERE id = ?', [$h2])[0];
     $db->prepare('UPDATE signatures SET lifeLength = 172800, lifeLeft = NOW() + INTERVAL 28 HOUR WHERE id IN (?, ?)')->execute([$hh['initialID'], $hh['secondaryID']]);
     both($db, $mask, 'change');
-    check('a hole with 28 h left: sent as 48 h', wconn($F, HOME, J2)['time_status'], 6);
-    setConn($F, HOME, J2, ['time_status' => 5]);
+    check('a hole with 28 h left: sent as 48 h', wconn($F, J2, NEWJ)['time_status'], 6);
+    setConn($F, J2, NEWJ, ['time_status' => 5]);
     $r = both($db, $mask, 'event');
-    check("Wanderer's own count-down changes nothing in Tripwire", [q($db, 'SELECT life FROM wormholes WHERE id = ?', [$h1])[0]['life'], $r['counts']['updated']], ['stable', 0]);
+    check("Wanderer's own count-down changes nothing in Tripwire", [q($db, 'SELECT life FROM wormholes WHERE id = ?', [$h2])[0]['life'], $r['counts']['updated']], ['stable', 0]);
+
+    // ---- a hole both had lives as long as Wanderer says: keep-alive raising Tripwire's life left never resets Wanderer's
+    // count (else neither side ever let it go EOL), and Wanderer's EOL comes in ----
+    $hh = q($db, 'SELECT initialID, secondaryID FROM wormholes WHERE id = ?', [$h1])[0];
+    $band = wconn($F, HOME, J2)['time_status'] ?? 0;
+    $bandWrites = [];
+    foreach ([16000, 15000, null, null] as $left) {
+        if ($left !== null) $db->prepare('UPDATE signatures SET lifeLength = 57600, lifeLeft = NOW() + INTERVAL ? SECOND WHERE id IN (?, ?)')->execute([$left, $hh['initialID'], $hh['secondaryID']]);
+        $writes = [];
+        both($db, $mask, 'change');
+        $bandWrites = array_merge($bandWrites, $writes);
+    }
+    check("a hole both had: Tripwire's life left crossing bands writes nothing, Wanderer's band stays", [$bandWrites, wconn($F, HOME, J2)['time_status'] ?? 0], [[], $band]);
+    check('(kept alive meanwhile)', strtotime(q($db, 'SELECT lifeLeft FROM signatures WHERE id = ?', [$hh['initialID']])[0]['lifeLeft']) > time() + 16000, true);
+    setConn($F, HOME, J2, ['time_status' => 2]);
+    both($db, $mask, 'event');
+    $writes = [];
+    both($db, $mask);
+    check("Wanderer's EOL comes in, and nothing is sent back", [q($db, 'SELECT life FROM wormholes WHERE id = ?', [$h1])[0]['life'], wconn($F, HOME, J2)['time_status'], $writes], ['critical', 2, []]);
 
     // ---- a pilot edits a linked signature's ID: the old one leaves the map, no copy in Tripwire ----
     $db->prepare('UPDATE signatures SET signatureID = "def450" WHERE maskID = ? AND signatureID = "def456"')->execute([$mask]);
@@ -279,7 +298,9 @@ try {
         (int) q($db, 'SELECT COUNT(*) n FROM wormholes WHERE maskID = ?', [$mask])[0]['n']], [null, true, $holes]);
 
     // ---- Wanderer answers writes with a server error: Wanderer's changes still come in ----
-    $failWrites = true;
+    $failWrites = 500;
+    $db->prepare('UPDATE wormholes SET mass = "destab" WHERE id = ?')->execute([$h1]);   // a pilot's edit that can't go out
+    setConn($F, HOME, J2, ['mass_status' => 0]);                                         // and Wanderer's own, older value
     $sig('nnn111', HOME, 'data', 'Local Angel Shipyard');
     setW($F, 'LOW-111', ['name' => 'Unstable Wormhole']);
     setConn($F, J2, 31000007, ['mass_status' => 2]);   // (the hole a pilot moved above)
@@ -287,9 +308,17 @@ try {
     check('a write refused with 500: the import still runs', [$r['ok'], strpos(linkRow($db, $mask)['lastError'], 'Sending to Wanderer: Writing to Wanderer failed') === 0], [true, true]);
     $lowHole = q($db, 'SELECT w.mass FROM wormholes w WHERE w.maskID = ? AND ? IN (w.initialID, w.secondaryID)', [$mask, twSig($db, $mask, 'low111')['id']])[0];
     check("and Wanderer's changes came in", $lowHole['mass'], 'critical');
+    check("but not over the pilot's edit that couldn't go out (Tripwire wins)", q($db, 'SELECT mass FROM wormholes WHERE id = ?', [$h1])[0]['mass'], 'destab');
+    foreach ([429, 403] as $status) {
+        $failWrites = $status;
+        setW($F, 'LOW-111', ['name' => 'Seen with ' . $status]);
+        $r = both($db, $mask, 'change');
+        check("a write refused with $status: the import still runs, Tripwire's edit stays",
+            [$r['ok'], strpos(linkRow($db, $mask)['lastError'], 'Sending to Wanderer:') === 0, q($db, 'SELECT mass FROM wormholes WHERE id = ?', [$h1])[0]['mass']], [true, true, 'destab']);
+    }
     $failWrites = false;
     both($db, $mask, 'change');
-    check('and the write goes out once Wanderer takes it', wsig($F, HOME, 'NNN-111') !== null, true);
+    check('and the writes go out once Wanderer takes them', [wsig($F, HOME, 'NNN-111') !== null, wconn($F, HOME, J2)['mass_status'], q($db, 'SELECT mass FROM wormholes WHERE id = ?', [$h1])[0]['mass']], [true, 1, 'destab']);
 
     // ---- removals both ways ----
     // removed in Wanderer: gone from Tripwire, not sent back

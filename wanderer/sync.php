@@ -101,7 +101,7 @@ function wanderer_sync_mask(PDO $db, array $row, $reason = 'interval', ?array $p
         $tw = wanderer_tw_state($db, $mask, $mapping, !empty($row['plannedAt']) ? strtotime($row['plannedAt'] . ' UTC') : null);
         // Save and Sync now never approve held removals: only Mask Admin's "Remove them now" (removeHeld) does
         $sent = $push !== null ? wanderer_both_sent($db, $mask) : [];
-        $actions = wanderer_plan($model, $mapping, $tw, ['approve' => $approve, 'both' => $push !== null, 'sent' => $sent]);
+        $actions = wanderer_plan($model, $mapping, $tw, ['approve' => $approve, 'both' => $push !== null, 'sent' => $sent, 'unsent' => $push['unsent'] ?? []]);
         $quiet = $row['firstImportAt'] === null;
         $counts = wanderer_apply($db, $mask, $actions, $quiet, $name);
         // what Wanderer still lists doesn't expire in Tripwire meanwhile (not on a snapshot without systems: nothing listed).

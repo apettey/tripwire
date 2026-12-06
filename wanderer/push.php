@@ -269,7 +269,7 @@ function wanderer_push_mask(PDO $db, array $row, $reason = 'interval') {
  * The push itself, for a link the caller holds the lock of and has just read ($row): reads the chain and the map, plans
  * and writes. Records nothing in fork_wanderer_maps. $opts['both']: a link both ways (wanderer_push_plan). Returns
  * ['ok' => true, 'counts' => [... 'systems', 'connections', 'holes', 'signatures'], 'fingerprint', 'mapName', 'problem'
- * (text for the status, '' when none), 'held' (bool: the answer had no systems)] or ['ok' => false, 'status', 'error',
+ * (text for the status, '' when none), 'held' (bool: the answer had no systems), 'unsent' (both ways: wanderer_push_unsent)] or ['ok' => false, 'status', 'error',
  * 'fingerprint'].
  */
 function wanderer_push_run(PDO $db, array $row, array $opts = []) {
@@ -294,12 +294,14 @@ function wanderer_push_run(PDO $db, array $row, array $opts = []) {
     $sigsHeld = $actions && $actions[0]['op'] === 'holdsigs' ? (int) $actions[0]['key'] : 0;
     $counts = $held ? ['created' => 0, 'adopted' => 0, 'updated' => 0, 'removed' => 0, 'dismissed' => 0, 'errors' => 0, 'pending' => 0, 'byKind' => [], 'fatal' => null]
         : wanderer_push_apply($db, $mask, $row['baseUrl'], $row['mapSlug'], $token, $actions);
+    // both ways: what didn't go out, so the import doesn't take Wanderer's value over it (Tripwire wins a tie)
+    $unsent = !empty($opts['both']) && !$held ? wanderer_push_unsent($desired, wanderer_push_mapping($db, $mask), $w) : [];
     if ($counts['fatal']) {
         $f = $counts['fatal'];
         unset($counts['fatal']);
         // ('counts': what this run did write; both.php still imports after a server error on a write)
         return ['ok' => false, 'status' => $f['status'], 'error' => 'Writing to Wanderer failed: ' . ($f['error'] ?? 'no answer'), 'fingerprint' => $fingerprint,
-            'writeFailed' => true, 'counts' => $counts + ['systems' => count($w['systems']), 'connections' => count($w['conns']), 'holes' => $desired['stats']['holes'], 'signatures' => $desired['stats']['signatures']]];
+            'writeFailed' => true, 'unsent' => $unsent, 'counts' => $counts + ['systems' => count($w['systems']), 'connections' => count($w['conns']), 'holes' => $desired['stats']['holes'], 'signatures' => $desired['stats']['signatures']]];
     }
     unset($counts['fatal']);
     $counts['systems'] = count($w['systems']);
@@ -310,5 +312,5 @@ function wanderer_push_run(PDO $db, array $row, array $opts = []) {
         : ($counts['errors'] ? $counts['errors'] . ' change(s) could not be written; see the server log'
         : ($sigsHeld ? 'Wanderer did not list ' . $sigsHeld . ' of the signatures it had; not taking them as deleted yet (only once they stay missing for '
             . WANDERER_HOLD_RUNS . ' checks and ' . (WANDERER_HOLD_SECONDS / 60) . ' minutes)' : ''));
-    return ['ok' => true, 'counts' => $counts, 'fingerprint' => $fingerprint, 'mapName' => $name, 'problem' => $problem, 'held' => $held];
+    return ['ok' => true, 'counts' => $counts, 'fingerprint' => $fingerprint, 'mapName' => $name, 'problem' => $problem, 'held' => $held, 'unsent' => $unsent];
 }

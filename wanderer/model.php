@@ -449,6 +449,16 @@ function wanderer_both_fields($kind, array $row, array $obj, array $fields, arra
     return array_values(array_diff($fields, $drop));
 }
 
+/** The import's fields that a push's unsent fields (wanderer_push_unsent) stand for */
+function wanderer_both_unsent_fields(array $push) {
+    $map = ['mass_status' => ['mass'], 'time_status' => ['life', 'eol', 'timeStatus', 'lifeLength'], 'wormhole_type' => ['type', 'parent'],
+        'ship_size_type' => ['type', 'parent'], 'type' => ['type', 'parent'], 'group' => ['type'], 'name' => ['name'], 'description' => ['name'],
+        'custom_info' => ['dest'], 'linked_system_id' => ['dest']];
+    $out = [];
+    foreach ($push as $f) foreach ($map[$f] ?? [] as $g) $out[$g] = true;
+    return array_keys($out);
+}
+
 /** A signature ID that says nothing yet (Tripwire's blanks) */
 function wanderer_blank_sig($sig) {
     return $sig === null || $sig === '' || $sig === '???';
@@ -575,6 +585,9 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
             $fields = wanderer_changed($row['state'], $obj['state']);
             if ($fields && !empty($opts['both'])) {
                 $fields = wanderer_both_fields($kind, $row, $obj, $fields, $tw);
+                // what Tripwire changed and the push couldn't send yet (Wanderer refused the write): Tripwire's value
+                // stays (it goes out on a later run), not Wanderer's older one
+                if (isset($opts['unsent'][$obj['key']])) $fields = array_values(array_diff($fields, wanderer_both_unsent_fields($opts['unsent'][$obj['key']])));
                 if (!$fields) { $actions[] = ['op' => 'rebase', 'kind' => $kind, 'key' => $obj['key'], 'row' => $row, 'obj' => $obj]; continue; }
             }
             if ($fields) {

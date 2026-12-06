@@ -47,10 +47,14 @@ No new tip: the existing Mask Admin > Wanderer tip leads to the same page, where
   back (`wanderer_both_protect`). A pilot's edit of another signature ID or system moves the object on the map (the old
   form is removed). What the push created is never brought back by the import (the push removes it).
 - Wanderer answering a write with a server error (or 429 / 403) doesn't stop the import: Wanderer's changes still come
-  in, and the push error is shown as the problem.
+  in, and the push error is shown as the problem. What Tripwire changed and couldn't send stays Tripwire's: the import
+  doesn't take Wanderer's older value over it (`wanderer_push_unsent`), and it goes out once Wanderer takes writes again.
 - The push (also one way) sends a stable hole's life as the shortest Wanderer band that covers what Tripwire has left
   (48 / 24 / 16 / 4.5 h), not Wanderer's "normal" (24 h): Wanderer counts the band down and turns the hole EOL itself, so
-  a hole with longer to live turned EOL early in Wanderer (and, both ways, came back to Tripwire as EOL).
+  a hole with longer to live turned EOL early in Wanderer (and, both ways, came back to Tripwire as EOL). Both ways, only
+  for the holes the push created: a hole Wanderer had lives as long as Wanderer says (the import keeps it alive in
+  Tripwire), so a stable band is never sent over Wanderer's stable band (else each keep-alive reset Wanderer's count and
+  the hole never went EOL on either side); stable <-> EOL still goes out.
 - Linking a signature Tripwire has as "unknown" fills in Wanderer's type and name.
 - Linking a hole Tripwire has one side of still fills in what Tripwire doesn't know: the far side's system and a blank
   signature ID (a pilot scans in Tripwire, a Wanderer user jumps it).

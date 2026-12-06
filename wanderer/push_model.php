@@ -78,6 +78,32 @@ function wanderer_push_time_status($life, $lifeLeft, $now) {
     return $s > 86400 ? 6 : ($s > 57600 ? 5 : ($s > 16200 ? 4 : 3));
 }
 
+/** Whether a Wanderer time_status is a stable band (not EOL: 1 and 2) */
+function wanderer_push_stable_band($status) {
+    return in_array((int) $status, [0, 3, 4, 5, 6], true);
+}
+
+/**
+ * What Tripwire changed that isn't on the Wanderer map yet (a write refused or left for the next run), after a push:
+ * [Wanderer id => [push fields]]. $mapping: wanderer_push_mapping() as it is now. Fields as the plan writes them (a value
+ * Wanderer has already, or a band it doesn't send, isn't one).
+ */
+function wanderer_push_unsent(array $desired, array $mapping, array $w) {
+    $out = [];
+    foreach (['conns' => 'conn', 'sigs' => 'sig'] as $list => $kind) {
+        foreach ($desired[$list] as $key => $obj) {
+            $row = $mapping[$kind . ':' . $key] ?? null;
+            $there = $w[$list][$key] ?? null;
+            if (!$row || !$there || $row['dismissed'] || $there['id'] === '') continue;
+            $plan = wanderer_push_plan(['conns' => $kind === 'conn' ? [$key => $obj] : [], 'sigs' => $kind === 'sig' ? [$key => $obj] : []],
+                [$kind . ':' . $key => $row], ['systems' => $w['systems'], 'conns' => $kind === 'conn' ? [$key => $there] : [], 'others' => [],
+                    'links' => [], 'sigs' => $kind === 'sig' ? [$key => $there] : []], null, ['both' => true]);
+            foreach ($plan as $a) if ($a['op'] === 'update' && $a['key'] === $key) $out[(string) $there['id']] = $a['fields'];
+        }
+    }
+    return $out;
+}
+
 /** Wanderer mass_status: 0 stable, 1 destab, 2 critical */
 function wanderer_push_mass_status($mass) {
     return $mass === 'critical' ? 2 : ($mass === 'destab' ? 1 : 0);
@@ -305,7 +331,15 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
             }
             $fields = wanderer_changed($row['state'], $obj['state']);
             // Wanderer has it already (the import brought it from there, or someone set it there too): nothing to write
-            $write = array_values(array_filter($fields, function ($k) use ($obj, $there) { return !wanderer_push_same($obj['state'][$k], $there['have'][$k] ?? null); }));
+            $write = array_values(array_filter($fields, function ($k) use ($obj, $there, $row, $both, $kind) {
+                if (wanderer_push_same($obj['state'][$k], $there['have'][$k] ?? null)) return false;
+                // both ways, a hole the push didn't create lives as long as Wanderer says (the import keeps it alive while
+                // Wanderer lists it): a stable band isn't sent over Wanderer's stable band, else each keep-alive raised
+                // it again and Wanderer's count down to EOL never ended (only stable <-> critical goes out)
+                if ($both && $kind === 'conn' && $k === 'time_status' && ($row['origin'] ?? '') !== 'created'
+                    && wanderer_push_stable_band($obj['state'][$k]) && wanderer_push_stable_band($there['have'][$k] ?? 0)) return false;
+                return true;
+            }));
             if ($write) $actions[] = ['op' => 'update', 'kind' => $kind, 'key' => $key, 'obj' => $obj, 'row' => $row, 'fields' => $write, 'wid' => $wid, 'have' => $there['have'] ?? []];
             elseif ($fields) $actions[] = ['op' => 'rebase', 'kind' => $kind, 'key' => $key, 'obj' => $obj, 'row' => $row, 'wid' => $wid];
         }

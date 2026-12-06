@@ -277,5 +277,20 @@ check('gone from Tripwire: removed from Wanderer', ops(wanderer_push_plan($gone,
 check("unless protected (Tripwire's clean-up, not a pilot): left on the map", wanderer_push_plan($gone, $map, $full, null, ['both' => true, 'protect' => ['sig:' . HOME . ':mno333' => true]]), []);
 check('the same value: null and empty are one', [wanderer_push_same(null, ''), wanderer_push_same(2, '2'), wanderer_push_same('a', 'b'), wanderer_push_same(0, null)], [true, true, false, false]);
 
+// Both ways, a hole the push didn't create lives as long as Wanderer says: a stable band isn't sent over Wanderer's
+$hk = HOME . ':' . J2;
+$d3 = $d; $d3['conns'][$hk]['state']['time_status'] = 3;
+$fullBand = $full; $fullBand['conns'][$hk]['have'] = ['time_status' => 4];
+$linked = $map; $linked['conn:' . $hk]['origin'] = 'adopted';
+$ops = function ($plan) { return array_map(function ($a) { return [$a['op'], $a['fields'] ?? null]; }, $plan); };
+check('both ways, a linked hole: a stable band over a stable band is not sent', $ops(wanderer_push_plan($d3, $linked, $fullBand, null, ['both' => true])), [['rebase', null]]);
+check('both ways, a hole the push created: it is', $ops(wanderer_push_plan($d3, $map, $fullBand, null, ['both' => true])), [['update', ['time_status']]]);
+check('one way: it is', $ops(wanderer_push_plan($d3, $linked, $fullBand)), [['update', ['time_status']]]);
+$d3['conns'][$hk]['state']['time_status'] = 2;
+check('both ways, a linked hole turned EOL in Tripwire: sent', $ops(wanderer_push_plan($d3, $linked, $fullBand, null, ['both' => true])), [['update', ['time_status']]]);
+// What Tripwire changed and didn't go out (a refused write), by Wanderer id; and the import fields it stands for
+check('unsent: by Wanderer id, as the plan would write them', wanderer_push_unsent($d2, $map, $full), ['c-' . $hk => ['mass_status'], 's-' . HOME . ':mno333' => ['name']]);
+check('unsent: nothing once written', wanderer_push_unsent($d2, mapped($d2, $full), $full), []);
+
 echo ($failures ? "FAILED $failures of $count" : "OK: $count checks") . "\n";
 exit($failures ? 1 : 0);
