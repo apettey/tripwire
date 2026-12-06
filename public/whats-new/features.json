@@ -1,6 +1,16 @@
 {
   "features": [
     {
+      "pr": 204,
+      "date": "2026-12-06",
+      "title": "Check my browser",
+      "description": "An ad blocker or antivirus web protection (ESET, Avast, Kaspersky, uBlock...) can block what tracking and the Auto-Mapper need, and browsers put background tabs to sleep. Tripwire now tells you once when it sees this: requests or scripts being blocked, Tripwire being paused, or a wormhole jump while the Auto-Mapper is off (with a Turn it on button). A blocked Google Charts no longer stops the Auto-Mapper from loading.\n\nTo check everything at once, open Settings > General > Check my browser, or press Ctrl+K and type \"Check my browser\". It lists what works and what doesn't, with the fix, and Copy report gives you a text to send to your mask admin. Turn the warnings off in Settings > General > Browser check.",
+      "images": [
+        { "src": "whats-new/img/pr-204-browser-check.png", "caption": "Check my browser: what works, what doesn't and how to fix it" },
+        { "src": "whats-new/img/pr-204-browser-check-notice.png", "caption": "A jump while the Auto-Mapper is off" }
+      ]
+    },
+    {
       "pr": 202,
       "date": "2026-12-05",
       "title": "Wanderer map sync",

@@ -28,6 +28,7 @@ describe('maskDefaults allow-list', () => {
 		keys.delete('hints');            // left out on purpose: feature tips are each user's own (and hold their tip history)
 		keys.delete('multiTrack');       // left out on purpose: which of my own characters switch is each user's own choice
 		keys.delete('notifications');    // left out on purpose: which corner suits you depends on your own screen and layout
+		keys.delete('browserCheck');     // left out on purpose: warnings about your own browser (ad blocker, antivirus) are each user's own
 		assert.deepStrictEqual([...keys].sort(), server);
 	});
 

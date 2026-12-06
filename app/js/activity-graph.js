@@ -17,6 +17,9 @@ var activity = new function() {
 		var span = typeof(span) !== "undefined" ? span : this.span;
 		var cache = typeof(cache) !== "undefined" ? cache : true;
 
+		// fork: Google Charts blocked: it will never load, so don't wait for it (every system change calls this)
+		if (typeof google === "undefined" || !google.charts) { return false; }
+
 		// Google hasn't finished loading yet
 		if (!activity.graph) {
 				setTimeout(function() {activity.getData(span, cache)}, 500);
@@ -104,6 +107,7 @@ var activity = new function() {
 	}
 
 	this.redraw = function() {
+		if (!this.graph) { return; }	// fork: Google Charts never loaded (blocked)
 		this.graph.draw(this.view, this.options);
 	}
 
@@ -111,5 +115,6 @@ var activity = new function() {
 		this.getData(this.span, cache);
 	}
 
-	google.charts.setOnLoadCallback(this.init);
+	// fork: Google Charts blocked (ad blocker, antivirus web protection) mustn't stop the rest of the app loading
+	if (typeof google !== "undefined" && google.charts) { google.charts.setOnLoadCallback(this.init); }
 }
