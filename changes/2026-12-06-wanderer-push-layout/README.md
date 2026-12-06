@@ -50,7 +50,7 @@ No tip: nothing to find; the map just looks right.
   is gone anchors nothing, nor a hole where Wanderer users have a gate or jump bridge (the push leaves those alone). A system the push created that nothing needs any more is removed (`delete` sys) once bare in
   two snapshots in a row (`miss` first; needed again in between, `seen` starts the count over): no connection of any
   type or signature (also one with an ID Tripwire can't read) left on it in Wanderer (it waits while the push is still
-  removing them), not marked, locked or pinned; otherwise only forgotten. Never on an answer without any
+  removing them), not marked, locked, pinned or dragged (not where the push put it); otherwise only forgotten. Never on an answer without any
   connection while the push has seen some. Both ways, `wanderer_both_seen` links with the same filter. The status counts
   `solo` (signatures not sent) and `moved`.
 - **Import** (`wanderer/model.php`): signatures and wormhole signatures in a Wanderer system with no wormhole connection
@@ -62,7 +62,7 @@ No tip: nothing to find; the map just looks right.
   connection is taken as before (Wanderer lists `[]` on its errors).
 - **Layout** (`wanderer/push_layout.php`, pure): groups of the mask's connections (Tripwire's, plus the map's wormhole
   connections that stay). Home's group (Mask Admin > Discord's home system, else the system marked Home in Wanderer, the
-  lowest id of several) is a tree from home, left to right: a column (210 px) per jump, a row (75 px) per branch, children in system id order, a
+  lowest id of several; the mask's home stays home while it has no connection) is a tree from home, left to right: a column (210 px) per jump, a row (75 px) per branch, children in system id order, a
   taken spot pushing that row and the rows under it down; other groups to the side of it (without a home, the biggest
   group where it fits). A new system in a group with more than one system on the map goes next to the system it hangs
   from. Nothing lands within 20 px of a box on the map. New systems are sent with their position and
@@ -89,7 +89,11 @@ No tip: nothing to find; the map just looks right.
   `wanderer_both_sync_test.php` (a hole closes both ways: its far system's site leaves the map, stays in Tripwire).
 - Checked on the dev stack: the before map above, then runs of the new code: run 1 moved 13 systems and removed the 6
   lone sites, the next two counted then removed the 6 bare systems, the runs after wrote nothing.
-- Known limits: a group with more than one system on the map gets new systems next to their parent, not a re-drawn tree
+- A system the plan lets go of or removes in a run (forget, miss, delete) is never moved or recorded by the layout.
+- Known limits: the import counts snapshots for "solo" and "gone" with the same counter, so a signature counted once
+  while its system had no connection, then deleted in Wanderer in the very snapshot its system is connected again, is
+  deleted in Tripwire after that one snapshot (not two); a group with more than one system on the map gets new systems
+  next to their parent, not a re-drawn tree
   (so a branch can end up slightly off the tree's rows); systems the push added and forgot before this change (a closed
   hole's systems) aren't known to it and stay; a system dragged by a Wanderer user stays where they put it even when its
   group is laid out again (and so does one from before the layout that a user dragged onto a spot of Wanderer's grid:

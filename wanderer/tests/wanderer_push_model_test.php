@@ -204,6 +204,12 @@ $mapAgain = $mapBare; $mapAgain['sys:' . J3]['missing'] = 0;
 check('bare again later: counted first, not removed at once', ops(wanderer_push_plan($d3, $mapAgain, $bare)), ['miss sys ' . J3]);
 $odd = $bare; $odd['sigsAt'] = [J3 => 1];   // a Wanderer user's signature with an ID Tripwire can't take
 check('a signature with an odd ID still counts: not bare (forgotten)', ops(wanderer_push_plan($d3, $mapBare, $odd)), ['forget sys ' . J3]);
+$movedBare = $bare; $movedBare['pos'][J3] = [600, 300];
+$recBare = $mapBare; $recBare['sys:' . J3]['state'] = ['x' => 420, 'y' => 0, 'r' => HOME];
+check('a bare system a Wanderer user dragged since the push placed it (not pinned yet) stays: only forgotten', ops(wanderer_push_plan($d3, $recBare, $movedBare)), ['forget sys ' . J3]);
+$oldBare = $mapBare; $oldBare['sys:' . J3]['state'] = [];
+check('one from before the layout off the grid Wanderer uses stays too; on the grid it goes', [ops(wanderer_push_plan($d3, $oldBare, $movedBare)), ops(wanderer_push_plan($d3, $oldBare, array_merge($bare, ['pos' => [J3 => [360, 75]]])))],
+    [['forget sys ' . J3], ['delete sys ' . J3]]);
 $notBare = $bare; $notBare['links'][J3] = 1;
 check('a Wanderer user connects it meanwhile: it stays (forgotten)', ops(wanderer_push_plan($d3, $mapBare, $notBare)), ['forget sys ' . J3]);
 $kept = $full; $kept['systems'][J3]['marked'] = true;
@@ -423,6 +429,16 @@ ksort($jm);
 check('layout: a group joining home\'s chain is laid out again with it (the push\'s systems only; the pinned and the locked stay)', $jm,
     [L1 => ['place', [210, 0]], L2 => ['place', [420, 0]], L3 => ['place', [420, 150]], L4 => ['place', [210, 225]], S1 => ['move', [630, 0]], S2 => ['move', [840, 0]]]);
 check('layout: never a move of a marked, locked or pinned system', array_intersect(array_keys($jm), [HOME, L5, JITA]), []);
+$joinPlan = wanderer_push_plan($ld3, $pinned, $dragged);
+$joinPlan[] = ['op' => 'forget', 'kind' => 'sys', 'key' => (string) S2, 'row' => $pinned['sys:' . S2]];
+$forgot = array_values(array_filter(wanderer_push_layout($joinPlan, $ld3, $pinned, $dragged, HOME), function ($a) { return $a['key'] === (string) S2 && in_array($a['op'], ['move', 'place'], true); }));
+check('layout: a system the plan lets go of this run is neither moved nor recorded', $forgot, []);
+// Home's only hole closes: home stays home, so the group that left its chain is laid out again, to the side
+$left = ldesired([[L1, L2], [L1, L3]]);
+$leftLay = wanderer_push_layout(wanderer_push_plan($left, $amap, $after), $left, $amap, $after, HOME);
+$lm = []; foreach ($leftLay as $a) if ($a['op'] === 'move' || $a['op'] === 'place') $lm[(int) $a['key']] = [$a['op'], $a['state']['r'] ?? null];
+ksort($lm);
+check('layout: a group that left the chain of home (home now without a connection) is laid out again as its own', [array_keys($lm), array_unique(array_column($lm, 1))], [[L1, L2, L3], [L1]]);
 // Systems the push added before the layout existed (no record): laid out once
 $legacy = $amap; foreach ($legacy as $k => $r) if ($r['origin'] === 'created') $legacy[$k]['state'] = [];
 $grid = $after; $grid['pos'] = [HOME => [0, 0], JITA => [420, 75], L1 => [180, 0], L2 => [360, 0], L3 => [540, 0], L4 => [720, 0], L5 => [900, 0], S1 => [1080, 0], S2 => [1260, 0]];
@@ -454,7 +470,7 @@ $offMap = $full; unset($offMap['conns'][J2 . ':' . J3]);
 $dg = wanderer_push_drop_solo($d, [], $offMap, ['gone' => ['conn:' . J2 . ':' . J3 => true]]);
 check('solo: a connection gone from the map anchors nothing', isset($dg[1]['sig:' . J3 . ':ghi111']), true);
 $lone = function ($o) use ($lw) { return wanderer_push_layout([['op' => 'create', 'kind' => 'sys', 'key' => (string) L2, 'obj' => ['state' => []]]], ldesired([[HOME, L2]]), [], $lw, HOME, $o)[0]['pos']; };
-check('layout: nor groups anything (no longer next to home: a group of its own, to the side)', [$lone([]), $lone(['gone' => ['conn:' . HOME . ':' . L2 => true]])], [[210, 0], [630, 0]]);
+check('layout: nor groups anything (no longer next to home: a group of its own, to the side)', [$lone([]), $lone(['gone' => ['conn:' . HOME . ':' . L2 => true]])], [[210, 0], [840, 0]]);
 
 echo ($failures ? "FAILED $failures of $count" : "OK: $count checks") . "\n";
 exit($failures ? 1 : 0);

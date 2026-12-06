@@ -278,6 +278,17 @@ function wanderer_push_index(array $systems, array $signatures) {
 }
 
 /**
+ * Whether a Wanderer user moved a system the push placed: it isn't where the push put it ($state: its mapping state,
+ * ['x', 'y'] from wanderer_push_layout). One added before the layout (no record): where Wanderer put it is a spot of its
+ * own grid (180 x 75 px from 0,0), anywhere else a Wanderer user dragged it. $pos: [x, y] on the map now, or null.
+ */
+function wanderer_push_dragged(array $state, ?array $pos) {
+    if ($pos === null) return false;
+    if (isset($state['x'], $state['y'])) return [(int) $state['x'], (int) $state['y']] !== $pos;
+    return $pos[0] % 180 !== 0 || $pos[1] % 75 !== 0;
+}
+
+/**
  * No solo systems: a system with no wormhole connection is not synced. Leaves out of $desired the signatures whose system
  * is neither an end of a connection Tripwire has ($desired's conns; not one a Wanderer user deleted, 'dismissed', nor one
  * in $opts['gone'], nor one Wanderer has as a gate or jump bridge) nor an end of a wormhole connection on the Wanderer
@@ -483,7 +494,9 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
         $id = (int) $row['key'];
         if ($row['kind'] !== 'sys' || isset($needed[$id]) || isset($holding[$id])) continue;
         if ($sigsHeld) continue;   // its signatures aren't known this time: decided next run
-        if (($row['origin'] ?? '') === 'created' && isset($w['systems'][$id]) && empty($w['systems'][$id]['marked']) && empty($row['state']['pin'])) {
+        // (not one a Wanderer user moved: pinned, or dragged since the push placed it, wanderer_push_dragged)
+        if (($row['origin'] ?? '') === 'created' && isset($w['systems'][$id]) && empty($w['systems'][$id]['marked']) && empty($row['state']['pin'])
+            && !wanderer_push_dragged(is_array($row['state'] ?? null) ? $row['state'] : [], $w['pos'][$id] ?? null)) {
             if (!$connsListed) continue;
             $others = (int) ($w['links'][$id] ?? 0) - (int) ($leavingConn[$id] ?? 0);
             $waiting = !empty($leavingConn[$id]);

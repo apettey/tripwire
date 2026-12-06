@@ -11,7 +11,8 @@
 //
 // The layout, by the mask's chain (Tripwire's connections the push keeps, and the wormhole connections that stay on the
 // map, grouped into connected groups):
-//   - the group with the mask's home system (Mask Admin > Discord's home, else the system marked Home in Wanderer) is a
+//   - the group with the mask's home system (Mask Admin > Discord's home, home also while it has no connection; else the
+//     system marked Home in Wanderer) is a
 //     tree from home, left to right: each jump from home one column (WANDERER_LAYOUT_COL apart), each branch its own rows
 //     (WANDERER_LAYOUT_ROW apart; a parent on the row of its first child), children in system id order;
 //   - other groups the same from their own root, to the side: right of the home group, one under the other;
@@ -91,7 +92,8 @@ function wanderer_layout_tree(array $adj, array $members, $root) {
  * Positions for the plan's new systems, and moves of systems the push placed before. $actions: wanderer_push_plan()'s;
  * $desired: wanderer_push_desired(); $mapping, $w: as wanderer_push_plan's ($w['pos'], $w['home']: wanderer_push_index);
  * $homeID: the mask's home system (0: none; then the system marked Home on the map, if it is in the chain); $opts:
- * wanderer_push_plan's ('protect': connections that stay on the map).
+ * wanderer_push_plan's ('protect': connections that stay on the map; 'gone'). A system the plan lets go of or removes
+ * this run ('forget' / 'miss' / 'delete' sys) is left where it is, without a record.
  * Returns $actions with:
  *   - each 'create' of a system: 'pos' => [x, y], and its 'obj' state ['x', 'y', 'r'] (kept in the mapping);
  *   - 'move' sys actions (a system the push created, on the map: written as its new position): 'pos', 'state';
@@ -127,8 +129,12 @@ function wanderer_push_layout(array $actions, array $desired, array $mapping, ar
     // new systems that stand on signatures only (no connection: not in a group) start a group of their own
     foreach ($create as $id => $_) if (!isset($adj[$id])) $adj[$id] = [];
     if (!$adj) return $actions;
+    // (the mask's home stays home while it has no connection: a group that left its chain is still known as such)
     $home = (int) $homeID;
-    if (!isset($adj[$home])) $home = isset($adj[(int) ($w['home'] ?? 0)]) ? (int) $w['home'] : 0;
+    if (!$home) $home = isset($adj[(int) ($w['home'] ?? 0)]) ? (int) $w['home'] : 0;
+    // systems the plan lets go of or removes this run: not the push's to place any more
+    $letGo = [];
+    foreach ($actions as $a) if ($a['kind'] === 'sys' && in_array($a['op'], ['forget', 'miss', 'delete'], true)) $letGo[(int) $a['key']] = true;
 
     // What each system is: 'fixed' (on the map, stays), 'move' (the push's, may be moved), 'new' (added now), 'ghost'
     // (neither: not on the map, not added now)
@@ -141,11 +147,9 @@ function wanderer_push_layout(array $actions, array $desired, array $mapping, ar
         $st = is_array($row['state'] ?? null) ? $row['state'] : [];
         $state[$id] = $st;
         if (isset($w['systems'][$id]) && $pos) {
-            $ours = $row && ($row['origin'] ?? '') === 'created' && empty($w['systems'][$id]['marked']) && empty($st['pin']);
-            // not where the push put it: a Wanderer user moved it, theirs from now on. Added before the layout (no record):
-            // where Wanderer put it is a spot of its grid (180 x 75 px from 0,0), anywhere else a Wanderer user dragged it
-            $moved = isset($st['x'], $st['y']) ? [(int) $st['x'], (int) $st['y']] !== $pos : ($pos[0] % 180 !== 0 || $pos[1] % 75 !== 0);
-            if ($ours && $moved) {
+            $ours = $row && ($row['origin'] ?? '') === 'created' && empty($w['systems'][$id]['marked']) && empty($st['pin']) && !isset($letGo[$id]);
+            // not where the push put it: a Wanderer user moved it, theirs from now on (wanderer_push_dragged)
+            if ($ours && wanderer_push_dragged($st, $pos)) {
                 $out[] = ['op' => 'place', 'kind' => 'sys', 'key' => (string) $id, 'row' => $row, 'state' => $st + ['pin' => true]];
                 $ours = false;
             }

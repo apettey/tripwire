@@ -1088,15 +1088,15 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   that nothing it sends stands on any more is removed (`DELETE /systems/<id>`) once it is bare: no connection of any type
   and no signature (also none with an ID Tripwire can't read) left on it in Wanderer, in two snapshots in a row (it waits
   while the push is still removing them; needed again in between, the count starts over),
-  not marked, locked or moved (pinned) by a Wanderer user; one with others' connections or signatures, a marked or pinned
+  not marked, locked or moved (pinned, or not where the push put it) by a Wanderer user; one with others' connections or signatures, a marked or pinned
   one, or one that was on the map before is
   only forgotten (never while an answer lists no connections at all). A gate or jump bridge between the same two systems is left as it is.
 - **Push layout** (`wanderer/push_layout.php`). Each system the push adds is sent with `position_x` / `position_y` (px,
   the top left of Wanderer's 130 x 34 box; `update_existing: false`, so a system a Wanderer user added meanwhile stays
   where they put it); Wanderer's `GET /systems` answers every system's position, so nothing lands on a box already on the
   map (20 px clear). The mask's chain is laid out like Tripwire's chain map, left to right: the group of connections with
-  the mask's home system (Mask Admin > Discord's home, else the system marked Home in Wanderer, the lowest id of several)
-  is a tree from home, one
+  the mask's home system (Mask Admin > Discord's home, also while it has no connection; else the system marked Home in
+  Wanderer, the lowest id of several) is a tree from home, one
   column (210 px) per jump, one row (75 px, Wanderer's own spacing) per branch, children in system id order; other groups
   go to the side (right of home's group, one under the other; without a home the biggest group goes first, where it
   fits). A system added to a group with more than one system on the map goes next to the system it hangs from (the
