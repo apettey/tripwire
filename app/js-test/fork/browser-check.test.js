@@ -91,14 +91,51 @@ describe('Check my browser', () => {
 		});
 	});
 
-	it('esiDown: the newest answer of ESI other routes in the window failed', () => {
+	it('esiDown: only a real HTTP error from ESI status routes (not status 0, which a blocked host gives too)', () => {
 		assert.strictEqual(browserCheck.esiDown({}, NOW), false);
 		const log = {};
-		browserCheck.record(log, 'esi:other', 'ok', NOW - 5000);
+		browserCheck.record(log, 'esi:other', browserCheck.classify(true, 200, 'success'), NOW - 5000);
 		assert.strictEqual(browserCheck.esiDown(log, NOW), false);
-		browserCheck.record(log, 'esi:other', 'blocked', NOW - 1000);
-		assert.strictEqual(browserCheck.esiDown(log, NOW), true);
+		browserCheck.record(log, 'esi:other', browserCheck.classify(false, 0, 'error', ''), NOW - 2000);
+		assert.strictEqual(browserCheck.esiDown(log, NOW), false, 'status 0 on /status/: the host may be blocked');
+		browserCheck.record(log, 'esi:other', browserCheck.classify(false, 503, 'error', 'Service Unavailable'), NOW - 1000);
+		assert.strictEqual(browserCheck.esiDown(log, NOW), true, '503: ESI is down');
 		assert.strictEqual(browserCheck.esiDown(log, NOW + browserCheck.WINDOW_MS + 1), false, 'out of the window');
+	});
+
+	describe('passive ESI notice (page wiring)', () => {
+		let shown, savedExplain, savedWindow;
+		beforeEach(() => {
+			shown = [];
+			browserCheck.state.log = {}; browserCheck.state.shown = {}; browserCheck.state.totals = {};
+			savedWindow = global.window;
+			global.window = { location: { origin: ORIGIN } };
+			savedExplain = browserCheck.explain;
+			browserCheck.explain = (kind) => { shown.push(kind); };
+		});
+		afterEach(() => {
+			browserCheck.explain = savedExplain;
+			if (savedWindow === undefined) { delete global.window; } else { global.window = savedWindow; }
+		});
+		const loc = 'https://esi.evetech.net/characters/9001/location/?token=x';
+		const run = (statusCode) => {
+			const at = Date.now();
+			browserCheck.record(browserCheck.state.log, 'esi:other', browserCheck.classify(false, statusCode, 'error', ''), at - 30000);
+			browserCheck.record(browserCheck.state.log, 'mass.php', 'ok', at - 30000);
+			browserCheck.answer({ url: loc }, { status: 0, statusText: 'error' }, false, '');
+			browserCheck.record(browserCheck.state.log, 'mass.php', 'ok', Date.now() + 1);
+			browserCheck.answer({ url: loc }, { status: 0, statusText: 'error' }, false, '');
+			browserCheck.answer({ url: loc }, { status: 0, statusText: 'error' }, false, '');
+			browserCheck.answer({ url: loc }, { status: 0, statusText: 'error' }, false, '');
+		};
+		it('status 0 on /status/ too (whole host blocked): the notice is still raised', () => {
+			run(0);
+			assert.deepStrictEqual(shown.slice(0, 1), ['esi']);
+		});
+		it('503 on /status/ (ESI down): suppressed', () => {
+			run(503);
+			assert.deepStrictEqual(shown, []);
+		});
 	});
 
 	it('pauseNotice: none over an hour (computer asleep overnight); browser advice only when the tab was hidden or frozen', () => {

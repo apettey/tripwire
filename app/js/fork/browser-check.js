@@ -156,12 +156,13 @@ const browserCheck = {
 		return othersOk ? { kind: last, count: n } : null;
 	},
 
-	/** Is ESI itself failing? The newest answer of its other routes (the TQ status poll, /status/) in the window wasn't ok.
-	 *  A 5xx from ESI without CORS headers looks like status 0 too, so its character routes failing then isn't a block. */
+	/** Is ESI itself failing? The newest answer of its other routes (the TQ status poll, /status/) in the window was a real
+	 *  HTTP error (classify: "error", a non-zero status). A status 0 there doesn't count: blocking the whole
+	 *  esi.evetech.net host (the usual ad blocker / antivirus case) fails /status/ the same way. */
 	esiDown: function(log, now) {
 		const since = now - browserCheck.WINDOW_MS;
 		const list = ((log && log["esi:other"]) || []).filter(function(e) { return e.at >= since; });
-		return list.length > 0 && list[list.length - 1].r !== "ok";
+		return list.length > 0 && list[list.length - 1].r === "error";
 	},
 
 	/** A timer gap long enough to mean the browser paused the page: its length in ms, else 0 */
@@ -523,7 +524,7 @@ const browserCheck = {
 			browserCheck.explain("server", ep.key === "refresh.php" ? "connectionError" : null, { key: ep.key, kind: sus.kind });
 			return;
 		}
-		if (browserCheck.esiDown(st.log, now)) { return; }	// ESI itself is down (or its 5xx lacked CORS): not a block
+		if (browserCheck.esiDown(st.log, now)) { return; }	// ESI itself answers with errors: down, not a block
 		browserCheck.explain("esi", "esiConnectionError");
 	},
 

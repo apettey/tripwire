@@ -38,8 +38,9 @@ Tip: none. The check has a visible button and command, and the warnings are them
 - Warnings (one pop-up per kind per session, each with Details opening the check): requests to Tripwire's own `.php`
   endpoints or ESI's character location/ship/online that fail before reaching a server (status 0) or come back changed
   (parse error), 3 in a row within 2 minutes while the browser is online and another endpoint answers after the
-  failures began (so a network drop or server restart isn't blamed on a blocker); ESI only while ESI's own status poll
-  works (an ESI outage without CORS headers also looks like status 0), worded "ESI is down, or blocked" in yellow;
+  failures began (so a network drop or server restart isn't blamed on a blocker); ESI not while ESI's own status poll
+  answers with an HTTP error (ESI down; a status 0 there doesn't suppress it, as a blocked esi.evetech.net host fails
+  the status poll the same way), worded "ESI is down, or blocked" in yellow;
   the app's own scripts missing, or Google Charts missing when the map layout in use needs it (Charts alone only costs
   the activity graph: a checklist warning, no pop-up); the page paused (timer gap over 30 s while visible, over 2 min
   after being hidden, `freeze`/`resume`, `document.wasDiscarded`) while a character is tracked, worded neutrally
