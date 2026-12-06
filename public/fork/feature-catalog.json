@@ -207,7 +207,7 @@
       "stage": "intermediate", "audience": "all", "kind": "passive", "commands": [], "panels": [], "use": [] },
     { "id": "auditLog", "title": "Audit log: who changed what", "section": "maskAdmin", "prs": [91], "settingsKey": null,
       "stage": "admin", "audience": "maskAdmin", "kind": "active", "commands": [], "panels": [], "use": ["opened"] },
-    { "id": "wandererSync", "title": "Wanderer map sync", "section": "maskAdmin", "prs": [202, 205], "settingsKey": null,
+    { "id": "wandererSync", "title": "Wanderer map sync", "section": "maskAdmin", "prs": [202, 205, 208], "settingsKey": null,
       "stage": "admin", "audience": "maskAdmin", "kind": "active", "commands": [], "panels": [], "use": ["connected", "connected_push", "connected_both", "synced_now"], "events": ["disconnected"],
       "success": "linked by >=5% of corporation masks by day 28; fewer than 10% of links disconnected within 28 days" },
     { "id": "bookmarkTemplate", "title": "Bookmark names set by your mask", "section": "maskAdmin", "prs": [97], "settingsKey": null,
