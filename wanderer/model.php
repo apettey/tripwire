@@ -11,6 +11,11 @@
 //   structures key = Wanderer structure id    a row of the Structures panel
 //   dropped    key = Wanderer signature id    an unlinked wormhole signature left out on purpose (the pairing in
 //                                             wanderer_model): ['why' => 'paired' | 'ambiguous', 'obj' => as a whsig]
+//   solo       key = Wanderer signature id    a signature left out because its system has no wormhole connection on the
+//                                             map (no solo systems: such a system isn't synced either way, see
+//                                             wanderer_push_drop_solo); => true. Its notes and structures still come in
+//   connected  key = solar system id          the systems on a wormhole connection on the map (=> true; empty on an answer
+//                                             without any: not taken as "nothing connected")
 // wanderer_plan() compares that with what the last sync stored (fork_wanderer_objects) and what Tripwire has now, and
 // says what to create, adopt, update, delete or leave alone. wanderer/apply.php does it.
 
@@ -288,8 +293,8 @@ function wanderer_model(array $systems, array $signatures, ?array $structures, $
     $sysList = isset($sysData['systems']) && is_array($sysData['systems']) ? $sysData['systems'] : [];
     $connList = isset($sysData['connections']) && is_array($sysData['connections']) ? $sysData['connections'] : [];
     $sigList = wanderer_data($signatures);
-    $out = ['holes' => [], 'whsigs' => [], 'sigs' => [], 'notes' => [], 'structures' => [], 'dropped' => [],
-        'stats' => ['systems' => 0, 'connections' => 0, 'gates' => 0, 'unconnected' => 0, 'anomalies' => 0, 'signatures' => 0, 'homeSystemID' => null]];
+    $out = ['holes' => [], 'whsigs' => [], 'sigs' => [], 'notes' => [], 'structures' => [], 'dropped' => [], 'solo' => [],
+        'stats' => ['systems' => 0, 'connections' => 0, 'gates' => 0, 'unconnected' => 0, 'anomalies' => 0, 'signatures' => 0, 'solo' => 0, 'homeSystemID' => null]];
 
     $onMap = [];
     foreach ($sysList as $s) {
@@ -401,6 +406,10 @@ function wanderer_model(array $systems, array $signatures, ?array $structures, $
 
     foreach ($usable as $key => $s) {
         if (isset($used[$key]) && !isset($dropWhy[$key])) continue;
+        // in a system with no wormhole connection (a solo system, gates don't count): not synced; the push doesn't send
+        // Tripwire's signatures to such a system either. (Not when the answer has no wormhole connection at all: Wanderer
+        // lists [] on its own errors, and a map without any is taken as it was before)
+        if ($connected && !isset($connected[$s['_sys']])) { $out['solo'][$key] = true; $out['stats']['solo']++; continue; }
         $group = wanderer_group($s['group'] ?? '');
         $info = wanderer_custom_info($s['custom_info'] ?? null);
         if ($group === 'wormhole') {
@@ -448,6 +457,7 @@ function wanderer_model(array $systems, array $signatures, ?array $structures, $
             'note' => wanderer_clip($s['notes'] ?? '', 450),
         ]];
     }
+    $out['connected'] = $connected;
     return $out;
 }
 
@@ -533,6 +543,8 @@ function wanderer_blank_type($type) {
  * Tripwire holds in that system, or the model now leaves it out): at once, not counted for the holds.
  * $opts['kept']: callable(mapping row) -> whether another linked map of the mask still has it (several maps: it is only
  * forgotten, after the same two snapshots, and not counted for the holds).
+ * $opts['soloRemoved'] ([Wanderer signature id => true], both ways: wanderer_push_run's): signatures the push took off the
+ * map this run because their system has no connection any more: let go of at once (Tripwire keeps them), not removed.
  * $opts['both'] (a link both ways, wanderer/both.php): a field Tripwire has already as Wanderer now does is not written,
  * and an update with nothing left only takes Wanderer's state as the sync's ('rebase'): what the push just sent comes
  * back from Wanderer as a change, and must not be written again (or, for a hole's life, rewritten from Wanderer's coarser
@@ -786,6 +798,25 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
             if ($row['kind'] === 'hole' || $row['kind'] === 'whsig') $taken = isset($claimedHole[(int) $ids[0]]);
             elseif ($row['kind'] === 'sig') $taken = isset($claimedSig[(int) $ids[0]]);
             elseif ($row['kind'] === 'structure') $taken = isset($claimedStructure[(int) $ids[0]]);
+        }
+        // its system has no connection on the map any more (wanderer_model 'solo'), or it is gone from the map while its
+        // Tripwire signature is in a system with no connection there (the push removed it as solo, wanderer_push_drop_solo;
+        // or a Wanderer user did, in a system that isn't synced): let go of once that is so in two snapshots in a row;
+        // Tripwire keeps it as it is (not counted for the holds: nothing is removed)
+        // (a sig row's Tripwire signature is ids[0]; a whsig row's, the side in Wanderer's system, ids[1])
+        $own = $row['kind'] === 'sig' ? (int) ($row['ids'][0] ?? 0) : ($row['kind'] === 'whsig' ? (int) ($row['ids'][1] ?? 0) : 0);
+        // (not on an answer without any wormhole connection: taken as before, there only what the push itself took off
+        // as solo is let go of, $opts['soloRemoved'] below)
+        $soloSys = $own && $still && isset($tw['sigs'][$own]) && $model['connected']
+            && !isset($model['connected'][(int) $tw['sigs'][$own]['systemID']]);
+        // both ways, the push took it off the map this run, its system having no connection any more: let go of now
+        if (($row['kind'] === 'sig' || $row['kind'] === 'whsig') && $still && isset($opts['soloRemoved'][(string) $row['key']])) {
+            $actions[] = ['op' => 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row];
+            continue;
+        }
+        if (($row['kind'] === 'sig' || $row['kind'] === 'whsig') && (isset($model['solo'][$row['key']]) || $soloSys)) {
+            $actions[] = ['op' => (int) ($row['missing'] ?? 0) < 1 ? 'miss' : 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row];
+            continue;
         }
         $why = $row['kind'] === 'whsig' ? ($dropped[$row['key']]['why'] ?? null) : null;
         if ($why !== null) {

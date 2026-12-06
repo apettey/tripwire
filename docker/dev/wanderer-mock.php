@@ -12,6 +12,8 @@
 //   POST /api/maps/<slug>/systems | signatures, PUT signatures/<id>, DELETE signatures/<id> | connections[/<id>] |
 //        systems/<id>     the writes a Tripwire -> Wanderer link makes (docker/dev/wanderer-writes.inc.php)
 //   GET /mock/state                              the map as it is now (JSON)
+//   GET /mock/view                               the map drawn where its systems are (position_x / position_y), as
+//                                                Wanderer's map shows them: 130 x 34 boxes, wormholes solid, gates dashed
 //   GET /mock/reset                              back to the fixture
 //   GET /mock/eol?conn=<connection id>           mark a connection end of life (time_status 1)
 //   GET /mock/mass?conn=<id>&status=0|1|2        set a connection's mass status
@@ -100,6 +102,37 @@ function wm_conn_id($id) { return ctype_digit((string) $id) ? sprintf('c0000000-
 if (strpos($path, '/mock/') === 0) {
     $what = substr($path, 6);
     if ($what === 'state') wm_json(wm_state($dir, $fixture));
+    if ($what === 'view') {
+        // what the map looks like: each visible system's box at its position (Wanderer's node: 130 x 34, top left at the
+        // position), a line between the boxes of each connection; marked systems (locked, status, tag) outlined
+        $st = wm_state($dir, $fixture);
+        $vis = array_values(array_filter($st['systems'], function ($x) { return $x['visible']; }));
+        $at = [];
+        foreach ($vis as $x) $at[(int) $x['solar_system_id']] = [(int) $x['position_x'], (int) $x['position_y']];
+        $xs = array_column($at, 0) ?: [0];
+        $ys = array_column($at, 1) ?: [0];
+        $x0 = min($xs) - 40; $y0 = min($ys) - 40;
+        $wd = max($xs) + 130 + 40 - $x0; $ht = max($ys) + 34 + 40 - $y0;
+        $h = function ($t) { return htmlspecialchars((string) $t, ENT_QUOTES); };
+        $svg = '';
+        foreach ($st['connections'] as $c) {
+            $a = $at[(int) $c['solar_system_source']] ?? null; $b = $at[(int) $c['solar_system_target']] ?? null;
+            if (!$a || !$b) continue;
+            $svg .= sprintf('<line x1="%d" y1="%d" x2="%d" y2="%d" stroke="%s" stroke-width="2"%s/>', $a[0] + 65, $a[1] + 17, $b[0] + 65, $b[1] + 17,
+                (int) $c['type'] === 0 ? '#5b8def' : '#999', (int) $c['type'] === 0 ? '' : ' stroke-dasharray="6 4"');
+        }
+        foreach ($vis as $x) {
+            [$px, $py] = $at[(int) $x['solar_system_id']];
+            $marked = !empty($x['locked']) || (int) $x['status'] !== 0 || !empty($x['tag']) || !empty($x['temporary_name']);
+            $svg .= sprintf('<rect x="%d" y="%d" width="130" height="34" rx="3" fill="#1e2228" stroke="%s" stroke-width="%d"/><text x="%d" y="%d" fill="#e6e6e6" font-size="13" font-family="sans-serif">%s</text><text x="%d" y="%d" fill="#8a8f98" font-size="10" font-family="sans-serif">%s</text>',
+                $px, $py, $marked ? '#e0a33a' : '#4a4f57', $marked ? 2 : 1, $px + 6, $py + 15, $h($x['temporary_name'] ?: $x['name']), $px + 6, $py + 28, $h($x['solar_system_id'] . ($x['tag'] ? ' [' . $x['tag'] . ']' : '')));
+        }
+        header('Content-Type: text/html; charset=utf-8');
+        echo '<!DOCTYPE html><title>' . $h($st['map']['name']) . '</title><body style="margin:0;background:#111418;color:#ccc;font-family:sans-serif">'
+            . '<div style="padding:6px 10px">' . $h($st['map']['name']) . ': ' . count($vis) . ' systems, ' . count($st['connections']) . ' connections (fake Wanderer, positions as stored)</div>'
+            . sprintf('<svg xmlns="http://www.w3.org/2000/svg" style="max-width:100%%;height:auto" width="%d" height="%d" viewBox="%d %d %d %d">', $wd, $ht, $x0, $y0, $wd, $ht) . $svg . '</svg></body>';
+        exit();
+    }
     if ($what === 'reset') { wm_state($dir, $fixture, function (&$s) use ($fixture) { $seq = $s['seq'] ?? 0; $s = wm_load_fixture($fixture); $s['seq'] = $seq; }); wm_json(['ok' => true]); }   // event ids keep growing, as Wanderer's ULIDs
     $answer = wm_state($dir, $fixture, function (&$s) use ($what, $q) {
         $now = wm_iso(time());

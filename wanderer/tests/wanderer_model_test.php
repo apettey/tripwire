@@ -426,10 +426,54 @@ $um2 = $usnap(['cHX' => [$H, $X], 'cHY' => [$H, $Y]], ['sH1' => ['solar_system_i
     'sX1' => ['solar_system_id' => $X, 'eve_id' => 'DDD-444'], 'sX2' => ['solar_system_id' => $X, 'eve_id' => 'EEE-555'],
     'sZ1' => ['solar_system_id' => $Z, 'eve_id' => 'FFF-666'], 'site' => ['solar_system_id' => $H, 'eve_id' => 'GGG-777', 'group' => 'Data Site', 'name' => 'Ruins']]);
 check('ambiguous: left out, the sides stay blank', [array_keys($um2['whsigs']), $why($um2), $um2['holes']['cHX']['state']['sigA'], $um2['holes']['cHX']['state']['sigB']],
-    [['sZ1'], ['sH1' => 'ambiguous', 'sH2' => 'ambiguous', 'sX1' => 'ambiguous', 'sX2' => 'ambiguous'], null, null]);
+    [[], ['sH1' => 'ambiguous', 'sH2' => 'ambiguous', 'sX1' => 'ambiguous', 'sX2' => 'ambiguous'], null, null]);
 check('ambiguous: sites untouched', array_keys($um2['sigs']), ['site']);
-check('ambiguous: first plan creates the holes, the site and only the lone signature with no blank side', $uops(wanderer_plan($um2, [], $noTw)),
-    ['create:hole:cHX', 'create:hole:cHY', 'create:whsig:sZ1', 'create:sig:site']);
+check('a lone signature in a system with no connection (Z): left out (no solo systems)', [$um2['solo'], $um2['stats']['solo']], [['sZ1' => true], 1]);
+check('ambiguous: first plan creates the holes and the site', $uops(wanderer_plan($um2, [], $noTw)),
+    ['create:hole:cHX', 'create:hole:cHY', 'create:sig:site']);
+// No solo systems: a system with no wormhole connection on the map (Z here; a gate doesn't count) isn't synced: its
+// signatures don't come in, its notes still do; what the sync brought in from it before is let go of (two snapshots),
+// never removed from Tripwire
+$soloSnap = $usnap(['cHX' => [$H, $X]], ['site' => ['solar_system_id' => $X, 'eve_id' => 'GGG-777', 'group' => 'Data Site', 'name' => 'Ruins'],
+    'zSite' => ['solar_system_id' => $Z, 'eve_id' => 'ZZA-100', 'group' => 'Relic Site', 'name' => 'Old ruins'], 'zHole' => ['solar_system_id' => $Z, 'eve_id' => 'ZZB-200']]);
+check('solo: signatures in a system with no connection left out', [array_keys($soloSnap['sigs']), array_keys($soloSnap['whsigs']), $soloSnap['solo'], $soloSnap['stats']['solo']],
+    [['site'], [], ['zSite' => true, 'zHole' => true], 2]);
+$zMarked = wanderer_model(['data' => ['systems' => [['solar_system_id' => $H, 'original_name' => 'S0', 'visible' => true], ['solar_system_id' => $X, 'original_name' => 'S1', 'visible' => true],
+    ['solar_system_id' => $Z, 'original_name' => 'S3', 'visible' => true, 'tag' => 'STG', 'description' => 'Staging']],
+    'connections' => [['id' => 'cHX', 'solar_system_source' => $H, 'solar_system_target' => $X, 'type' => 0]]]], ['data' => []], null);
+check('solo: a marked solo system\'s note still comes in (plainly useful, adds nothing to the chain)', array_keys($zMarked['notes']), [$Z]);
+$noConnSnap = $usnap([], ['zSite' => ['solar_system_id' => $Z, 'eve_id' => 'ZZA-100', 'group' => 'Relic Site', 'name' => 'Old ruins']]);
+check('solo: an answer without any wormhole connection is taken as before (Wanderer lists [] on its errors)', [array_keys($noConnSnap['sigs']), $noConnSnap['solo']], [['zSite'], []]);
+// brought in before (the map had a hole to Z then): let go of, Tripwire keeps it
+$zRow = ['sig:zSite' => ['kind' => 'sig', 'key' => 'zSite', 'ids' => [70], 'origin' => 'created', 'quiet' => false, 'dismissed' => false, 'missing' => 0,
+    'state' => ['sig' => 'zza100', 'type' => 'relic', 'name' => 'Old ruins', 'lifeLength' => WANDERER_SITE_LIFE]]];
+$zTw = ['sigs' => [70 => ['id' => 70, 'signatureID' => 'zza100', 'systemID' => $Z, 'type' => 'relic']], 'holes' => [], 'notes' => [], 'structures' => []];
+$soloOps = function ($plan) { return array_values(array_filter(array_map(function ($a) { return $a['op'] . ':' . $a['kind'] . ':' . $a['key']; }, $plan), function ($o) { return strpos($o, 'zSite') !== false; })); };
+check('solo now: missing once', $soloOps(wanderer_plan($soloSnap, $zRow, $zTw)), ['miss:sig:zSite']);
+$zRow['sig:zSite']['missing'] = 1;
+check('solo now, twice: let go of (not deleted from Tripwire)', $soloOps(wanderer_plan($soloSnap, $zRow, $zTw)), ['forget:sig:zSite']);
+// gone from the map while its Tripwire signature is in a system with no connection there (the push removed it as solo,
+// both ways): let go of the same way, never deleted from Tripwire
+$zGone = $usnap(['cHX' => [$H, $X]], ['site' => ['solar_system_id' => $X, 'eve_id' => 'GGG-777', 'group' => 'Data Site', 'name' => 'Ruins']]);
+$zRow['sig:zSite']['missing'] = 0;
+check('gone, its system with no connection: missing once', $soloOps(wanderer_plan($zGone, $zRow, $zTw)), ['miss:sig:zSite']);
+$zRow['sig:zSite']['missing'] = 1;
+check('gone, its system with no connection, twice: let go of (not deleted from Tripwire)', $soloOps(wanderer_plan($zGone, $zRow, $zTw)), ['forget:sig:zSite']);
+$zNone = $usnap([], ['site' => ['solar_system_id' => $X, 'eve_id' => 'GGG-777', 'group' => 'Data Site', 'name' => 'Ruins']]);
+check('both ways, taken off the map by the push this run (solo; here the last hole closed): let go of at once, never deleted',
+    $soloOps(wanderer_plan($zNone, array_merge($zRow, ['sig:zSite' => array_merge($zRow['sig:zSite'], ['missing' => 0])]), $zTw, ['both' => true, 'soloRemoved' => ['zSite' => true]])), ['forget:sig:zSite']);
+check('an answer with no wormhole connection is otherwise taken as before: the delete of a Wanderer user is passed on, both ways too',
+    [$soloOps(wanderer_plan($zNone, $zRow, $zTw)), $soloOps(wanderer_plan($zNone, $zRow, $zTw, ['both' => true]))], [['delete:sig:zSite'], ['delete:sig:zSite']]);
+$xTw = $zTw; $xTw['sigs'][70]['systemID'] = $X;
+check('gone from a connected system: deleted from Tripwire as before', $soloOps(wanderer_plan($zGone, $zRow, $xTw)), ['delete:sig:zSite']);
+// the same for a lone wormhole signature (a hole to "unknown" in Tripwire): its Tripwire side is ids[1]
+$zhRow = ['whsig:zSiteHole' => ['kind' => 'whsig', 'key' => 'zSiteHole', 'ids' => [80, 81, 82], 'origin' => 'adopted', 'quiet' => false, 'dismissed' => false, 'missing' => 0,
+    'state' => ['sig' => 'zzb200', 'type' => null, 'parent' => null, 'dest' => WANDERER_UNKNOWN_GENERIC, 'life' => 'stable', 'eol' => null, 'lifeLength' => WANDERER_HOLE_LIFE, 'mass' => 'stable', 'timeStatus' => 0]]];
+$zhTw = ['sigs' => [81 => ['id' => 81, 'signatureID' => 'zzb200', 'systemID' => $Z, 'type' => 'wormhole'], 82 => ['id' => 82, 'signatureID' => null, 'systemID' => WANDERER_UNKNOWN_GENERIC, 'type' => 'wormhole']],
+    'holes' => [80 => ['id' => 80, 'initialID' => 81, 'secondaryID' => 82]], 'notes' => [], 'structures' => []];
+check('a lone wormhole signature gone, its system with no connection: missing once', $soloOps(wanderer_plan($zGone, $zhRow, $zhTw)), ['miss:whsig:zSiteHole']);
+$zhRow['whsig:zSiteHole']['missing'] = 1;
+check('then let go of (the hole stays in Tripwire)', $soloOps(wanderer_plan($zGone, $zhRow, $zhTw)), ['forget:whsig:zSiteHole']);
 // a side linked in Wanderer leaves no blank side there: X's other unlinked signature is a lone hole as before
 $um3 = $usnap(['cHX' => [$H, $X]], ['sX1' => ['solar_system_id' => $X, 'eve_id' => 'AAA-111', 'linked_system_id' => $H], 'sX2' => ['solar_system_id' => $X, 'eve_id' => 'HHH-888'],
     'sH1' => ['solar_system_id' => $H, 'eve_id' => 'III-999', 'linked_system_id' => $X]]);

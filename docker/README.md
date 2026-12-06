@@ -1045,9 +1045,16 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   during an outage comes back quietly, one a user deleted stays deleted); `mass_status` -> stable / destab / critical; `ship_size_type` frigate / medium /
   capital -> the size-only type SML / MED / XLG when the real type is unknown). Wormhole signatures not on a connection ->
   a hole to the signature's class (`custom_info` destType / k162Type) or Unknown. Other signatures -> typed signatures
-  (group, also in Russian / French / German) with their name. Structures -> the Structures panel (note "From Wanderer: ...").
+  (group, also in Russian / French / German) with their name; not those in a system with no wormhole connection on the map
+  (a gate doesn't count; no solo systems: such a system isn't synced either way; one brought in before is let go of after
+  two snapshots, left in Tripwire, and so is one (a site or a hole to an unknown system) gone from the map while its
+  Tripwire signature is in a system with no
+  connection there, e.g. after the push took it off both ways (what the push took off as solo in the same run is let
+  go of at once, also when the map's last hole just closed); otherwise an answer without any wormhole connection is taken as before, Wanderer lists `[]` on its
+  errors). Structures -> the Structures panel (note "From Wanderer: ...").
   A system's custom / temporary name, tag, status, labels, lock and description -> one "From Wanderer" system note per
-  system (escaped; edited by a user, the sync leaves it alone). Not imported: gates and jump bridges, anomalies, system
+  system (escaped; edited by a user, the sync leaves it alone; also for a system with no connection: it adds nothing to the
+  chain and carries what Wanderer users marked on purpose). Not imported: gates and jump bridges, anomalies, system
   positions, characters, kills, ACLs, rally points; Wanderer's home status is shown in Mask Admin as a suggestion only.
 - **Marks.** Everything synced is marked W (chain map: on the far node's hole line, node edged in teal; signature
   list and Edit Signature dialog: a W chip), tooltip "From Wanderer: <map>, synced <time>". refresh.php sends
@@ -1067,15 +1074,41 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   difference, as the map's owner (Wanderer has no other author for Map API writes): `POST /api/maps/<map>/systems`
   (systems and connections in one batch; a connection is found by its two systems, either way round), `POST /signatures`
   (upsert by signature ID in its system), `PUT /signatures/<id>` (only the changed fields), `DELETE /signatures/<id>`,
-  `/connections/<id>`. Holes between two known systems -> connections (`mass_status`,
+  `/connections/<id>`, `/systems/<solar system id>`. Holes between two known systems -> connections (`mass_status`,
   `time_status`: EOL 2 or 1 under an hour left, stable the shortest band covering the life Tripwire has left, 48 / 24 / 16 / 4.5 h, since Wanderer counts a band down and turns it EOL itself (both ways, only for holes the push created: a hole Wanderer had keeps Wanderer's band until it goes EOL); `ship_size_type` from the type's jump mass; `wormhole_type`
   only on create); signatures -> signatures (ID `ABC-123`, group, name; a hole's sides: type, leads-to system, the chain
-  label as description); the systems they need. Not pushed: system notes, structures, Tripwire's own markers. It adopts
+  label as description); the systems they need. **No solo systems:** a signature goes only where its system is an end of
+  a hole Tripwire has between two known systems or of a wormhole connection on the Wanderer map (a gate doesn't count, nor
+  a connection a Wanderer user deleted while Tripwire keeps the hole, nor a hole where Wanderer users have a gate), so
+  Tripwire's signatures in systems off the chain no longer add lone systems. Not pushed: system notes, structures, Tripwire's own markers. It adopts
   what Wanderer already has (a connection between the same systems, a signature with the same ID in the same system)
   instead of duplicating (an adopt sends Wanderer's own values for the fields Tripwire doesn't know, and every write
   sends a signature's temporary name back, since Wanderer's upsert would empty them), and removes only what it wrote or
-  adopted once Tripwire no longer has it: a hole's connection and signatures, never a system (a hole closed or deleted in
-  Tripwire leaves its systems on the Wanderer map, as Wanderer users do). A gate or jump bridge between the same two systems is left as it is.
+  adopted once Tripwire no longer has it: a hole's connection and signatures. A signature it sent to a system that has
+  no connection now is removed where the push created it (one it adopted is only let go of). A system the push added
+  that nothing it sends stands on any more is removed (`DELETE /systems/<id>`) once it is bare: no connection of any type
+  and no signature (also none with an ID Tripwire can't read) left on it in Wanderer, in two snapshots in a row (it waits
+  while the push is still removing them; needed again in between, the count starts over),
+  not marked, locked or moved (pinned, or not where the push put it) by a Wanderer user; one with others' connections or signatures, a marked or pinned
+  one, or one that was on the map before is
+  only forgotten (never while an answer lists no connections at all). A gate or jump bridge between the same two systems is left as it is.
+- **Push layout** (`wanderer/push_layout.php`). Each system the push adds is sent with `position_x` / `position_y` (px,
+  the top left of Wanderer's 130 x 34 box; `update_existing: false`, so a system a Wanderer user added meanwhile stays
+  where they put it); Wanderer's `GET /systems` answers every system's position, so nothing lands on a box already on the
+  map (20 px clear). The mask's chain is laid out like Tripwire's chain map, left to right: the group of connections with
+  the mask's home system (Mask Admin > Discord's home when it is in the chain or on the map, else the system marked Home
+  in Wanderer, the lowest id of several; home also while it has no connection, as long as it is on the map: the push
+  never removes the mask's home) is a tree from home, one
+  column (210 px) per jump, one row (75 px, Wanderer's own spacing) per branch, children in system id order; other groups
+  go to the side (right of home's group, one under the other; without a home the biggest group goes first, where it
+  fits). A system added to a group with more than one system on the map goes next to the system it hangs from (the
+  column right of it, the first free row from there down). Placed once, a system stays: the push moves only systems it
+  created that nobody marked, and only when its group changes meaningfully (systems it added before the layout existed,
+  laid out once; a group that joined or left home's chain, two groups that merged, another home), by sending the new
+  position in the same batch. Each placed system keeps `{x, y, r}` (r: its group) in `fork_wanderer_pushed.state`; one a
+  Wanderer user moved (not where the push put it; one added before the layout: off Wanderer's own 180 x 75 px grid) is
+  pinned: never moved or removed by the push again, so the two never move a system back and forth. An answer without
+  positions (an older Wanderer) lays out nothing: new systems go where Wanderer puts them.
   Something deleted by a Wanderer user stays deleted after two snapshots without it ("left alone" in the status); the
   systems it stood on are neither added back nor removed meanwhile. Edits in Wanderer to fields Tripwire didn't change
   stay. At most 120 writes a run (the rest go in the next run, 10 s later). A snapshot without systems changes nothing;
