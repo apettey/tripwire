@@ -198,6 +198,12 @@ $planBare = wanderer_push_plan($d3, $mapBare, $bare);
 check('bare in two snapshots in a row: removed, by its solar system id', [ops($planBare), $planBare[0]['wid']], [['delete sys ' . J3], (string) J3]);
 $pinned = $mapBare; $pinned['sys:' . J3]['state'] = ['x' => 420, 'y' => 0, 'r' => HOME, 'pin' => true];
 check('a bare system a Wanderer user moved (pinned) stays: only forgotten', ops(wanderer_push_plan($d3, $pinned, $bare)), ['forget sys ' . J3]);
+$again3 = wanderer_push_plan($d, $mapBare, $full);
+check('counted bare once, then needed again (a new hole): the count starts again', array_values(array_filter(ops($again3), function ($o) { return strpos($o, ' sys ') !== false; })), ['seen sys ' . J3]);
+$mapAgain = $mapBare; $mapAgain['sys:' . J3]['missing'] = 0;
+check('bare again later: counted first, not removed at once', ops(wanderer_push_plan($d3, $mapAgain, $bare)), ['miss sys ' . J3]);
+$odd = $bare; $odd['sigsAt'] = [J3 => 1];   // a Wanderer user's signature with an ID Tripwire can't take
+check('a signature with an odd ID still counts: not bare (forgotten)', ops(wanderer_push_plan($d3, $mapBare, $odd)), ['forget sys ' . J3]);
 $notBare = $bare; $notBare['links'][J3] = 1;
 check('a Wanderer user connects it meanwhile: it stays (forgotten)', ops(wanderer_push_plan($d3, $mapBare, $notBare)), ['forget sys ' . J3]);
 $kept = $full; $kept['systems'][J3]['marked'] = true;
@@ -341,6 +347,8 @@ check('solo: a system with a wormhole connection in Wanderer (a user\'s) is not 
     in_array('create sig ' . THEIRS . ':www200', ops(wanderer_push_plan($ds, mapped($d, $full), $withTheirs)), true), true);
 $gateOnly = $full; $gateOnly['systems'][THEIRS] = ['marked' => false]; $gateOnly['others'] = [HOME . ':' . THEIRS => true];
 check('solo: a gate does not count', in_array('create sig ' . THEIRS . ':www200', ops(wanderer_push_plan($ds, mapped($d, $full), $gateOnly)), true), false);
+$gateHole = $full; unset($gateHole['conns'][J2 . ':' . J3]); $gateHole['others'][J2 . ':' . J3] = true;
+check('solo: nor a hole Tripwire has where Wanderer users have a gate (left as it is)', isset(wanderer_push_drop_solo($d, [], $gateHole)[1]['sig:' . J3 . ':ghi111']), true);
 // What the push sent before to a system that is solo now: removed where it created it, else only let go of
 $soloMap = mapped($d, $full);
 $soloW = $full; $soloW['systems'][SOLO] = ['marked' => false]; $soloW['sigs'][SOLO . ':vvv100'] = ['id' => 's-solo', 'have' => []];

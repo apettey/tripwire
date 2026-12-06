@@ -47,14 +47,16 @@ No tip: nothing to find; the map just looks right.
   is an end of a hole Tripwire has between two known systems, or of a wormhole connection on the Wanderer map that stays
   (a gate doesn't count). One the push sent before to a system that is solo now is removed where the push created it,
   only let go of where it adopted / linked it. A connection a Wanderer user deleted (dismissed) or one the import knows
-  is gone anchors nothing. A system the push created that nothing needs any more is removed (`delete` sys) once bare in
-  two snapshots in a row (`miss` first): no connection of any type or signature left on it in Wanderer (it waits while
-  the push is still removing them), not marked, locked or pinned; otherwise only forgotten. Never on an answer without any
+  is gone anchors nothing, nor a hole where Wanderer users have a gate or jump bridge (the push leaves those alone). A system the push created that nothing needs any more is removed (`delete` sys) once bare in
+  two snapshots in a row (`miss` first; needed again in between, `seen` starts the count over): no connection of any
+  type or signature (also one with an ID Tripwire can't read) left on it in Wanderer (it waits while the push is still
+  removing them), not marked, locked or pinned; otherwise only forgotten. Never on an answer without any
   connection while the push has seen some. Both ways, `wanderer_both_seen` links with the same filter. The status counts
   `solo` (signatures not sent) and `moved`.
 - **Import** (`wanderer/model.php`): signatures and wormhole signatures in a Wanderer system with no wormhole connection
   are left out (`solo`); one brought in before is let go of after two snapshots (it stays in Tripwire), and so is one
-  gone from the map while its Tripwire signature is in a system with no wormhole connection there (both ways: the push
+  (a site, or a hole to an unknown system) gone from the map while its Tripwire signature is in a system with no wormhole
+  connection there (both ways: the push
   took it off as solo; it isn't taken as a Wanderer user's delete). Kept: that system's "From Wanderer" note and its structures (what Wanderer users marked on purpose, adds
   nothing to the chain) and `stats.unconnected` (Mask Admin's "Not connected" count). An answer without any wormhole
   connection is taken as before (Wanderer lists `[]` on its errors).
@@ -92,4 +94,6 @@ No tip: nothing to find; the map just looks right.
   hole's systems) aren't known to it and stay; a system dragged by a Wanderer user stays where they put it even when its
   group is laid out again (and so does one from before the layout that a user dragged onto a spot of Wanderer's grid:
   laid out once like the rest); a system whose only connection a Wanderer user deleted while Tripwire keeps the hole is
-  left to them (its pushed signatures go, the system stays); the layout knows Wanderer's box size, not how wide a long custom name makes it.
+  left to them (its pushed signatures go, the system stays); the push doesn't read Wanderer's structures, so a structure
+  a Wanderer user added to a push-created system that is otherwise bare (no signature, connection, mark, lock or drag)
+  doesn't keep that system on the map (Wanderer only hides a removed system; it comes back when it is needed again); the layout knows Wanderer's box size, not how wide a long custom name makes it.

@@ -232,13 +232,14 @@ function wanderer_push_desired(array $sigs, array $holes, array $holeTypes, $now
  * labels, description)]], 'conns' => ["low:high" => ['id', 'source', 'target', 'have' => its fields as Wanderer has them
  * now]] (wormhole connections), 'others' =>
  * ["low:high" => true] (gates, jump bridges: other connection types), 'links' => [system id => number of connections of
- * any type], 'sigs' => ["system:abc123" => ['id', 'have' => the fields as Wanderer has them now]], 'pos' => [system id =>
+ * any type], 'sigs' => ["system:abc123" => ['id', 'have' => the fields as Wanderer has them now]], 'sigsAt' => [system
+ * id => number of signatures there, also ones with an ID Tripwire can't take], 'pos' => [system id =>
  * [x, y]] (where the map shows it: position_x / position_y, the top left of its box, in px; only when both are numbers),
  * 'home' => the system marked Home (status 8; of several, the lowest id, whatever the answer's order) or null].
  */
 function wanderer_push_index(array $systems, array $signatures) {
     $data = wanderer_data($systems);
-    $out = ['systems' => [], 'conns' => [], 'others' => [], 'links' => [], 'sigs' => [], 'pos' => [], 'home' => null];
+    $out = ['systems' => [], 'conns' => [], 'others' => [], 'links' => [], 'sigs' => [], 'sigsAt' => [], 'pos' => [], 'home' => null];
     foreach ((isset($data['systems']) && is_array($data['systems']) ? $data['systems'] : []) as $s) {
         if (!is_array($s)) continue;
         $id = (int) ($s['solar_system_id'] ?? 0);
@@ -266,6 +267,7 @@ function wanderer_push_index(array $systems, array $signatures) {
     foreach (wanderer_data($signatures) as $s) {
         if (!is_array($s) || !empty($s['deleted'])) continue;
         $sys = (int) ($s['solar_system_id'] ?? 0);
+        if ($sys) $out['sigsAt'][$sys] = ($out['sigsAt'][$sys] ?? 0) + 1;
         $sid = wanderer_sig_id($s['eve_id'] ?? '');
         if ($sid === null || !$sys) continue;
         $have = [];
@@ -278,7 +280,7 @@ function wanderer_push_index(array $systems, array $signatures) {
 /**
  * No solo systems: a system with no wormhole connection is not synced. Leaves out of $desired the signatures whose system
  * is neither an end of a connection Tripwire has ($desired's conns; not one a Wanderer user deleted, 'dismissed', nor one
- * in $opts['gone']) nor an end of a wormhole connection on the Wanderer
+ * in $opts['gone'], nor one Wanderer has as a gate or jump bridge) nor an end of a wormhole connection on the Wanderer
  * map that stays (not one the push removes this run: its mapping row, not dismissed, gone from Tripwire and not
  * protected). A gate or jump bridge doesn't count. Returns [$desired without them (stats: 'signatures' lowered, 'solo' =
  * how many were left out), ["sig:key" => true] (the keys left out)]. $mapping, $w, $opts: as wanderer_push_plan's.
@@ -288,6 +290,8 @@ function wanderer_push_drop_solo(array $desired, array $mapping, array $w, array
     foreach ($desired['conns'] as $key => $c) {
         // (not one a Wanderer user deleted while Tripwire keeps the hole, or one the import knows is gone from the map)
         if (!empty($mapping['conn:' . $key]['dismissed']) || isset($opts['gone']['conn:' . $key])) continue;
+        // (nor one the push leaves alone because Wanderer users have a gate or jump bridge there: a gate doesn't count)
+        if (isset($w['others'][$key]) && !isset($w['conns'][$key])) continue;
         $anchor[(int) $c['source']] = $anchor[(int) $c['target']] = true;
     }
     foreach ($w['conns'] ?? [] as $key => $c) {
@@ -464,7 +468,8 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
         if (!$there && isset($holding[$id])) continue;
         if (!$there) $actions[] = ['op' => 'create', 'kind' => 'sys', 'key' => (string) $id, 'obj' => ['key' => (string) $id, 'state' => []], 'row' => $row];
         elseif (!$row) $actions[] = ['op' => 'adopt', 'kind' => 'sys', 'key' => (string) $id, 'obj' => ['key' => (string) $id, 'state' => []]];
-        elseif (!$row['seen']) $actions[] = ['op' => 'seen', 'kind' => 'sys', 'key' => (string) $id, 'row' => $row, 'wid' => ''];
+        // (needed and on the map: also a system counted bare before is so no more, its count starts again)
+        elseif (!$row['seen'] || (int) ($row['missing'] ?? 0) > 0) $actions[] = ['op' => 'seen', 'kind' => 'sys', 'key' => (string) $id, 'row' => $row, 'wid' => ''];
     }
     // what the push removes from Wanderer this run (a system waits for them to go)
     $leavingConn = [];
@@ -482,16 +487,21 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
             if (!$connsListed) continue;
             $others = (int) ($w['links'][$id] ?? 0) - (int) ($leavingConn[$id] ?? 0);
             $waiting = !empty($leavingConn[$id]);
+            $staying = $leaving = 0;
             foreach ($w['sigs'] as $sk => $_) {
                 if (strpos($sk, $id . ':') !== 0) continue;
-                if (isset($leavingSig[$sk])) $waiting = true;
-                else $others++;
+                if (isset($leavingSig[$sk])) $leaving++;
+                else $staying++;
             }
+            if ($leaving) $waiting = true;
+            // every signature there counts, also one with an ID Tripwire can't take ('sigsAt')
+            $others += isset($w['sigsAt']) ? max($staying, (int) ($w['sigsAt'][$id] ?? 0) - $leaving) : $staying;
             if (!$others) {
                 // bare once this run's removals are done: removed then; bare now: removed once it is so in two snapshots
                 // in a row (a Wanderer user adding something to it meanwhile keeps it)
                 if (!$waiting) $actions[] = (int) ($row['missing'] ?? 0) < 1 ? ['op' => 'miss', 'kind' => 'sys', 'key' => $row['key'], 'row' => $row]
                     : ['op' => 'delete', 'kind' => 'sys', 'key' => $row['key'], 'row' => $row, 'wid' => (string) $id];
+                elseif ((int) ($row['missing'] ?? 0) > 0) $actions[] = ['op' => 'seen', 'kind' => 'sys', 'key' => $row['key'], 'row' => $row, 'wid' => ''];
                 continue;
             }
         }

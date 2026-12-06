@@ -1047,7 +1047,8 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   a hole to the signature's class (`custom_info` destType / k162Type) or Unknown. Other signatures -> typed signatures
   (group, also in Russian / French / German) with their name; not those in a system with no wormhole connection on the map
   (a gate doesn't count; no solo systems: such a system isn't synced either way; one brought in before is let go of after
-  two snapshots, left in Tripwire, and so is one gone from the map while its Tripwire signature is in a system with no
+  two snapshots, left in Tripwire, and so is one (a site or a hole to an unknown system) gone from the map while its
+  Tripwire signature is in a system with no
   connection there, e.g. after the push took it off both ways; an answer without any wormhole connection is taken as
   before, Wanderer lists `[]` on its errors). Structures -> the Structures panel (note "From Wanderer: ...").
   A system's custom / temporary name, tag, status, labels, lock and description -> one "From Wanderer" system note per
@@ -1077,7 +1078,7 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   only on create); signatures -> signatures (ID `ABC-123`, group, name; a hole's sides: type, leads-to system, the chain
   label as description); the systems they need. **No solo systems:** a signature goes only where its system is an end of
   a hole Tripwire has between two known systems or of a wormhole connection on the Wanderer map (a gate doesn't count, nor
-  a connection a Wanderer user deleted while Tripwire keeps the hole), so
+  a connection a Wanderer user deleted while Tripwire keeps the hole, nor a hole where Wanderer users have a gate), so
   Tripwire's signatures in systems off the chain no longer add lone systems. Not pushed: system notes, structures, Tripwire's own markers. It adopts
   what Wanderer already has (a connection between the same systems, a signature with the same ID in the same system)
   instead of duplicating (an adopt sends Wanderer's own values for the fields Tripwire doesn't know, and every write
@@ -1085,7 +1086,8 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   adopted once Tripwire no longer has it: a hole's connection and signatures. A signature it sent to a system that has
   no connection now is removed where the push created it (one it adopted is only let go of). A system the push added
   that nothing it sends stands on any more is removed (`DELETE /systems/<id>`) once it is bare: no connection of any type
-  and no signature left on it in Wanderer, in two snapshots in a row (it waits while the push is still removing them),
+  and no signature (also none with an ID Tripwire can't read) left on it in Wanderer, in two snapshots in a row (it waits
+  while the push is still removing them; needed again in between, the count starts over),
   not marked, locked or moved (pinned) by a Wanderer user; one with others' connections or signatures, a marked or pinned
   one, or one that was on the map before is
   only forgotten (never while an answer lists no connections at all). A gate or jump bridge between the same two systems is left as it is.

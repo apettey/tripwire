@@ -801,8 +801,10 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
         // Tripwire signature is in a system with no connection there (the push removed it as solo, wanderer_push_drop_solo;
         // or a Wanderer user did, in a system that isn't synced): let go of once that is so in two snapshots in a row;
         // Tripwire keeps it as it is (not counted for the holds: nothing is removed)
-        $soloSys = $row['kind'] === 'sig' && $still && !empty($model['connected'])
-            && !isset($model['connected'][(int) ($tw['sigs'][(int) $row['ids'][0]]['systemID'] ?? 0)]);
+        // (a sig row's Tripwire signature is ids[0]; a whsig row's, the side in Wanderer's system, ids[1])
+        $own = $row['kind'] === 'sig' ? (int) ($row['ids'][0] ?? 0) : ($row['kind'] === 'whsig' ? (int) ($row['ids'][1] ?? 0) : 0);
+        $soloSys = $own && $still && !empty($model['connected']) && isset($tw['sigs'][$own])
+            && !isset($model['connected'][(int) $tw['sigs'][$own]['systemID']]);
         if (($row['kind'] === 'sig' || $row['kind'] === 'whsig') && (isset($model['solo'][$row['key']]) || $soloSys)) {
             $actions[] = ['op' => (int) ($row['missing'] ?? 0) < 1 ? 'miss' : 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row];
             continue;
