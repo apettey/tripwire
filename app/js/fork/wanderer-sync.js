@@ -250,6 +250,10 @@ const wandererSync = {
 			return "<tr><th>Discord</th><td><span class='ws-dim'>" + (discord && discord.why === "mask" ? "No alerts: only corporation masks (with a Tripwire admin) can post to Discord."
 				: "No alerts: set up a Discord webhook in Mask Admin &gt; Discord, then tick them here.") + "</span></td></tr>";
 		}
+		if (discord.canChange === false) {
+			return "<tr><th>Discord</th><td><span class='ws-dim'>Alerts " + (link && link.alertDiscord ? "on" : "off")
+				+ ". Only your corporation's Tripwire admins can change Discord alerts (as in Mask Admin &gt; Discord).</span></td></tr>";
+		}
 		const hooks = discord.webhooks || [];
 		const pick = link && hooks.some(function(h) { return h.id === link.alertWebhookID; }) ? link.alertWebhookID : (hooks[0] ? hooks[0].id : 0);
 		return "<tr><th>Discord</th><td><label><input type='checkbox' class='ws-alert'" + (!link || link.alertDiscord ? " checked" : "") + "> Post when this map stops syncing, and when it works again</label>"

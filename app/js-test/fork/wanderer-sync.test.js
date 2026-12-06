@@ -340,6 +340,14 @@ describe('wanderer-sync (Mask Admin > Wanderer)', () => {
 			assert.strictEqual(old.indexOf('ws-alert'), -1, 'an answer without discord: no tick');
 		});
 
+		it('only the corporation admins get the tick (a granted admin sees whether alerts are on)', () => {
+			const granted = Object.assign({}, discord, { webhooks: [], canChange: false });
+			const html = wandererSync.formHtml({ link: link({ alertDiscord: true }), discord: granted });
+			assert.strictEqual(html.indexOf('ws-alert'), -1);
+			assert.ok(html.indexOf('Alerts on. Only your corporation') > 0, html);
+			assert.ok(row(rowsOf({ link: link({ alertDiscord: true }), discord: granted }), 'Discord alerts').indexOf('on') === 0);
+		});
+
 		it('tracks turning alerts on or off', () => {
 			assert.strictEqual(wandererSync.alertAction(null, { alertDiscord: true }), null, 'a new link on the default: no choice');
 			assert.strictEqual(wandererSync.alertAction(null, { alertDiscord: false }), 'alerts_off');

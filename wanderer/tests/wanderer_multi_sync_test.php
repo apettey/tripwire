@@ -31,7 +31,7 @@ function connect() {
     return $db;
 }
 function cleanup(PDO $db, $mask) {
-    foreach (['fork_wanderer_objects', 'fork_wanderer_pushed'] as $t) {
+    foreach (['fork_wanderer_objects', 'fork_wanderer_pushed', 'fork_wanderer_history'] as $t) {
         try { $db->prepare("DELETE FROM $t WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?)")->execute([$mask]); } catch (Throwable $e) { /* table not there */ }
     }
     foreach (['wormholes', 'signatures', 'comments', 'fork_wanderer_maps', 'fork_structures', 'discord_sent', 'fork_audit_log'] as $t) {

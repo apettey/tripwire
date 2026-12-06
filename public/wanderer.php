@@ -12,10 +12,11 @@
 //
 //				GET  ?mode=get                 -> {links: [... each with its history (wanderer/history.php)], maxLinks,
 //				                                  csrf, intervals, defaults, serverEnabled, discord (the mask's Discord for
-//				                                  the alerts: {ok, why, webhooks: [{id, name}]})}
+//				                                  the alerts: {ok, why, webhooks: [{id, name}], canChange})}
 //				POST JSON {mode, ...}          -> save {linkID? (none: a new link), baseUrl, mapSlug, token?, direction,
 //				                                  intervalMin, enabled, live, alertDiscord?, alertWebhookID? (0: the
-//				                                  mask's first webhook that works)}, test {linkID?, baseUrl, mapSlug, token?}
+//				                                  mask's first webhook that works; both only from the corporation's
+//				                                  Tripwire admins, as Mask Admin > Discord)}, test {linkID?, baseUrl, mapSlug, token?}
 //				                                  (the only request that calls Wanderer; read-only), sync-now {linkID},
 //				                                  remove-held {linkID, count} (approve held removals), disconnect
 //				                                  {linkID, remove: bool; not for a push link: a push link's data on the
@@ -73,12 +74,23 @@ function wanderer_unlock(PDO $db, $mask) {
 	$db->prepare('SELECT RELEASE_LOCK(CONCAT(LEFT(DATABASE(), 40), ".", ?))')->execute(array('wanderer.' . $mask));
 }
 
+/**
+ * The mask's Discord for the alerts as this admin may see it: only the corporation's Tripwire admins (who may change Mask
+ * Admin > Discord) see the webhooks and may change a link's alerts (canChange); a granted admin sees whether they are on.
+ */
+function wanderer_discord_answer(PDO $db, $mask) {
+	$setup = wanderer_discord_setup($db, $mask);
+	$canChange = maskadmin_corp_admin($mask);
+	if (!$canChange) $setup['webhooks'] = array();
+	return $setup + array('canChange' => $canChange, 'runs' => WANDERER_ALERT_RUNS, 'minutes' => WANDERER_ALERT_SECONDS / 60);
+}
+
 function wanderer_answer(PDO $db, $mask, $csrf, $extra = array()) {
 	echo json_encode($extra + array(
 		'links' => array_map(function ($row) use ($db) {
 			return wanderer_public_state($row) + array('history' => wanderer_history_list($db, $row['linkID']));
 		}, wanderer_mask_links($db, $mask)),
-		'discord' => wanderer_discord_setup($db, $mask) + array('runs' => WANDERER_ALERT_RUNS, 'minutes' => WANDERER_ALERT_SECONDS / 60),
+		'discord' => wanderer_discord_answer($db, $mask),
 		'maxLinks' => WANDERER_MAX_LINKS,
 		'csrf' => $csrf,
 		'intervals' => wanderer_intervals(),
@@ -163,8 +175,12 @@ try {
 		if (!in_array($interval, wanderer_intervals(), true)) wanderer_fail(400, 'Pick one of the sync intervals');
 		$enabled = !empty($input['enabled']) ? 1 : 0;
 		$live = !isset($input['live']) || !empty($input['live']) ? 1 : 0;
-		// Discord alerts: as sent (the form has the tick only when the mask has Discord), else as they were (new: on)
-		$alert = array_key_exists('alertDiscord', $input) ? (!empty($input['alertDiscord']) ? 1 : 0) : ($row ? (int) $row['alertDiscord'] : 1);
+		// Discord alerts: as sent (the form has the tick only when the mask has Discord), else as they were (new: on). Only
+		// the corporation's Tripwire admins may change them (they post into the corporation's channels, as Mask Admin >
+		// Discord): another admin's save keeps them, and a link they add has them off until a corporation admin ticks them.
+		$corpAdmin = maskadmin_corp_admin($mask);
+		if (!$corpAdmin) unset($input['alertDiscord'], $input['alertWebhookID']);
+		$alert = array_key_exists('alertDiscord', $input) ? (!empty($input['alertDiscord']) ? 1 : 0) : ($row ? (int) $row['alertDiscord'] : ($corpAdmin ? 1 : 0));
 		$alertHook = array_key_exists('alertWebhookID', $input) ? (int) $input['alertWebhookID'] : ($row ? (int) $row['alertWebhookID'] : 0);
 		if ($alertHook < 0) $alertHook = 0;
 		// (checked only when sent: a link whose webhook went away, or a mask that lost Discord, still saves; the alert then

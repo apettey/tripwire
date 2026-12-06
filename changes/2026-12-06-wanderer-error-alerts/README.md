@@ -56,7 +56,8 @@ No new tip: the existing Mask Admin > Wanderer tip leads to the same page, where
   `discord/wanderer_alert.php`. Only for masks that can have Discord notifications and have a webhook that works.
 - Mask Admin > Wanderer (`public/wanderer.php`, `app/js/fork/wanderer-sync.js` / `.css`): the history under each
   link's status, a "Discord alerts" row, and the tick (with a webhook choice when the mask has several) in the link form.
-  Mask admins only, as the rest of the page.
+  Mask admins only, as the rest of the page; the tick and the webhooks only for the corporation's Tripwire admins (as
+  Mask Admin > Discord): a granted mask admin sees whether alerts are on, and a link they add has them off.
 - Usage: `wandererSync.alerts_on` (an existing link's alerts turned on) and the event `alerts_off` (a new link saved
   unticked, or an existing link's alerts turned off); a new link left on the default sends neither.
 - Tests: `wanderer/tests/wanderer_alerts_test.php` (pure helpers; history from real runs, grouping, recovery, pruning,
@@ -68,8 +69,8 @@ No new tip: the existing Mask Admin > Wanderer tip leads to the same page, where
   fake Discord after 5 minutes and none for the later failed runs; with the map answering again, Sync now added "Working
   again, after 7 min of problems" and posted one "works again" message. Unticking and ticking the alert in Change... sent
   `alerts_off` / `alerts_on`. The Discord sender renders the new kinds only after it restarts (a new image does).
-- Known limit: the alert check runs when a run fails, so with long backoffs (up to 30 minutes) the alert can come up to
-  one backoff after the 5 minutes.
+- Known limit: the alert check runs when a run ends with a problem (failed, or one half's error), so with long
+  backoffs (up to 30 minutes) the alert can come up to one backoff after the 5 minutes.
 - Known limit: an outage posted before an admin disconnects the link or points it at another map gets no recovery
   message.
 - Known limit: the alert counts problem rows' repeats, so a run with a problem in both halves (import and send) counts
