@@ -293,7 +293,6 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
         return [['op' => 'hold', 'kind' => 'map', 'key' => 'empty']];
     }
     $actions = [];
-    $deleting = [];   // system id => connections of it this run removes from Wanderer
     $needed = [];     // systems the kept connections and signatures stand on
     $holding = [];    // systems of objects missing from this snapshot: neither added nor removed until it is clear why
     // Many pushed signatures missing at once (or all of them) may be a broken answer rather than Wanderer users'
@@ -389,14 +388,10 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
         // brings it back; see wanderer_both_protect)
         if (isset($opts['protect'][$mk])) continue;
         $actions[] = ['op' => 'delete', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row, 'wid' => $there['id'] ?: $row['wid']];
-        if ($row['kind'] === 'conn') foreach (explode(':', $row['key']) as $s) $deleting[(int) $s] = ($deleting[(int) $s] ?? 0) + 1;
     }
 
-    // Systems: the needed ones on the map (added when missing); one the push added and no longer needs leaves the map
-    // once nothing else there uses (connections, signatures the push didn't write) or marks it (locked, status, tag,
-    // names, labels, description)
-    $userSigs = [];
-    foreach ($w['sigs'] as $k => $_) if (!isset($mapping['sig:' . $k])) { $sys = (int) explode(':', $k)[0]; $userSigs[$sys] = ($userSigs[$sys] ?? 0) + 1; }
+    // Systems: the needed ones on the map (added when missing). One the push no longer needs (its hole removed or gone
+    // in Tripwire) stays on the map, as Wanderer users leave a system when a hole closes: only forgotten
     foreach (array_keys($needed) as $id) {
         $row = $mapping['sys:' . $id] ?? null;
         $there = isset($w['systems'][$id]);
@@ -409,15 +404,8 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
     }
     foreach ($mapping as $mk => $row) {
         if ($row['kind'] !== 'sys' || isset($needed[(int) $row['key']]) || isset($holding[(int) $row['key']])) continue;
-        $id = (int) $row['key'];
-        $there = $w['systems'][$id] ?? null;
-        $links = ($w['links'][$id] ?? 0) - ($deleting[$id] ?? 0);
-        if ($there && $sigsHeld) continue;   // its signatures aren't known this time: decided next run
-        if ($there && $row['origin'] === 'created' && !$there['marked'] && $links <= 0 && empty($userSigs[$id])) {
-            $actions[] = ['op' => 'delete', 'kind' => 'sys', 'key' => $row['key'], 'row' => $row, 'wid' => (string) $id];
-        } else {
-            $actions[] = ['op' => 'forget', 'kind' => 'sys', 'key' => $row['key'], 'row' => $row];
-        }
+        if ($sigsHeld) continue;   // its signatures aren't known this time: decided next run
+        $actions[] = ['op' => 'forget', 'kind' => 'sys', 'key' => $row['key'], 'row' => $row];
     }
 
     // Writes in an order Wanderer can take: systems, then connections, then signatures; removals last, systems after

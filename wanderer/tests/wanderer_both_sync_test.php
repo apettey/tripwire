@@ -388,7 +388,7 @@ try {
     $db->prepare('DELETE FROM wormholes WHERE id = ?')->execute([$h2]);
     $db->prepare('DELETE FROM signatures WHERE id IN (?, ?)')->execute([$pqr, $stu]);
     $r = both($db, $mask, 'change');
-    check('removed in Tripwire: removed from Wanderer', [wsig($F, HOME, 'GHI-789'), wconn($F, J2, NEWJ), visible($F, NEWJ)], [null, null, false]);
+    check('removed in Tripwire: removed from Wanderer (the system left on the map)', [wsig($F, HOME, 'GHI-789'), wconn($F, J2, NEWJ), visible($F, NEWJ)], [null, null, true]);
     for ($i = 0; $i < 2; $i++) $r = both($db, $mask);
     check('and not brought back', [twSig($db, $mask, 'ghi789'), twSig($db, $mask, 'pqr111'), $r['counts']['created']], [null, null, 0]);
     // a hole from Wanderer a pilot deleted in Tripwire (recorded as the wormhole's delete): removed from the map
@@ -524,6 +524,18 @@ try {
     for ($i = 0; $i < 4; $i++) both($db, $mask);
     check("a connection removed in Wanderer: its signature isn't removed from the map",
         [wsig($F, J2, 'LOW-111') !== null, array_values(array_filter($writes, function ($x) { return strpos($x, 'DELETE signatures') === 0; }))], [true, []]);
+
+    // ---- a wormhole signature in Wanderer leading to a system not on the map comes in as a lone one; a pilot deletes it
+    // in Tripwire: removed from the map (not taken for a hole whose connection Wanderer removed) ----
+    $F['signatures'][] = array_merge($F['signatures'][0], ['id' => '51000000-0000-4000-8000-000000000095', 'eve_id' => 'OFF-111', 'linked_system_id' => 30000142,
+        'type' => null, 'custom_info' => null, 'deleted' => false]);
+    for ($i = 0; $i < 2; $i++) both($db, $mask, 'event');
+    $off = twSig($db, $mask, 'off111');
+    check('(it came in)', $off !== null, true);
+    $offHole = (int) q($db, 'SELECT id FROM wormholes WHERE maskID = ? AND ? IN (initialID, secondaryID)', [$mask, $off['id']])[0]['id'];
+    pilotDeletesHole($db, $mask, $offHole);
+    for ($i = 0; $i < 3; $i++) both($db, $mask, 'change');
+    check("a pilot's delete of a lone wormhole signature leading off the map: removed from Wanderer", [wsig($F, HOME, 'OFF-111'), twSig($db, $mask, 'off111')], [null, null]);
 } finally {
     cleanup($db, $mask);
     wanderer_transport(null, true);

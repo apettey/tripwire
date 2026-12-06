@@ -1065,21 +1065,21 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   difference, as the map's owner (Wanderer has no other author for Map API writes): `POST /api/maps/<map>/systems`
   (systems and connections in one batch; a connection is found by its two systems, either way round), `POST /signatures`
   (upsert by signature ID in its system), `PUT /signatures/<id>` (only the changed fields), `DELETE /signatures/<id>`,
-  `/connections/<id>`, `/systems/<solar system id>`. Holes between two known systems -> connections (`mass_status`,
+  `/connections/<id>`. Holes between two known systems -> connections (`mass_status`,
   `time_status`: EOL 2 or 1 under an hour left, stable the shortest band covering the life Tripwire has left, 48 / 24 / 16 / 4.5 h, since Wanderer counts a band down and turns it EOL itself (both ways, only for holes the push created: a hole Wanderer had keeps Wanderer's band until it goes EOL); `ship_size_type` from the type's jump mass; `wormhole_type`
   only on create); signatures -> signatures (ID `ABC-123`, group, name; a hole's sides: type, leads-to system, the chain
   label as description); the systems they need. Not pushed: system notes, structures, Tripwire's own markers. It adopts
   what Wanderer already has (a connection between the same systems, a signature with the same ID in the same system)
   instead of duplicating (an adopt sends Wanderer's own values for the fields Tripwire doesn't know, and every write
   sends a signature's temporary name back, since Wanderer's upsert would empty them), and removes only what it wrote or
-  adopted once Tripwire no longer has it (a system only if the push put it there, nobody marked or labelled it, and no
-  other connection or signature uses it). A gate or jump bridge between the same two systems is left as it is.
+  adopted once Tripwire no longer has it: a hole's connection and signatures, never a system (a hole closed or deleted in
+  Tripwire leaves its systems on the Wanderer map, as Wanderer users do). A gate or jump bridge between the same two systems is left as it is.
   Something deleted by a Wanderer user stays deleted after two snapshots without it ("left alone" in the status); the
   systems it stood on are neither added back nor removed meanwhile. Edits in Wanderer to fields Tripwire didn't change
   stay. At most 120 writes a run (the rest go in the next run, 10 s later). A snapshot without systems changes nothing;
   one without signatures (or with most of the pushed ones Tripwire still has missing at once, which is how Wanderer
   answers its own errors) takes them as deleted only once they stay missing for 3 checks and 15 minutes, as the import's
-  hold, and removes no system meanwhile. Disconnect leaves everything on the Wanderer map ("Remove what the sync created" is refused for a push link).
+  hold. Disconnect leaves everything on the Wanderer map ("Remove what the sync created" is refused for a push link).
   The mock (`docker/dev/wanderer-writes.inc.php`) takes the same writes; tests: `php wanderer/tests/wanderer_push_model_test.php`
   (pure) and `php wanderer/tests/wanderer_push_sync_test.php` (dev database).
 - **Both ways.** One run per mask (the same lock) does the push, then the import, so when both sides changed the same

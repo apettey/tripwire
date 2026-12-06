@@ -160,7 +160,8 @@ function wanderer_both_protect(PDO $db, array $row, array $desired, array $mappi
         // would make Wanderer remove its back-linked partner, the other side, too). A pilot's delete of the hole goes out
         // in the run the connection is still listed
         $linked = (int) ($there['have']['linked_system_id'] ?? 0);
-        if ($m['kind'] === 'sig' && $linked > 0) {
+        // (only to a system on the map, as the import skips it: one to a system off the map is a lone wormhole signature)
+        if ($m['kind'] === 'sig' && $linked > 0 && isset($w['systems'][$linked])) {
             $sys = (int) explode(':', $m['key'])[0];
             $pair = min($sys, $linked) . ':' . max($sys, $linked);
             if (!isset($w['conns'][$pair]) && !isset($w['others'][$pair])) { $out[$mk] = true; continue; }

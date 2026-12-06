@@ -6,7 +6,7 @@
 //                                    upserts both (a connection is found by its two systems, either way round)
 //   POST   /signatures              one signature; upserts by signature ID in its system; answers it with its id
 //   PUT    /signatures/<id>         the fields given (the rest stay as Wanderer has them)
-//   DELETE /signatures/<id>, /connections/<id>, /systems/<solar system id>
+//   DELETE /signatures/<id>, /connections/<id> (systems stay on the map)
 // Every write is made as the map's owner (Wanderer has no other author for Map API writes).
 
 require_once(__DIR__ . '/sync.php');

@@ -173,14 +173,15 @@ check('never seen after every attempt: given up', ops(wanderer_push_plan($d, $un
 $late = $unseen; $late['sig:' . HOME . ':mno333']['attempts'] = 1;
 check('seen at last', ops(wanderer_push_plan($d, $late, $full)), ['seen sig ' . HOME . ':mno333']);
 
-// The J2 -> J3 hole collapses in Tripwire: its connection and signatures go, and J3 (added by the push, nothing else there)
+// The J2 -> J3 hole collapses in Tripwire: its connection and signatures go; J3 (added by the push) stays on the map, as
+// Wanderer users leave a system when a hole closes (only forgotten)
 $sigs3 = $sigs; $holes3 = $holes;
 unset($holes3[2], $sigs3[3], $sigs3[4]);
 $d3 = wanderer_push_desired($sigs3, $holes3, $types, $now);
 $plan = wanderer_push_plan($d3, $map, $full);
-check('gone from Tripwire: removed from Wanderer, signatures, connection, then the system', ops($plan),
-    ['delete sig ' . J2 . ':def456', 'delete sig ' . J3 . ':ghi111', 'delete conn ' . J2 . ':' . J3, 'delete sys ' . J3]);
-check('removed by its Wanderer id', array_map(function ($a) { return $a['wid']; }, $plan), ['s-' . J2 . ':def456', 's-' . J3 . ':ghi111', 'c-' . J2 . ':' . J3, (string) J3]);
+check('gone from Tripwire: signatures and connection removed from Wanderer, the system kept (forgotten)', ops($plan),
+    ['forget sys ' . J3, 'delete sig ' . J2 . ':def456', 'delete sig ' . J3 . ':ghi111', 'delete conn ' . J2 . ':' . J3]);
+check('removed by its Wanderer id', array_map(function ($a) { return $a['wid'] ?? null; }, $plan), [null, 's-' . J2 . ':def456', 's-' . J3 . ':ghi111', 'c-' . J2 . ':' . J3]);
 $kept = $full; $kept['systems'][J3]['marked'] = true;
 check('a system a Wanderer user marked stays (forgotten)', [in_array('forget sys ' . J3, ops(wanderer_push_plan($d3, $map, $kept)), true), in_array('delete sys ' . J3, ops(wanderer_push_plan($d3, $map, $kept)), true)], [true, false]);
 $linked = $full; $linked['links'][J3] = 2;
