@@ -218,10 +218,25 @@ check('a system whose pushed objects were deleted (dismissed) stays on the map',
 
 // Wanderer lists no signatures (its answer on its own errors) or far fewer at once: not taken as deletions
 $noSigs = $full; $noSigs['sigs'] = [];
-check('no signatures in the answer: held, nothing missed', ops(wanderer_push_plan($d, $map, $noSigs)), ['holdsigs map 8']);
-check('and no signature or system removed or forgotten either (the connection goes)', ops(wanderer_push_plan($d3, $map, $noSigs)), ['holdsigs map 8', 'delete conn ' . J2 . ':' . J3]);
+$sigOps = function ($plan) { return array_values(array_filter(ops($plan), function ($o) { return strpos($o, ' sig ') !== false || strpos($o, 'holdsigs') === 0; })); };
+$allMiss = array_merge(['holdsigs map 8'], array_map(function ($k) { return 'miss sig ' . $k; }, array_keys($d['sigs'])));
+check('no signatures in the answer: held (counted missing, not left alone)', $sigOps(wanderer_push_plan($d, $map, $noSigs, $now)), $allMiss);
+$map3 = $map; foreach ($map3 as $k => $r) if ($r['kind'] === 'sig') { $map3[$k]['missing'] = 1; $map3[$k]['missingSince'] = $now - 60; }
+check('still held the next run (where the import-style hold has not run out)', $sigOps(wanderer_push_plan($d, $map3, $noSigs, $now)), $allMiss);
+foreach ($map3 as $k => $r) if ($r['kind'] === 'sig') { $map3[$k]['missing'] = WANDERER_HOLD_RUNS - 1; $map3[$k]['missingSince'] = $now - WANDERER_HOLD_SECONDS; }
+check('missing for long enough: left alone after all (the hold ends)', $sigOps(wanderer_push_plan($d, $map3, $noSigs, $now)),
+    array_merge(['holdsigs map 8'], array_map(function ($k) { return 'dismiss sig ' . $k; }, array_keys($d['sigs']))));
+foreach ($map3 as $k => $r) if ($r['kind'] === 'sig') $map3[$k]['dismissed'] = true;
+check('and then no hold any more', $sigOps(wanderer_push_plan($d, $map3, $noSigs, $now)), []);
+$d3sigs = array_values(array_filter(ops(wanderer_push_plan($d3, $map, $noSigs, $now)), function ($o) { return strpos($o, 'delete sys') === 0 || strpos($o, 'forget') === 0; }));
+check('while held, no system removed and dropped signatures not forgotten yet', $d3sigs, []);
 $half = $full; foreach (array_slice(array_keys($half['sigs']), 0, 5) as $k) unset($half['sigs'][$k]);
-check('most of them missing at once: held', ops(wanderer_push_plan($d, $map, $half))[0], 'holdsigs map 5');
+check('most of them missing at once: held', ops(wanderer_push_plan($d, $map, $half, $now))[0], 'holdsigs map 5');
+// Signatures Tripwire dropped (a collapsed hole's other side Wanderer already removed) are expected: no hold
+$dropped = $full; unset($dropped['sigs'][J2 . ':def456'], $dropped['sigs'][J3 . ':ghi111']);
+$small = $map; foreach ($small as $k => $r) if ($r['kind'] === 'sig' && !in_array($r['key'], [J2 . ':def456', J3 . ':ghi111', HOME . ':abc123'], true)) unset($small[$k]);
+$plan = wanderer_push_plan($d3, $small, $dropped, $now);
+check('dropped in Tripwire and gone from Wanderer: forgotten, no hold', [ops($plan)[0] !== 'holdsigs map 2', in_array('forget sig ' . J2 . ':def456', ops($plan), true)], [true, true]);
 $one = $full; unset($one['sigs'][HOME . ':mno333']);
 check('one missing: counted as usual', ops(wanderer_push_plan($d, $map, $one)), ['miss sig ' . HOME . ':mno333']);
 

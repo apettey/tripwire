@@ -64,6 +64,7 @@ CREATE TABLE IF NOT EXISTS `fork_wanderer_pushed` (
       `seen` tinyint(1) NOT NULL DEFAULT 0,
       `attempts` tinyint unsigned NOT NULL DEFAULT 0,
       `missing` tinyint unsigned NOT NULL DEFAULT 0,
+      `missingSince` datetime DEFAULT NULL,
       `dismissed` tinyint(1) NOT NULL DEFAULT 0,
       `state` text NOT NULL,
       `updatedAt` datetime NOT NULL,

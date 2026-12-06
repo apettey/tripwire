@@ -1077,8 +1077,9 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   Something deleted by a Wanderer user stays deleted after two snapshots without it ("left alone" in the status); the
   systems it stood on are neither added back nor removed meanwhile. Edits in Wanderer to fields Tripwire didn't change
   stay. At most 120 writes a run (the rest go in the next run, 10 s later). A snapshot without systems changes nothing;
-  one without signatures (or with most pushed ones missing at once, which is how Wanderer answers its own errors) takes
-  none of them as deleted that run. Disconnect leaves everything on the Wanderer map ("Remove what the sync created" is refused for a push link).
+  one without signatures (or with most of the pushed ones Tripwire still has missing at once, which is how Wanderer
+  answers its own errors) takes them as deleted only once they stay missing for 3 checks and 15 minutes, as the import's
+  hold, and removes no system meanwhile. Disconnect leaves everything on the Wanderer map ("Remove what the sync created" is refused for a push link).
   The mock (`docker/dev/wanderer-writes.inc.php`) takes the same writes; tests: `php wanderer/tests/wanderer_push_model_test.php`
   (pure) and `php wanderer/tests/wanderer_push_sync_test.php` (dev database).
 - **Disconnect.** "Keep the imported data" (default) leaves everything as ordinary Tripwire data; "Remove what the sync

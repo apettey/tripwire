@@ -57,13 +57,14 @@ function wanderer_push_tw_rows(PDO $db, $maskID) {
 
 /** Rows of fork_wanderer_pushed: "kind:key" => [...] (wanderer_push_plan's $mapping) */
 function wanderer_push_mapping(PDO $db, $maskID) {
-    $stmt = $db->prepare('SELECT kind, pushKey, wandererID, origin, seen, attempts, missing, dismissed, state FROM fork_wanderer_pushed WHERE maskID = ?');
+    $stmt = $db->prepare('SELECT kind, pushKey, wandererID, origin, seen, attempts, missing, missingSince, dismissed, state FROM fork_wanderer_pushed WHERE maskID = ?');
     $stmt->execute([(string) $maskID]);
     $out = [];
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
         $state = json_decode((string) $r['state'], true);
         $out[$r['kind'] . ':' . $r['pushKey']] = ['kind' => $r['kind'], 'key' => $r['pushKey'], 'wid' => $r['wandererID'], 'origin' => $r['origin'],
-            'seen' => (bool) $r['seen'], 'attempts' => (int) $r['attempts'], 'missing' => (int) $r['missing'], 'dismissed' => (bool) $r['dismissed'],
+            'seen' => (bool) $r['seen'], 'attempts' => (int) $r['attempts'], 'missing' => (int) $r['missing'],
+            'missingSince' => $r['missingSince'] !== null ? strtotime($r['missingSince'] . ' UTC') : null, 'dismissed' => (bool) $r['dismissed'],
             'state' => is_array($state) ? $state : []];
     }
     return $out;
@@ -71,7 +72,7 @@ function wanderer_push_mapping(PDO $db, $maskID) {
 
 /** Saves a mapping row ($set: the columns to write; a new row gets the defaults for the rest) */
 function wanderer_push_save(PDO $db, $maskID, $kind, $key, array $set) {
-    $cols = ['wandererID' => '', 'origin' => 'created', 'seen' => 0, 'attempts' => 0, 'missing' => 0, 'dismissed' => 0, 'state' => '{}'];
+    $cols = ['wandererID' => '', 'origin' => 'created', 'seen' => 0, 'attempts' => 0, 'missing' => 0, 'missingSince' => null, 'dismissed' => 0, 'state' => '{}'];
     foreach ($set as $k => $v) $cols[$k] = $k === 'state' ? json_encode($v) : $v;
     $names = array_keys($cols);
     $update = implode(', ', array_map(function ($c) { return "`$c` = VALUES(`$c`)"; }, array_keys($set))) ?: '`kind` = `kind`';
@@ -113,10 +114,11 @@ function wanderer_push_apply(PDO $db, $maskID, $base, $slug, $token, array $acti
         $row = $a['row'] ?? null;
         switch ($a['op']) {
             case 'seen':
-                wanderer_push_save($db, $maskID, $a['kind'], $a['key'], ['seen' => 1, 'missing' => 0, 'attempts' => 0, 'wandererID' => $a['wid'] !== '' ? $a['wid'] : $row['wid']]);
+                wanderer_push_save($db, $maskID, $a['kind'], $a['key'], ['seen' => 1, 'missing' => 0, 'missingSince' => null, 'attempts' => 0, 'wandererID' => $a['wid'] !== '' ? $a['wid'] : $row['wid']]);
                 break;
             case 'miss':
-                wanderer_push_save($db, $maskID, $a['kind'], $a['key'], ['missing' => min(250, (int) $row['missing'] + 1)]);
+                wanderer_push_save($db, $maskID, $a['kind'], $a['key'], ['missing' => min(250, (int) $row['missing'] + 1),
+                    'missingSince' => gmdate('Y-m-d H:i:s', !empty($row['missingSince']) ? (int) $row['missingSince'] : time())]);
                 break;
             case 'dismiss':
                 wanderer_push_save($db, $maskID, $a['kind'], $a['key'], ['dismissed' => 1, 'state' => $a['obj']['state']]);
@@ -246,7 +248,7 @@ function wanderer_push_mask(PDO $db, array $row, $reason = 'interval') {
         $name = $row['mapName'];
         if ($name === '') $name = wanderer_fetch_name($row['baseUrl'], $row['mapSlug'], $token) ?? $row['mapSlug'];
         $w = wanderer_push_index($snap['systems'], $snap['signatures']);
-        $actions = wanderer_push_plan($desired, wanderer_push_mapping($db, $mask), $w);
+        $actions = wanderer_push_plan($desired, wanderer_push_mapping($db, $mask), $w, time());
         $held = $actions && $actions[0]['op'] === 'hold';
         $sigsHeld = $actions && $actions[0]['op'] === 'holdsigs' ? (int) $actions[0]['key'] : 0;
         $counts = $held ? ['created' => 0, 'adopted' => 0, 'updated' => 0, 'removed' => 0, 'dismissed' => 0, 'errors' => 0, 'pending' => 0, 'byKind' => [], 'fatal' => null]
@@ -266,7 +268,8 @@ function wanderer_push_mask(PDO $db, array $row, $reason = 'interval') {
         $stored['lastChange'] = wanderer_last_change($counts, json_decode((string) ($row['lastCounts'] ?? ''), true));
         $error = $held ? 'Wanderer returned no systems; not changing anything (if the map really is empty, disconnect and link it again)'
             : ($counts['errors'] ? $counts['errors'] . ' change(s) could not be written; see the server log'
-            : ($sigsHeld ? 'Wanderer did not list ' . $sigsHeld . ' of the signatures it had; not taking them as deleted this time' : ''));
+            : ($sigsHeld ? 'Wanderer did not list ' . $sigsHeld . ' of the signatures it had; not taking them as deleted yet (only once they stay missing for '
+                . WANDERER_HOLD_RUNS . ' checks and ' . (WANDERER_HOLD_SECONDS / 60) . ' minutes)' : ''));
         // pending writes (over the per-run cap) are planned again at once; else the next full check after the interval
         $next = time() + ($counts['pending'] ? WANDERER_PUSH_GAP : 60 * (int) $row['intervalMin']);
         $db->prepare('UPDATE fork_wanderer_maps SET mapName = ?, lastRunAt = UTC_TIMESTAMP(), lastSuccessAt = UTC_TIMESTAMP(), lastError = ?, failures = 0,

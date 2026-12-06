@@ -77,6 +77,7 @@ const WANDERER_DDL = [
       `seen` tinyint(1) NOT NULL DEFAULT 0,
       `attempts` tinyint unsigned NOT NULL DEFAULT 0,
       `missing` tinyint unsigned NOT NULL DEFAULT 0,
+      `missingSince` datetime DEFAULT NULL,
       `dismissed` tinyint(1) NOT NULL DEFAULT 0,
       `state` text NOT NULL,
       `updatedAt` datetime NOT NULL,
@@ -91,6 +92,7 @@ const WANDERER_COLUMNS = [
     ['fork_wanderer_objects', 'expiresAt', '`expiresAt` int unsigned DEFAULT NULL AFTER `missingSince`'],    // when Tripwire's clean-up would remove it (unix)
     ['fork_wanderer_maps', 'plannedAt', '`plannedAt` datetime DEFAULT NULL AFTER `lastSuccessAt`'],             // the last run that planned (wanderer_user_deletes)
     ['fork_wanderer_maps', 'removeHeld', '`removeHeld` int DEFAULT NULL AFTER `failures`'],                    // a mask admin approved removing that many held objects
+    ['fork_wanderer_pushed', 'missingSince', '`missingSince` datetime DEFAULT NULL AFTER `missing`'],     // when it was first missing (UTC)
     ['fork_wanderer_maps', 'direction', '`direction` varchar(4) NOT NULL DEFAULT \'pull\' AFTER `mapSlug`'],     // pull (Wanderer -> Tripwire) or push (Tripwire -> Wanderer)
 ];
 

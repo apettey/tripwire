@@ -214,9 +214,12 @@ function wanderer_push_index(array $systems, array $signatures) {
  * create / adopt write the whole state (adopt: Wanderer had it already); update writes the changed fields; seen / miss /
  * dismiss / forget only change the mapping; delete removes it from Wanderer. A snapshot without systems while the push
  * keeps something is taken as a broken answer: then nothing is removed, dismissed or created ('hold'). Many pushed
- * signatures missing at once likewise: they are left as they are this run ('holdsigs', first; the rest goes ahead).
+ * signatures missing at once likewise ('holdsigs', first; the rest goes ahead): they are counted missing but left alone
+ * (not dismissed) only once they stay missing for WANDERER_HOLD_RUNS snapshots spanning WANDERER_HOLD_SECONDS, as the
+ * import's hold. $now: unix time (mapping rows' 'missingSince' is too).
  */
-function wanderer_push_plan(array $desired, array $mapping, array $w) {
+function wanderer_push_plan(array $desired, array $mapping, array $w, $now = null) {
+    $now = $now ?? time();
     if (!$w['systems'] && array_filter($mapping, function ($r) { return $r['seen'] && !$r['dismissed']; })) {
         return [['op' => 'hold', 'kind' => 'map', 'key' => 'empty']];
     }
@@ -224,11 +227,12 @@ function wanderer_push_plan(array $desired, array $mapping, array $w) {
     $deleting = [];   // system id => connections of it this run removes from Wanderer
     $needed = [];     // systems the kept connections and signatures stand on
     $holding = [];    // systems of objects missing from this snapshot: neither added nor removed until it is clear why
-    // Many pushed signatures missing at once (or all of them) is taken as a broken answer, not as Wanderer users'
-    // deletions: they are neither counted missing nor forgotten this run
+    // Many pushed signatures missing at once (or all of them) may be a broken answer rather than Wanderer users'
+    // deletions: they are left alone only once they stay missing long enough (see above). Only signatures Tripwire still
+    // has count (one Tripwire dropped is an expected removal)
     $seenSigs = $missingSigs = 0;
     foreach ($mapping as $r) {
-        if ($r['kind'] !== 'sig' || !$r['seen'] || $r['dismissed']) continue;
+        if ($r['kind'] !== 'sig' || !$r['seen'] || $r['dismissed'] || !isset($desired['sigs'][$r['key']])) continue;
         $seenSigs++;
         if (!isset($w['sigs'][$r['key']])) $missingSigs++;
     }
@@ -272,8 +276,9 @@ function wanderer_push_plan(array $desired, array $mapping, array $w) {
                 // neither added back (the user may have removed the system) nor removed meanwhile
                 if ($kind === 'conn') $holding[$obj['source']] = $holding[$obj['target']] = true;
                 else $holding[$obj['systemID']] = true;
-                if ($kind === 'sig' && $sigsHeld) continue;
                 $op = (int) $row['missing'] + 1 >= WANDERER_PUSH_MISSING_RUNS ? 'dismiss' : 'miss';
+                if ($kind === 'sig' && $sigsHeld && ((int) $row['missing'] + 1 < WANDERER_HOLD_RUNS || empty($row['missingSince'])
+                    || $now - (int) $row['missingSince'] < WANDERER_HOLD_SECONDS)) $op = 'miss';
                 $actions[] = ['op' => $op, 'kind' => $kind, 'key' => $key, 'row' => $row, 'obj' => $obj];
                 continue;
             }
