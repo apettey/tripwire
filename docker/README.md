@@ -1007,7 +1007,7 @@ browser parse and merge share `structures/tests/fixtures.json`), mocha `app/js-t
 
 ### Wanderer map sync
 
-A mask admin links the mask to a [Wanderer](https://wanderer.ltd) map (wanderer.ltd or a self-hosted Wanderer) in
+A mask admin links the mask to [Wanderer](https://wanderer.ltd) maps (up to 5, see "Several maps" below; wanderer.ltd or a self-hosted Wanderer) in
 Mask Admin > Wanderer: address, map slug or id, the map's API token (Wanderer: map settings > Public API), how often to
 poll, "Use live updates when available", a direction and an on/off switch. Tripwire then keeps the mask's chain and the
 map in step, whether or not anyone has Tripwire open: **Wanderer -> Tripwire** (the default, "import"; nothing is ever
@@ -1051,7 +1051,9 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   positions, characters, kills, ACLs, rally points; Wanderer's home status is shown in Mask Admin as a suggestion only.
 - **Marks.** Everything synced is marked W (chain map: on the far node's hole line, node edged in teal; signature
   list and Edit Signature dialog: a W chip), tooltip "From Wanderer: <map>, synced <time>". refresh.php sends
-  `wanderer: {map, synced, s: {signatureRowID: 1 created | 2 adopted | 3 quiet first import}}` with the signatures.
+  `wanderer: {map, synced, s: {signatureRowID: 1 created | 2 adopted | 3 quiet first import}, l: {signatureRowID: index
+  in maps}, maps: [{map, synced}]}` with the signatures. With several importing maps the mark reads W1, W2... (the
+  importing links in Mask Admin's order; their headings there carry the same number) and the tooltip names the map.
   Each user turns them off in Settings > Map Markers > Wanderer source marks (`options.wanderer.marks.enabled`).
 - **Security.** Mask admins only; CSRF token header, `X-Requested-With`, JSON and same-origin checks like the other Mask
   Admin endpoints. The token is write-only (shown as "saved, ends ...abcd"), encrypted with `WANDERER_SECRET_KEY` (else
@@ -1104,12 +1106,25 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   import's rows plus "Sent to Wanderer"; "Remove them now" (held removals) and "Remove what the sync created" work as for
   an import link (what was sent stays on the map). Tests: the both-ways checks in the two model tests and
   `php wanderer/tests/wanderer_both_sync_test.php` (dev database).
+- **Several maps.** A mask links up to 5 maps (`WANDERER_MAX_LINKS`; the same map once), each in its own direction, with
+  "Add a map..." in Mask Admin > Wanderer; each has its own status, Sync now, Change... and Disconnect.... Each link
+  (`fork_wanderer_maps.linkID`) keeps its own mappings (`fork_wanderer_objects` / `fork_wanderer_pushed` are keyed by
+  linkID) and runs on its own schedule; runs of one mask take turns through the mask's lock (`wanderer.<mask>`). What
+  one map brings in is part of the chain for the others: a push (or both-ways) link sends it to its map, and an import
+  link that finds it in Tripwire adopts it instead of adding a copy. The chain is the union of the maps: something one
+  map loses stays while another importing link still has it from its own map (`wanderer_kept_by_other`: matched by
+  Tripwire rows across kinds, not missing there, that link synced within `WANDERER_KEEP_FRESH` = 1 h; not what that link
+  only has because its own push sent it there), and that link lets go of it (not counted for the removal holds). System notes are one per map (each
+  names its map). Tables keyed by mask (before) are migrated on first use (`wanderer_migrate_links`: each mask's link
+  gets a linkID and keeps its mappings). Tests: `php wanderer/tests/wanderer_multi_sync_test.php` (dev database).
 - **Disconnect.** "Keep the imported data" (default) leaves everything as ordinary Tripwire data; "Remove what the sync
-  created" deletes what it created (adopted and Tripwire's own data stay).
+  created" deletes what that link created (adopted and Tripwire's own data stay, and so does what another linked map
+  still has).
 - **Dev.** `docker-compose.dev.yml` runs a fake Wanderer (`docker/dev/wanderer-mock.php`, map in
   `docker/dev/wanderer-fixtures/map.json`): link `http://wanderer-mock:8080`, map `otherworld-chain`, token
   `dev-wanderer-map-token-1234`; change the map with `http://127.0.0.1:9096/mock/eol?conn=1`, `/mock/add-signature?...`,
-  `/mock/delete-connection?conn=2`, `/mock/sse?mode=402` (see the file). Tests: `php wanderer/tests/wanderer_model_test.php`
+  `/mock/delete-connection?conn=2`, `/mock/sse?mode=402` (see the file). A second map for several maps per mask: map
+  `second-chain`, token `dev-wanderer-map-token-5678` ("Second Chain"); its controls take `&map=second-chain`. Tests: `php wanderer/tests/wanderer_model_test.php`
   (pure) and `php wanderer/tests/wanderer_sync_test.php` (dev database), mocha `app/js-test/fork/wanderer-sync.test.js` and
   `wanderer-marks.test.js`. `wanderer/tests/` and `docker/dev/` are not in the image.
 

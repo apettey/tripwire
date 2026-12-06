@@ -28,6 +28,9 @@ function connect() {
     return $db;
 }
 function cleanup(PDO $db, $mask) {
+    foreach (['fork_wanderer_objects', 'fork_wanderer_pushed'] as $t) {   // (a link's rows: by its linkID)
+        try { $db->prepare("DELETE FROM $t WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?)")->execute([$mask]); } catch (Throwable $e) { /* table not there */ }
+    }
     foreach (['wormholes', 'signatures', 'comments', 'fork_wanderer_objects', 'fork_wanderer_maps', 'fork_structures', 'discord_sent', 'fork_audit_log'] as $t) {
         try { $db->prepare("DELETE FROM $t WHERE maskID = ?")->execute([$mask]); } catch (Throwable $e) { /* table not there */ }
     }
@@ -262,9 +265,9 @@ try {
     check('runs: Sync now done', [$r['ok'], linkRow($db, $mask)['requestedAt']], [true, null]);
     $stale = linkRow($db, $mask);
     $db->prepare('UPDATE fork_wanderer_maps SET mapSlug = "another-map" WHERE maskID = ?')->execute([$mask]);
-    $before = q($db, 'SELECT COUNT(*) n, MAX(updatedAt) t FROM fork_wanderer_objects WHERE maskID = ?', [$mask])[0];
+    $before = q($db, 'SELECT COUNT(*) n, MAX(updatedAt) t FROM fork_wanderer_objects WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?)', [$mask])[0];
     $r = wanderer_sync_mask($db, $stale, 'interval');
-    check('link changed meanwhile: no run', [$r['ok'], !empty($r['busy']), q($db, 'SELECT COUNT(*) n, MAX(updatedAt) t FROM fork_wanderer_objects WHERE maskID = ?', [$mask])[0]], [false, true, $before]);
+    check('link changed meanwhile: no run', [$r['ok'], !empty($r['busy']), q($db, 'SELECT COUNT(*) n, MAX(updatedAt) t FROM fork_wanderer_objects WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?)', [$mask])[0]], [false, true, $before]);
     $db->prepare('UPDATE fork_wanderer_maps SET mapSlug = "otherworld-chain" WHERE maskID = ?')->execute([$mask]);
 
     // ---- a scout's plain signature becomes the far side of a synced hole (no second row with that ID) ----
@@ -317,7 +320,7 @@ try {
     check('adopted EOL hole keeps its life', [$r['counts']['adopted'], q($db, 'SELECT life FROM wormholes WHERE id = ?', [$eolHole])[0]['life'], $eolLeft <= 50 * 60 + 60], [1, 'critical', true]);
 
     // ---- gone from Tripwire: expired there (Wanderer outage) comes back quietly; a user's delete stays ----
-    $mk = q($db, 'SELECT wandererKey, expiresAt FROM fork_wanderer_objects WHERE maskID = ? AND kind = "hole" AND wandererKey = "c0000000-0000-4000-8000-000000000001"', [$mask])[0];
+    $mk = q($db, 'SELECT wandererKey, expiresAt FROM fork_wanderer_objects WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?) AND kind = "hole" AND wandererKey = "c0000000-0000-4000-8000-000000000001"', [$mask])[0];
     check('expiry remembered', $mk['expiresAt'] !== null && (int) $mk['expiresAt'] > time(), true);
     $old = $hole1();   // removed by Tripwire's clean-up (no audit entry) well before the expiry the sync recorded
     $db->prepare('DELETE FROM signatures WHERE id IN (?, ?)')->execute([(int) $old['initialID'], (int) $old['secondaryID']]);   // Tripwire's clean-up
@@ -329,7 +332,7 @@ try {
     $site = sig($db, $mask, 'rel555');
     pilotDeletes($db, $mask, (int) $site['id']);
     // no successful run until past the expiry the sync recorded: still the user's delete
-    $db->prepare('UPDATE fork_wanderer_objects SET expiresAt = UNIX_TIMESTAMP() - 60 WHERE maskID = ? AND kind = "sig" AND wandererKey = "new-relic"')->execute([$mask]);
+    $db->prepare('UPDATE fork_wanderer_objects SET expiresAt = UNIX_TIMESTAMP() - 60 WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?) AND kind = "sig" AND wandererKey = "new-relic"')->execute([$mask]);
     $r = wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
     check("a user's delete stays (dismissed), even past the recorded expiry", [$r['counts']['dismissed'], $r['counts']['created'], sig($db, $mask, 'rel555')], [1, 0, null]);
 
@@ -344,7 +347,7 @@ try {
     $db->prepare('INSERT INTO wormholes (initialID, secondaryID, type, parent, life, mass, maskID) VALUES (?, ?, NULL, "initial", "stable", "stable", ?)')->execute([$remA, $remB, $mask]);
     $remHole = (int) $db->lastInsertId();
     $r = wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
-    $mapRow = q($db, 'SELECT ids, origin FROM fork_wanderer_objects WHERE maskID = ? AND kind = "hole" AND wandererKey = "c0000000-0000-4000-8000-000000000001"', [$mask])[0];
+    $mapRow = q($db, 'SELECT ids, origin FROM fork_wanderer_objects WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?) AND kind = "hole" AND wandererKey = "c0000000-0000-4000-8000-000000000001"', [$mask])[0];
     $mapIds = $mapRow['ids'];
     check("the pilot's hole is adopted, not 'created' (Disconnect > remove keeps it)", $mapRow['origin'], 'adopted');
     check('cleaned up, mapped again: adopted, not duplicated', [$r['counts']['adopted'], $r['counts']['created'], (int) explode(',', $mapIds)[0], (int) sig($db, $mask, 'abc123')['id'],
@@ -462,7 +465,7 @@ try {
     check('recovers', [$r['ok'], linkRow($db, $mask)['lastError'], (int) linkRow($db, $mask)['failures']], [true, '', 0]);
 
     // ---- Disconnect > remove what the sync created: adopted and native data stay ----
-    $removed = wanderer_remove_created($db, $mask);
+    $removed = wanderer_remove_created($db, $mask, (int) linkRow($db, $mask)["linkID"]);
     check('removed created objects', $removed > 0, true);
     check('created gone', [sig($db, $mask, 'mno345'), sig($db, $mask, 'rel555')], [null, null]);
     // (hole 1 is now the pilot's hole adopted after Tripwire's clean-up: it stays)
@@ -514,10 +517,10 @@ try {
     $dB = (int) $db->lastInsertId();
     $db->prepare('INSERT INTO wormholes (initialID, secondaryID, type, parent, life, mass, maskID) VALUES (?, ?, NULL, NULL, "stable", "stable", ?)')->execute([$dA, $dB, $mask2]);
     $dupHole = (int) $db->lastInsertId();
-    wanderer_save_mapping($db, $mask2, 'whsig', '51000000-0000-4000-8000-0000000000a1', [$dupHole, $dA, $dB], 'created', false,
-        ['sig' => 'abc123', 'type' => null, 'parent' => null, 'dest' => WANDERER_UNKNOWN_GENERIC, 'life' => 'stable', 'eol' => null, 'lifeLength' => WANDERER_HOLE_LIFE, 'mass' => 'stable', 'timeStatus' => 5]);
     $db->prepare('INSERT INTO fork_wanderer_maps (maskID, baseUrl, mapSlug, token, tokenHint, intervalMin, enabled, live, firstImportAt, updatedAt) VALUES (?, ?, ?, ?, ?, 2, 1, 0, UTC_TIMESTAMP(), UTC_TIMESTAMP())')
         ->execute([$mask2, 'https://wanderer.test', 'otherworld-chain', wanderer_seal($F['token']), '1234']);
+    wanderer_save_mapping($db, (int) linkRow($db, $mask2)['linkID'], 'whsig', '51000000-0000-4000-8000-0000000000a1', [$dupHole, $dA, $dB], 'created', false,
+        ['sig' => 'abc123', 'type' => null, 'parent' => null, 'dest' => WANDERER_UNKNOWN_GENERIC, 'life' => 'stable', 'eol' => null, 'lifeLength' => WANDERER_HOLE_LIFE, 'mass' => 'stable', 'timeStatus' => 5]);
     $holesIn = function () use ($db, $mask2) {
         return array_map(function ($r) { return [(int) $r['a'], $r['sa'], (int) $r['b'], $r['sb']]; }, q($db, 'SELECT a.systemID a, a.signatureID sa, b.systemID b, b.signatureID sb FROM wormholes w
             JOIN signatures a ON a.id = w.initialID JOIN signatures b ON b.id = w.secondaryID WHERE w.maskID = ? ORDER BY w.id', [$mask2]));

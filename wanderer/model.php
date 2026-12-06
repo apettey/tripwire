@@ -531,6 +531,8 @@ function wanderer_blank_type($type) {
  * time they go on their own (null for 'empty')].
  * A 'delete' with 'heal' => true removes a duplicate the sync created earlier (its signature ID is on something else
  * Tripwire holds in that system, or the model now leaves it out): at once, not counted for the holds.
+ * $opts['kept']: callable(mapping row) -> whether another linked map of the mask still has it (several maps: it is only
+ * forgotten, after the same two snapshots, and not counted for the holds).
  * $opts['both'] (a link both ways, wanderer/both.php): a field Tripwire has already as Wanderer now does is not written,
  * and an update with nothing left only takes Wanderer's state as the sync's ('rebase'): what the push just sent comes
  * back from Wanderer as a change, and must not be written again (or, for a hole's life, rewritten from Wanderer's coarser
@@ -797,6 +799,12 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
             continue;
         }
         if ($taken) { $actions[] = ['op' => 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row]; continue; }
+        // another linked map of the mask still has it ($opts['kept'], wanderer_kept_by_other): this link only lets go of it
+        // once missing from two snapshots, as a removal (removes nothing, so not counted for the holds)
+        if ($still && !empty($opts['kept']) && ($opts['kept'])($row)) {
+            $actions[] = ['op' => (int) ($row['missing'] ?? 0) < 1 ? 'miss' : 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row];
+            continue;
+        }
         $pending[] = ['then' => $still ? 'delete' : 'forget', 'row' => $row, 'missing' => (int) ($row['missing'] ?? 0),
             'since' => (int) ($row['missingSince'] ?? 0) ?: $now];
     }

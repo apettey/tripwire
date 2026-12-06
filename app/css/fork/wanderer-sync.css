@@ -12,7 +12,13 @@
 div.ui-dialog[aria-describedby='dialog-admin'] .window [data-window='wanderer'] table tbody tr:nth-child(even) td { border-bottom: none; }
 #dialog-admin [data-window='wanderer'] .ws-status { margin: 6px 0 10px; padding: 4px 8px; border: 1px solid #2f5f5b; background: rgba(46, 160, 150, .06); }
 #dialog-admin [data-window='wanderer'] .ws-form input[type='text'], #dialog-admin [data-window='wanderer'] .ws-form input[type='password'] { width: 230px; }
-#dialog-admin [data-window='wanderer'] .ws-buttons button { font-size: 11px; margin-right: 4px; }
+#dialog-admin [data-window='wanderer'] .ws-buttons button, #dialog-admin [data-window='wanderer'] .ws-actions button { font-size: 11px; margin-right: 4px; }
+/* One box per linked map (several maps per mask), then the form for another one */
+#dialog-admin [data-window='wanderer'] .ws-link { margin: 10px 0; }
+#dialog-admin [data-window='wanderer'] .ws-link h4 { font-size: 12px; margin: 0 0 2px; color: #9ec; }
+#dialog-admin [data-window='wanderer'] .ws-link .ws-status { margin: 2px 0 4px; }
+#dialog-admin [data-window='wanderer'] .ws-link .ws-form-box { margin: 4px 0; padding: 2px 8px; border-left: 2px solid #2f5f5b; }
+#dialog-admin [data-window='wanderer'] .ws-link .hidden, #dialog-admin [data-window='wanderer'] .ws-actions.hidden { display: none; }
 #dialog-admin [data-window='wanderer'] .ws-result { min-height: 16px; color: #9ec; }
 #dialog-admin [data-window='wanderer'] .ws-result.ws-bad { color: #e66; }
 #dialog-admin [data-window='wanderer'] .ws-confirm { margin: 6px 0; padding: 6px 8px; border: 1px solid #6a3a3a; background: rgba(160, 60, 60, .08); }

@@ -4,6 +4,8 @@
 // with the /mock/... links below are kept in a state file and announced on the event stream like Wanderer does.
 //
 // In Mask Admin > Wanderer: address http://wanderer-mock:8080, map otherworld-chain, token dev-wanderer-map-token-1234.
+// A second map (several maps per mask): map second-chain, token dev-wanderer-map-token-5678 ("Second Chain": the same
+// chain without the hole to J000007, plus a relic site and a gas site of its own); its /mock/... controls take ?map=second-chain.
 //
 //   GET /api/maps/<slug>/systems | connections | signatures | structures | export      (Bearer token)
 //   GET /api/maps/<slug>/events/stream?events=..&last_event_id=..                       (SSE; ends after 120 s)
@@ -28,6 +30,8 @@ $dir = sys_get_temp_dir() . '/wanderer-mock';
 $fixture = __DIR__ . '/wanderer-fixtures/map.json';
 $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
 parse_str((string) parse_url($_SERVER['REQUEST_URI'], PHP_URL_QUERY), $q);
+// which map this request is for: the second one by its slug in the API path, or ?map= on a control
+$second = preg_match('~^/api/maps/second-chain/~', $path) || ($q['map'] ?? '') === 'second-chain';
 
 function wm_iso($unix) { return gmdate('Y-m-d\TH:i:s', (int) $unix) . '.000000Z'; }
 
@@ -38,6 +42,19 @@ function wm_load_fixture($file) {
         return wm_iso(time() - $n * $mult);
     }, file_get_contents($file));
     $map = json_decode($text, true);
+    if (!empty($GLOBALS['second'])) {
+        $map['slug'] = $map['map']['slug'] = 'second-chain';
+        $map['map']['id'] = '6a1f1d0e-7f3c-4a7e-9a52-0d7c1b2f3a20';
+        $map['map']['name'] = 'Second Chain';
+        $map['token'] = 'dev-wanderer-map-token-5678';
+        $map['connections'] = array_values(array_filter($map['connections'], function ($c) { return $c['id'] !== 'c0000000-0000-4000-8000-000000000003'; }));
+        $map['signatures'] = array_values(array_filter($map['signatures'], function ($s) { return $s['eve_id'] !== 'DEF-456'; }));
+        foreach ([['SEC-001', 'Relic Site', 'Forgotten Perimeter Coronation Platform'], ['SEC-002', 'Gas Site', 'Vital Core Reservoir']] as $i => [$eve, $group, $name]) {
+            $map['signatures'][] = ['id' => sprintf('52000000-0000-4000-8000-%012d', $i + 1), 'solar_system_id' => 31002238, 'eve_id' => $eve, 'character_eve_id' => '2112625428',
+                'name' => $name, 'description' => null, 'temporary_name' => null, 'type' => null, 'linked_system_id' => null, 'kind' => 'Cosmic Signature', 'group' => $group,
+                'custom_info' => null, 'deleted' => false, 'inserted_at' => wm_iso(time() - 1800), 'updated_at' => wm_iso(time() - 1800), 'update_forced_at' => null];
+        }
+    }
     $map['events'] = [];
     $map['seq'] = 0;
     $map['sse'] = 'on';
@@ -47,7 +64,7 @@ function wm_load_fixture($file) {
 
 /** Read-modify-write the state under a lock; $fn(&$state) returns the answer */
 function wm_state($dir, $fixture, ?callable $fn = null) {
-    $fp = fopen($dir . '/state.json', 'c+');
+    $fp = fopen($dir . (!empty($GLOBALS['second']) ? '/state-second.json' : '/state.json'), 'c+');
     flock($fp, $fn ? LOCK_EX : LOCK_SH);
     $state = json_decode(stream_get_contents($fp), true);
     if (!is_array($state) || !isset($state['systems'])) { $state = wm_load_fixture($fixture); $changed = true; }

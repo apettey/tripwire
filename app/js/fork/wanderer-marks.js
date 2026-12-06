@@ -5,9 +5,11 @@ const wandererMarks = {
 	//   - chain map: a small "W" on the far node of a hole from Wanderer (its hole line, next to the type), the node
 	//     edged in Wanderer's teal; tooltip "From Wanderer: <map>, synced <time>";
 	//   - signature list: a "W" chip at the end of the Leads To / name cell, same tooltip; the Edit Signature dialog says it too.
-	// refresh.php sends {map, synced, s: {signatureRowID: 1 created | 2 adopted | 3 created by the quiet first import}}
-	// with the signatures (wanderer/refresh.inc.php); a hole is from Wanderer when either of its signatures is. Chain
-	// alerts skip holes of the quiet first import (no pop-up flood when a map is linked).
+	// refresh.php sends {map, synced, s: {signatureRowID: 1 created | 2 adopted | 3 created by the quiet first import},
+	// l: {signatureRowID: index in maps}, maps: [{map, synced}]} with the signatures (wanderer/refresh.inc.php); a hole is
+	// from Wanderer when either of its signatures is. With several linked maps each mark says its map: the badge reads
+	// W1, W2... (the importing maps in Mask Admin > Wanderer's order; their headings there say W1, W2...) and the tooltip names it. Chain alerts skip holes of the quiet
+	// first import (no pop-up flood when a map is linked).
 	// Setting: options.wanderer.marks.enabled (missing = on), Settings > Map Markers > Wanderer source marks.
 	// Pure logic first (tested: app/js-test/fork/wanderer-marks.test.js), browser code at the bottom. Keep
 	// `const wandererMarks` on the first line (test helper).
@@ -36,7 +38,8 @@ const wandererMarks = {
 	receive: function(data) {
 		if (!data || typeof data !== "object" || data.signatures === undefined) { return false; }
 		const w = data.wanderer && typeof data.wanderer === "object" ? data.wanderer : null;
-		const next = w ? { map: String(w.map || ""), synced: w.synced || null, s: w.s && typeof w.s === "object" ? w.s : {} } : null;
+		const next = w ? { map: String(w.map || ""), synced: w.synced || null, s: w.s && typeof w.s === "object" ? w.s : {},
+			l: w.l && typeof w.l === "object" ? w.l : {}, maps: Array.isArray(w.maps) ? w.maps : [] } : null;
 		const changed = JSON.stringify(next) !== JSON.stringify(wandererMarks.state);
 		wandererMarks.state = next;
 		return changed;
@@ -57,6 +60,27 @@ const wandererMarks = {
 		return a || b;
 	},
 
+	/** Which linked map a mark is from: {map, synced, n (1-based place), of (how many maps)} for the first of the
+	signature row ids that has one; the only (or first) map when none says */
+	mapOf: function(ids, state) {
+		const st = state === undefined ? wandererMarks.state : state;
+		if (!st) { return null; }
+		const maps = Array.isArray(st.maps) && st.maps.length ? st.maps : [{ map: st.map, synced: st.synced }];
+		let i = 0;
+		(Array.isArray(ids) ? ids : [ids]).some(function(id) {
+			const v = id === undefined || id === null || !st.l ? undefined : st.l[String(id)];
+			if (v === undefined || !maps[Number(v)]) { return false; }
+			i = Number(v);
+			return true;
+		});
+		return { map: maps[i].map, synced: maps[i].synced, n: i + 1, of: maps.length };
+	},
+
+	/** A wormhole's signature row ids ({initialID, secondaryID}) */
+	holeIds: function(w) {
+		return w ? [w.initialID, w.secondaryID] : [];
+	},
+
 	/** Whether a chain alert hole ({sigA, sigB}) came with the quiet first import */
 	quietHole: function(hole, state) {
 		if (!hole) { return false; }
@@ -74,33 +98,45 @@ const wandererMarks = {
 		return d.getUTCDate() + " " + months[d.getUTCMonth()] + " " + hm;
 	},
 
-	/** The tooltip (plain text): "From Wanderer: Otherworld Chain, synced 22:31 EVE" (+ adopted note) */
-	title: function(mark, state, now) {
+	/** The tooltip (plain text): "From Wanderer: Otherworld Chain, synced 22:31 EVE" (+ adopted note); ids: the
+	signature row ids the mark is for (which map it is from) */
+	title: function(mark, state, now, ids) {
 		const st = state === undefined ? wandererMarks.state : state;
-		const map = st && st.map ? st.map : "the linked map";
-		const when = st ? wandererMarks.time(st.synced, now) : "";
+		const from = wandererMarks.mapOf(ids, st);
+		const map = from && from.map ? from.map + (from.of > 1 ? " (map " + from.n + " of " + from.of + ")" : "") : "the linked map";
+		const when = from ? wandererMarks.time(from.synced, now) : "";
 		return "From Wanderer: " + map + (when ? ", synced " + when + " EVE" : "")
 			+ (mark === wandererMarks.ADOPTED ? ". It was in Tripwire already; the sync keeps it in step." : ". Kept in step by the Wanderer sync (Mask Admin > Wanderer).");
 	},
 
-	/** The "W" badge markup */
-	badge: function(mark, state, now, cls) {
-		return "<span class='wanderer-badge" + (cls ? " " + cls : "") + "' title='" + wandererMarks.escape(wandererMarks.title(mark, state, now)) + "'>W</span>";
+	/** The badge's text: "W", or "W2" with several importing maps (its number) */
+	label: function(state, ids) {
+		const from = wandererMarks.mapOf(ids, state === undefined ? wandererMarks.state : state);
+		return from && from.of > 1 ? "W" + from.n : "W";
+	},
+
+	/** The "W" badge markup (ids: the signature row ids it is for) */
+	badge: function(mark, state, now, cls, ids) {
+		return "<span class='wanderer-badge" + (cls ? " " + cls : "") + "' title='" + wandererMarks.escape(wandererMarks.title(mark, state, now, ids)) + "'>"
+			+ wandererMarks.escape(wandererMarks.label(state, ids)) + "</span>";
 	},
 
 	/**
 	 * Mark chain.nodes() output in place: a hole from Wanderer gets LINE_CLASS in its line's modifiers, its far node
-	 * NODE_CLASS and the badge on its hole line. holeMark(wormholeID) -> 0 | 1 | 2 | 3. Returns how many holes were marked.
+	 * NODE_CLASS and the badge on its hole line. holeMark(wormholeID) -> 0 | 1 | 2 | 3; badgeHtml(mark, wormholeID).
+	 * Returns how many holes were marked.
 	 */
 	flag: function(result, holeMark, badgeHtml) {
 		if (!result || !result.map || !Array.isArray(result.map.rows) || !Array.isArray(result.lines)) { return 0; }
 		const far = {};
+		const hole = {};
 		let n = 0;
 		result.lines.forEach(function(line) {
 			if (!line || line[3] === undefined || line[3] === null || line[3] === "?") { return; }
 			const mark = holeMark(line[3]);
 			if (!mark) { return; }
 			far[line[0]] = mark;
+			hole[line[0]] = line[3];
 			n++;
 			if (Array.isArray(line[2]) && line[2].indexOf(wandererMarks.LINE_CLASS) < 0) { line[2].push(wandererMarks.LINE_CLASS); }
 		});
@@ -111,7 +147,7 @@ const wandererMarks = {
 			if (node.f.indexOf(wandererMarks.NODE_CLASS) < 0) { node.f = node.f.replace("class='node ", "class='node " + wandererMarks.NODE_CLASS + " "); }
 			const start = node.f.indexOf("<h4 class='nodeType'>");
 			const end = start >= 0 ? node.f.indexOf("</h4>", start) : -1;
-			if (end >= 0 && node.f.indexOf("wanderer-badge", start) < 0) { node.f = node.f.substring(0, end) + " " + badgeHtml(far[node.v]) + node.f.substring(end); }
+			if (end >= 0 && node.f.indexOf("wanderer-badge", start) < 0) { node.f = node.f.substring(0, end) + " " + badgeHtml(far[node.v], hole[node.v]) + node.f.substring(end); }
 		});
 		return n;
 	}
@@ -148,14 +184,16 @@ if (typeof window !== "undefined" && typeof jQuery !== "undefined" && typeof cha
 				Array.prototype.forEach.call(document.querySelectorAll("#sigTable tbody tr[data-id]"), function(tr) {
 					const id = tr.getAttribute("data-id");
 					const mark = show ? (wm.ofSig(id) || (holes[id] ? wm.ofHole(holes[id]) : 0)) : 0;
+					const ids = holes[id] ? [id].concat(wm.holeIds(holes[id])) : [id];
 					const cell = tr.children[3];	// Leads To (the widest column: the ID column has no room)
 					const chip = cell ? cell.querySelector(".wanderer-badge") : null;
 					if (!mark) { if (chip) { chip.remove(); } tr.classList.remove("wanderer-row"); return; }
 					tr.classList.add("wanderer-row");
 					if (!cell) { return; }
-					const title = wm.title(mark);
-					if (chip) { if (chip.getAttribute("title") !== title) { chip.setAttribute("title", title); } return; }
-					cell.insertAdjacentHTML("beforeend", " " + wm.badge(mark, undefined, undefined, "wanderer-chip"));
+					const title = wm.title(mark, undefined, undefined, ids);
+					const label = wm.label(undefined, ids);
+					if (chip) { if (chip.getAttribute("title") !== title) { chip.setAttribute("title", title); } if (chip.textContent !== label) { chip.textContent = label; } return; }
+					cell.insertAdjacentHTML("beforeend", " " + wm.badge(mark, undefined, undefined, "wanderer-chip", ids));
 				});
 			} finally { decorating = false; }
 		}
@@ -173,9 +211,10 @@ if (typeof window !== "undefined" && typeof jQuery !== "undefined" && typeof cha
 			if (!on() || id === null || id === undefined) { return; }
 			const holes = (tripwire.client && tripwire.client.wormholes) || {};
 			let mark = wm.ofSig(id);
-			if (!mark) { Object.keys(holes).forEach(function(k) { const w = holes[k]; if (w && (String(w.initialID) === String(id) || String(w.secondaryID) === String(id))) { mark = wm.ofHole(w); } }); }
+			let ids = [id];
+			Object.keys(holes).forEach(function(k) { const w = holes[k]; if (w && (String(w.initialID) === String(id) || String(w.secondaryID) === String(id))) { ids = [id].concat(wm.holeIds(w)); if (!mark) { mark = wm.ofHole(w); } } });
 			if (!mark) { return; }
-			$d.prepend("<p class='wanderer-dialog-note'>" + wm.badge(mark) + " " + wm.escape(wm.title(mark)) + " Your edits stay until Wanderer changes the same thing.</p>");
+			$d.prepend("<p class='wanderer-dialog-note'>" + wm.badge(mark, undefined, undefined, undefined, ids) + " " + wm.escape(wm.title(mark, undefined, undefined, ids)) + " Your edits stay until Wanderer changes the same thing.</p>");
 		}
 
 		// The marks first, before the refresh's own handler draws the map and raises chain alerts with them: a done
@@ -205,7 +244,14 @@ if (typeof window !== "undefined" && typeof jQuery !== "undefined" && typeof cha
 			const nodes = chain.nodes;
 			const wrapped = function() {
 				const result = nodes.apply(this, arguments);
-				try { if (result && on()) { wm.flag(result, holeMark, function(mark) { return wm.badge(mark); }); } }
+				try {
+					if (result && on()) {
+						wm.flag(result, holeMark, function(mark, wormholeID) {
+							const w = tripwire.client && tripwire.client.wormholes ? tripwire.client.wormholes[wormholeID] : null;
+							return wm.badge(mark, undefined, undefined, undefined, wm.holeIds(w));
+						});
+					}
+				}
 				catch (e) { console.warn("wanderer-marks: chain", e); }
 				decorateSoon();	// the list too (Settings > Save redraws the map, not the list)
 				return result;
@@ -230,7 +276,7 @@ if (typeof window !== "undefined" && typeof jQuery !== "undefined" && typeof cha
 			if (typeof forkLegend !== "undefined" && typeof forkLegend.register === "function") {
 				forkLegend.register({
 					id: "wandererMarks", group: "systemMarks", order: 90, title: "From Wanderer",
-					text: "A hole or signature the Wanderer sync keeps in step with your mask's Wanderer map (an outside map, like EVE-Scout's Thera holes). Hover the W for the map and the last sync.",
+					text: "A hole or signature the Wanderer sync keeps in step with your mask's Wanderer map (an outside map, like EVE-Scout's Thera holes). Hover the W for the map and the last sync; with several linked maps it reads W1, W2... (the same number is on the map's heading in Mask Admin > Wanderer).",
 					settingId: "wandererMarks-enabled",
 					sample: function() {
 						return forkLegend.node({ cls: wm.NODE_CLASS, type: "D383 " + wm.badge(wm.CREATED, { map: "your Wanderer map", synced: null }) })

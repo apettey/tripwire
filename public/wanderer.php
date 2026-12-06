@@ -3,18 +3,20 @@
 //	File: 		wanderer.php
 //	Author: 	Tripwire fork
 //
-//	Purpose:	Mask Admin > Wanderer (see docker/README.md#wanderer-map-sync): link the session's mask to a Wanderer
-//				map, which wanderer_sync.worker.php then keeps in step: Wanderer -> Tripwire (direction 'pull', import),
-//				Tripwire -> Wanderer (direction 'push', export) or both ways ('both': push, then import). Mask admins
-//				only (maskadmin_is_admin); the mask is always the session's mask. The Map API token is write-only: it
-//				is stored encrypted and never sent back (only "ends ...abcd").
+//	Purpose:	Mask Admin > Wanderer (see docker/README.md#wanderer-map-sync): link the session's mask to Wanderer
+//				maps (up to WANDERER_MAX_LINKS, each a link with its own linkID), which wanderer_sync.worker.php then
+//				keeps in step: Wanderer -> Tripwire (direction 'pull', import), Tripwire -> Wanderer (direction 'push',
+//				export) or both ways ('both': push, then import). Mask admins only (maskadmin_is_admin); the mask is
+//				always the session's mask, and a linkID only ever names one of its links. The Map API token is
+//				write-only: it is stored encrypted and never sent back (only "ends ...abcd").
 //
-//				GET  ?mode=get                 -> {link, csrf, intervals, defaults, serverEnabled}
-//				POST JSON {mode, ...}          -> save {baseUrl, mapSlug, token?, direction, intervalMin, enabled, live},
-//				                                  test {baseUrl, mapSlug, token?} (the only request that calls Wanderer;
-//				                                  read-only), sync-now, remove-held {count} (approve held removals),
-//				                                  disconnect {remove: bool; not for a push link: a push link's data
-//				                                  on the Wanderer map stays}
+//				GET  ?mode=get                 -> {links: [...], maxLinks, csrf, intervals, defaults, serverEnabled}
+//				POST JSON {mode, ...}          -> save {linkID? (none: a new link), baseUrl, mapSlug, token?, direction,
+//				                                  intervalMin, enabled, live}, test {linkID?, baseUrl, mapSlug, token?}
+//				                                  (the only request that calls Wanderer; read-only), sync-now {linkID},
+//				                                  remove-held {linkID, count} (approve held removals), disconnect
+//				                                  {linkID, remove: bool; not for a push link: a push link's data on the
+//				                                  Wanderer map stays}
 //				POSTs need the X-CSRF-Token header (token from mode=get, per session), X-Requested-With:
 //				XMLHttpRequest, Content-Type: application/json and, if the browser sends Origin, this host.
 //***********************************************************
@@ -69,9 +71,9 @@ function wanderer_unlock(PDO $db, $mask) {
 }
 
 function wanderer_answer(PDO $db, $mask, $csrf, $extra = array()) {
-	$row = wanderer_map_row($db, $mask);
 	echo json_encode($extra + array(
-		'link' => wanderer_public_state($row),
+		'links' => array_map('wanderer_public_state', wanderer_mask_links($db, $mask)),
+		'maxLinks' => WANDERER_MAX_LINKS,
 		'csrf' => $csrf,
 		'intervals' => wanderer_intervals(),
 		'defaults' => array('baseUrl' => WANDERER_DEFAULT_URL, 'intervalMin' => max(2, wanderer_min_interval())),
@@ -109,7 +111,11 @@ try {
 	$input = json_decode((string) file_get_contents('php://input', false, null, 0, 16384), true);
 	if (!is_array($input)) wanderer_fail(400, 'Invalid JSON');
 	$mode = isset($input['mode']) && is_string($input['mode']) ? $input['mode'] : '';
-	$row = wanderer_map_row($mysql, $mask);
+	// the link a request is about (none: a new one, for save and test); only ever one of the session's mask
+	$linkID = isset($input['linkID']) ? (int) $input['linkID'] : 0;
+	$row = $linkID > 0 ? wanderer_link_row($mysql, $linkID, $mask) : null;
+	if ($linkID > 0 && !$row) wanderer_fail(404, 'That Wanderer link is gone: reload the page');
+	if ($linkID <= 0 && $mode !== 'save' && $mode !== 'test') wanderer_fail(400, 'Which link?');
 
 	if ($mode === 'save' || $mode === 'test') {
 		$check = wanderer_check_url(isset($input['baseUrl']) && is_string($input['baseUrl']) ? $input['baseUrl'] : '');
@@ -119,6 +125,16 @@ try {
 		$newToken = isset($input['token']) && is_string($input['token']) ? trim($input['token']) : '';
 		if ($newToken !== '' && !preg_match('/^[\x21-\x7e]{8,200}$/', $newToken)) wanderer_fail(400, 'That doesn\'t look like a Map API token');
 		$sameMap = $row && $row['baseUrl'] === $check['base'] && $row['mapSlug'] === $slug;
+		// one link per map: another of the mask's links has it already (checked again under the lock when saving)
+		$linkedAlready = function () use ($mysql, $mask, $row, $check, $slug) {
+			foreach (wanderer_mask_links($mysql, $mask) as $other) {
+				if ((!$row || (int) $other['linkID'] !== (int) $row['linkID']) && $other['baseUrl'] === $check['base'] && $other['mapSlug'] === $slug) {
+					return 'This map is linked already (' . ($other['mapName'] !== '' ? $other['mapName'] : $slug) . '): change that link instead';
+				}
+			}
+			return null;
+		};
+		if (($dup = $linkedAlready()) !== null) wanderer_fail(409, $dup);
 		$direction = isset($input['direction']) && is_string($input['direction']) ? $input['direction'] : wanderer_direction($row);
 		if (!in_array($direction, WANDERER_DIRECTIONS, true)) wanderer_fail(400, 'Pick a direction');
 		if ($newToken === '') {
@@ -153,31 +169,55 @@ try {
 		$keep = $sameMap && $fresh && ($direction === 'both' || wanderer_direction($row) === 'both');
 		$keepImport = $keep && $direction !== 'push' && wanderer_direction($row) !== 'push';
 		$keepPush = $keep && $direction !== 'pull' && wanderer_direction($row) !== 'pull';
-		$locked = false;
-		if ($fresh) {
-			if (!wanderer_lock($mysql, $mask, 10)) wanderer_fail(409, 'A sync is running: try again in a few seconds');
-			$locked = true;
-			if (!$keepImport) $mysql->prepare('DELETE FROM fork_wanderer_objects WHERE maskID = ?')->execute(array($mask));
-			if (!$keepPush) $mysql->prepare('DELETE FROM fork_wanderer_pushed WHERE maskID = ?')->execute(array($mask));
+		// (the mask's lock, for a new link or another map / direction: no run of its links is writing meanwhile, and the cap
+		// and "one link per map" hold with two admins saving at once. Never wanderer_fail() while it is held: exit() skips
+		// finally, and the lock would stay with the persistent database connection)
+		$locked = !$row || $fresh;
+		if ($locked && !wanderer_lock($mysql, $mask, 10)) wanderer_fail(409, 'A sync is running: try again in a few seconds');
+		$refused = null;
+		try {
+			// the link as it is now (another admin may have changed or disconnected it since it was read)
+			$current = $row ? wanderer_link_row($mysql, $linkID, $mask) : null;
+			if ($row && !$current) $refused = array(404, 'That Wanderer link is gone: reload the page');
+			elseif ($row && ($current['baseUrl'] !== $row['baseUrl'] || $current['mapSlug'] !== $row['mapSlug'] || wanderer_direction($current) !== wanderer_direction($row))) $refused = array(409, 'Someone changed this link meanwhile: reload the page');
+			elseif ($locked && ($dup = $linkedAlready()) !== null) $refused = array(409, $dup);
+			elseif (!$row && count(wanderer_mask_links($mysql, $mask)) >= WANDERER_MAX_LINKS) $refused = array(409, 'This mask has ' . WANDERER_MAX_LINKS . ' Wanderer maps linked, the most it may: disconnect one first');
+			elseif (!$row) {
+				$mysql->prepare('INSERT INTO fork_wanderer_maps (maskID, baseUrl, mapSlug, direction, token, tokenHint, intervalMin, enabled, live, createdBy, updatedBy, updatedAt, nextRunAt, requestedAt)
+						VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), NULL, IF(? = 1, UTC_TIMESTAMP(), NULL))')
+					->execute(array($mask, $check['base'], $slug, $direction, $sealed, $hint, $interval, $enabled, $live, mb_substr($characterName, 0, 100), mb_substr($characterName, 0, 100), $enabled));
+				$linkID = (int) $mysql->lastInsertId();
+			} else {
+				if ($fresh) {
+					if (!$keepImport) $mysql->prepare('DELETE FROM fork_wanderer_objects WHERE linkID = ?')->execute(array($linkID));
+					if (!$keepPush) $mysql->prepare('DELETE FROM fork_wanderer_pushed WHERE linkID = ?')->execute(array($linkID));
+				}
+				$mysql->prepare('UPDATE fork_wanderer_maps SET baseUrl = ?, mapSlug = ?, direction = ?, token = ?, tokenHint = ?, intervalMin = ?, enabled = ?, live = ?, updatedBy = ?, updatedAt = UTC_TIMESTAMP(),
+						failures = 0, lastError = \'\', nextRunAt = NULL, requestedAt = IF(? = 1, UTC_TIMESTAMP(), NULL)' . ($fresh ? ', mapName = \'\', firstImportAt = NULL, lastEventID = \'\', lastCounts = NULL, mode = \'polling\', sseStatus = \'\', removeHeld = NULL, plannedAt = NULL, homeSystemID = 0, unconnected = 0' : '') . ' WHERE linkID = ? AND baseUrl = ? AND mapSlug = ? AND direction = ?')
+					->execute(array($check['base'], $slug, $direction, $sealed, $hint, $interval, $enabled, $live, mb_substr($characterName, 0, 100), $enabled, $linkID,
+						$row['baseUrl'], $row['mapSlug'], wanderer_direction($row)));   // (only the link as it was read: see below)
+			}
+		} finally {
+			if ($locked) wanderer_unlock($mysql, $mask);
 		}
-		$mysql->prepare('INSERT INTO fork_wanderer_maps (maskID, baseUrl, mapSlug, direction, token, tokenHint, intervalMin, enabled, live, createdBy, updatedBy, updatedAt, nextRunAt, requestedAt)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), NULL, IF(? = 1, UTC_TIMESTAMP(), NULL))
-				ON DUPLICATE KEY UPDATE baseUrl = VALUES(baseUrl), mapSlug = VALUES(mapSlug), direction = VALUES(direction), token = VALUES(token), tokenHint = VALUES(tokenHint),
-				intervalMin = VALUES(intervalMin), enabled = VALUES(enabled), live = VALUES(live), updatedBy = VALUES(updatedBy), updatedAt = VALUES(updatedAt),
-				failures = 0, lastError = \'\', nextRunAt = NULL, requestedAt = VALUES(requestedAt)' . ($fresh ? ', mapName = \'\', firstImportAt = NULL, lastEventID = \'\', lastCounts = NULL, mode = \'polling\', sseStatus = \'\', removeHeld = NULL, plannedAt = NULL, homeSystemID = 0, unconnected = 0' : ''))
-			->execute(array($mask, $check['base'], $slug, $direction, $sealed, $hint, $interval, $enabled, $live, mb_substr($characterName, 0, 100), mb_substr($characterName, 0, 100), $enabled));
-		if ($locked) wanderer_unlock($mysql, $mask);
+		if ($refused) wanderer_fail($refused[0], $refused[1]);
+		// (without the lock: disconnected, or pointed at another map / direction by another admin, between the read above and
+		// the update, which then wrote nothing)
+		if ($row && !$locked) {
+			$saved = wanderer_link_row($mysql, $linkID, $mask);
+			if (!$saved) wanderer_fail(404, 'That Wanderer link is gone: reload the page');
+			if ($saved['baseUrl'] !== $check['base'] || $saved['mapSlug'] !== $slug || wanderer_direction($saved) !== $direction) wanderer_fail(409, 'Someone changed this link meanwhile: reload the page');
+		}
 		maskadmin_audit($mysql, $mask, $actor, 'wanderer', 0, '', ($row ? ($sameMap ? 'changed the link to ' : 'linked another map: ') : 'linked ') . preg_replace('~^https://~', '', $check['base']) . '/' . $slug
 			. ($direction === 'push' ? ' (Tripwire -> Wanderer)' : ($direction === 'both' ? ' (both ways)' : ' (Wanderer -> Tripwire)')) . ($enabled ? '' : ', paused'));
-		wanderer_answer($mysql, $mask, $csrf, array('saved' => true));
+		wanderer_answer($mysql, $mask, $csrf, array('saved' => true, 'linkID' => $linkID));
 		exit();
 	}
 
 	if ($mode === 'sync-now') {
-		if (!$row) wanderer_fail(404, 'No Wanderer map is linked');
 		if (!(int) $row['enabled']) wanderer_fail(409, 'The sync is paused: turn it on first');
 		if (!wanderer_enabled()) wanderer_fail(409, 'The Wanderer sync is turned off on this server');
-		wanderer_request_run($mysql, $mask);
+		wanderer_request_run($mysql, $linkID);
 		wanderer_answer($mysql, $mask, $csrf, array('requested' => true));
 		exit();
 	}
@@ -185,21 +225,19 @@ try {
 	if ($mode === 'remove-held') {
 		// Mask Admin's "Remove them now" on held removals (wanderer_plan): approves removing up to the number the admin saw;
 		// the next run (within seconds) removes them, unless more went missing meanwhile (then it asks again)
-		if (!$row) wanderer_fail(404, 'No Wanderer map is linked');
 		if (!(int) $row['enabled'] || !wanderer_enabled()) wanderer_fail(409, 'The sync is paused or off: turn it on first');
 		$counts = json_decode((string) $row['lastCounts'], true);
 		$held = is_array($counts) && isset($counts['held']) && is_array($counts['held']) ? $counts['held'] : null;
 		if (wanderer_direction($row) === 'push' || !$held || $held['why'] === 'empty' || (int) $held['count'] < 1) wanderer_fail(409, 'Nothing is held for removal any more');
 		$count = isset($input['count']) ? (int) $input['count'] : 0;
 		if ($count !== (int) $held['count']) wanderer_fail(409, 'The number of held objects changed: check it again');
-		$mysql->prepare('UPDATE fork_wanderer_maps SET removeHeld = ?, requestedAt = UTC_TIMESTAMP() WHERE maskID = ?')->execute(array($count, $mask));
-		maskadmin_audit($mysql, $mask, $actor, 'wanderer', 0, '', 'approved removing ' . $count . ' object(s) no longer on the Wanderer map');
+		$mysql->prepare('UPDATE fork_wanderer_maps SET removeHeld = ?, requestedAt = UTC_TIMESTAMP() WHERE linkID = ?')->execute(array($count, $linkID));
+		maskadmin_audit($mysql, $mask, $actor, 'wanderer', 0, '', 'approved removing ' . $count . ' object(s) no longer on the Wanderer map ' . $row['mapSlug']);
 		wanderer_answer($mysql, $mask, $csrf, array('requested' => true));
 		exit();
 	}
 
 	if ($mode === 'disconnect') {
-		if (!$row) wanderer_fail(404, 'No Wanderer map is linked');
 		$remove = !empty($input['remove']);
 		if ($remove && wanderer_direction($row) === 'push') wanderer_fail(400, 'A Tripwire -> Wanderer link leaves what it wrote on the Wanderer map: remove it there');
 		// the mask's lock first: a run in progress finishes before anything is removed, and none starts meanwhile (a run
@@ -207,11 +245,11 @@ try {
 		if (!wanderer_lock($mysql, $mask, 15)) wanderer_fail(409, 'A sync is running: try again in a few seconds');
 		$removed = 0;
 		try {
-			$mysql->prepare('UPDATE fork_wanderer_maps SET enabled = 0 WHERE maskID = ?')->execute(array($mask));
-			if ($remove) $removed = wanderer_remove_created($mysql, $mask);
-			$mysql->prepare('DELETE FROM fork_wanderer_objects WHERE maskID = ?')->execute(array($mask));
-			$mysql->prepare('DELETE FROM fork_wanderer_pushed WHERE maskID = ?')->execute(array($mask));
-			$mysql->prepare('DELETE FROM fork_wanderer_maps WHERE maskID = ?')->execute(array($mask));
+			$mysql->prepare('UPDATE fork_wanderer_maps SET enabled = 0 WHERE linkID = ?')->execute(array($linkID));
+			if ($remove) $removed = wanderer_remove_created($mysql, $mask, $linkID);
+			$mysql->prepare('DELETE FROM fork_wanderer_objects WHERE linkID = ?')->execute(array($linkID));
+			$mysql->prepare('DELETE FROM fork_wanderer_pushed WHERE linkID = ?')->execute(array($linkID));
+			$mysql->prepare('DELETE FROM fork_wanderer_maps WHERE linkID = ?')->execute(array($linkID));
 			// the browsers drop the "W" marks with the next signature update: make there be one
 			$mysql->prepare('UPDATE signatures SET modifiedTime = NOW() WHERE maskID = ? ORDER BY modifiedTime DESC LIMIT 1')->execute(array($mask));
 		} finally {

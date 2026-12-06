@@ -31,6 +31,9 @@ function connect() {
     return $db;
 }
 function cleanup(PDO $db, $mask) {
+    foreach (['fork_wanderer_objects', 'fork_wanderer_pushed'] as $t) {   // (a link's rows: by its linkID)
+        try { $db->prepare("DELETE FROM $t WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?)")->execute([$mask]); } catch (Throwable $e) { /* table not there */ }
+    }
     foreach (['wormholes', 'signatures', 'fork_wanderer_pushed', 'fork_wanderer_objects', 'fork_wanderer_maps'] as $t) {
         try { $db->prepare("DELETE FROM $t WHERE maskID = ?")->execute([$mask]); } catch (Throwable $e) { /* table not there */ }
     }
@@ -140,13 +143,13 @@ try {
     check("an adopted signature keeps the Wanderer user's temporary name", wsig($F, HOME, 'ABC-123')['temporary_name'], 'Their name');
     check("Wanderer's own signatures stay", [wsig($F, HOME, 'GHI-789') !== null, wsig($F, HOME, 'AAA-001') !== null], [true, true]);
     check('Tripwire rows untouched', q($db, 'SELECT id, signatureID, systemID, type, name, modifiedTime FROM signatures WHERE maskID = ? ORDER BY id', [$mask]), $before);
-    check('nothing imported', (int) q($db, 'SELECT COUNT(*) n FROM fork_wanderer_objects WHERE maskID = ?', [$mask])[0]['n'], 0);
+    check('nothing imported', (int) q($db, 'SELECT COUNT(*) n FROM fork_wanderer_objects WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?)', [$mask])[0]['n'], 0);
 
     // ---- nothing changed: the next run writes nothing (it only notes what the map shows) ----
     $writes = [];
     $r = wanderer_push_mask($db, linkRow($db, $mask), 'interval');
     check('second run ok, writes nothing', [$r['ok'], $writes, $r['counts']['created'] + $r['counts']['updated'] + $r['counts']['removed']], [true, [], 0]);
-    check('everything written was seen on the map', (int) q($db, 'SELECT COUNT(*) n FROM fork_wanderer_pushed WHERE maskID = ? AND seen = 0', [$mask])[0]['n'], 0);
+    check('everything written was seen on the map', (int) q($db, 'SELECT COUNT(*) n FROM fork_wanderer_pushed WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?) AND seen = 0', [$mask])[0]['n'], 0);
 
     // ---- a change in Tripwire: the fingerprint moves, one field is written; an edit made in Wanderer stays ----
     $fp = wanderer_push_fingerprint($db, $mask);
@@ -192,7 +195,7 @@ try {
         [2, 0, '', ['DELETE signatures/' . $pqrID, 'DELETE signatures/' . $stuID, 'DELETE connections/' . $conn['id']]]);
     check('gone from the map, the system left on it', [wconn($F, J2, NEWJ), visible($F, NEWJ), wsig($F, J2, 'PQR-111')], [null, true, null]);
     wanderer_push_mask($db, linkRow($db, $mask), 'interval');
-    check('the other side is forgotten by the next run', (int) q($db, 'SELECT COUNT(*) n FROM fork_wanderer_pushed WHERE maskID = ? AND pushKey LIKE ?', [$mask, NEWJ . ':%'])[0]['n'], 0);
+    check('the other side is forgotten by the next run', (int) q($db, 'SELECT COUNT(*) n FROM fork_wanderer_pushed WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?) AND pushKey LIKE ?', [$mask, NEWJ . ':%'])[0]['n'], 0);
     check('the adopted hole and the home system stay', [wconn($F, HOME, J2) !== null, visible($F, HOME), visible($F, J2)], [true, true, true]);
 
     // ---- Wanderer refuses: the run fails and backs off; nothing is lost ----
@@ -209,7 +212,7 @@ try {
     $noSystems = true;
     $writes = [];
     $r = wanderer_push_mask($db, linkRow($db, $mask), 'interval');
-    check('no systems: nothing written', [$r['ok'], $writes, (int) q($db, 'SELECT COUNT(*) n FROM fork_wanderer_pushed WHERE maskID = ? AND dismissed = 0', [$mask])[0]['n'] > 0], [true, [], true]);
+    check('no systems: nothing written', [$r['ok'], $writes, (int) q($db, 'SELECT COUNT(*) n FROM fork_wanderer_pushed WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?) AND dismissed = 0', [$mask])[0]['n'] > 0], [true, [], true]);
     check('no systems: said so', strpos(linkRow($db, $mask)['lastError'], 'Wanderer returned no systems') === 0, true);
     $noSystems = false;
 
