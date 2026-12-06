@@ -33,6 +33,10 @@ CREATE TABLE IF NOT EXISTS `fork_wanderer_maps` (
       `firstImportAt` datetime DEFAULT NULL,
       `homeSystemID` int NOT NULL DEFAULT 0,
       `unconnected` int NOT NULL DEFAULT 0,
+      `alertDiscord` tinyint(1) NOT NULL DEFAULT 1,      -- Discord alerts on (wanderer/history.php)
+      `alertWebhookID` int unsigned NOT NULL DEFAULT 0,  -- their webhook (0: the mask's first that works)
+      `failingSince` datetime DEFAULT NULL,              -- when the failed runs in a row began
+      `alertedAt` datetime DEFAULT NULL,                 -- when this outage's alert was queued (NULL: none)
       `createdBy` varchar(100) NOT NULL DEFAULT '',
       `updatedBy` varchar(100) NOT NULL DEFAULT '',
       `updatedAt` datetime NOT NULL,
@@ -72,4 +76,20 @@ CREATE TABLE IF NOT EXISTS `fork_wanderer_pushed` (
       `state` text NOT NULL,
       `updatedAt` datetime NOT NULL,
       PRIMARY KEY (`linkID`, `kind`, `pushKey`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- A link's last problems and recoveries (wanderer/history.php), the newest 10 per link: source 'run' or 'live', dir
+-- 'import' / 'send' ('' for a recovery); repeats of one problem are one row; a recovery's firstAt is when its problems began
+CREATE TABLE IF NOT EXISTS `fork_wanderer_history` (
+      `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+      `linkID` int unsigned NOT NULL,
+      `source` varchar(4) NOT NULL DEFAULT 'run',
+      `dir` varchar(6) NOT NULL DEFAULT '',
+      `kind` varchar(9) NOT NULL DEFAULT 'problem',
+      `error` varchar(255) NOT NULL DEFAULT '',
+      `repeats` int unsigned NOT NULL DEFAULT 1,
+      `firstAt` datetime NOT NULL,
+      `lastAt` datetime NOT NULL,
+      PRIMARY KEY (`id`),
+      KEY `linkID` (`linkID`, `id`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

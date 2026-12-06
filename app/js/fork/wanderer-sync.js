@@ -2,7 +2,8 @@ const wandererSync = {
 	// Mask Admin > Wanderer (fork feature): link the mask to Wanderer maps (wanderer.ltd or self-hosted, up to 5); the server's
 	// wanderer_sync.worker.php then keeps the two in step, one way, whether or not anyone has Tripwire open: Wanderer ->
 	// Tripwire (direction "pull", import), Tripwire -> Wanderer ("push", export) or both ways ("both": push, then import). Mask admins only (public/wanderer.php). The Map API token is write-only: once saved it
-	// shows as "saved, ends ...abcd". The page polls the status every 5 s while it is open.
+	// shows as "saved, ends ...abcd". The page polls the status every 5 s while it is open. Each link shows its recent
+	// problems and recoveries, and may post to the mask's Discord when it stops syncing and when it works again (#207).
 	// Pure helpers first (tested: app/js-test/fork/wanderer-sync.test.js), browser code at the bottom. Keep
 	// `const wandererSync` on the first line (test helper).
 
@@ -179,7 +180,80 @@ const wandererSync = {
 		}
 		if (link.lastError) { rows.push(["Problem", "<span class='ws-bad'>" + w.escape(link.lastError) + "</span>" + (link.lastErrorAt ? " <span class='ws-dim'>(" + w.escape(w.ago(link.lastErrorAt, now)) + ")</span>" : "")]); }
 		if (link.enabled && link.nextRunAt && (link.mode !== "live" || both)) { rows.push([push || (both && link.mode === "live") ? "Next full check" : "Next run", w.escape(w.ago(link.nextRunAt, now))]); }
+		rows.push(["Discord alerts", w.alertHtml(link, data.discord, now)]);
 		return rows;
+	},
+
+	/** The link's Discord alerts, in plain words (html): on and where to, or why they are off */
+	alertHtml: function(link, discord, now) {
+		const w = wandererSync;
+		if (!discord || !discord.ok) {
+			return "off <span class='ws-dim'>(" + (discord && discord.why === "mask" ? "this mask can't post to Discord: only corporation masks with a Tripwire admin can"
+				: "no Discord webhook is set up for this mask: add one in Mask Admin &gt; Discord") + ")</span>";
+		}
+		if (!link.alertDiscord) { return "off <span class='ws-dim'>(Change... to turn them on)</span>"; }
+		const hooks = discord.webhooks || [];
+		const hook = hooks.filter(function(h) { return h.id === link.alertWebhookID; })[0] || hooks[0];
+		let out = "on" + (hook ? ", to " + w.escape(hook.name) : "");
+		if (link.alertedAt) { out += " <span class='ws-bad'>(posted that it is failing " + w.escape(w.ago(link.alertedAt, now)) + "; a message follows when it works again)</span>"; }
+		else { out += " <span class='ws-dim'>(once after " + w.escape(discord.runs || 3) + " failed runs in a row over " + w.escape(discord.minutes || 5) + " min or more, and once when it works again)</span>"; }
+		return out;
+	},
+
+	/** Where a history row's problem came from: "Import", "Sending to Wanderer", "Live updates" */
+	sourceText: function(h) {
+		if (h.source === "live") { return "Live updates"; }
+		return h.dir === "send" ? "Sending to Wanderer" : "Import";
+	},
+
+	/** "x12, first 3 h ago, last 2 min ago" for a repeated problem, "2 min ago" for one */
+	whenText: function(h, now) {
+		const w = wandererSync;
+		if (!(h.repeats > 1)) { return w.ago(h.lastAt, now); }
+		return "x" + h.repeats + ", first " + w.ago(h.firstAt, now) + ", last " + w.ago(h.lastAt, now);
+	},
+
+	/** The link's recent problems and recoveries, newest first (html; "" when there are none) */
+	historyHtml: function(link, now) {
+		const w = wandererSync;
+		const list = (link && link.history) || [];
+		if (!list.length) { return ""; }
+		const rows = list.map(function(h) {
+			if (h.kind === "recovered") {
+				// (how long the problems lasted: from the first one it ends to the recovery)
+				const took = w.ago(h.firstAt, Date.parse(h.lastAt));
+				const after = / ago$/.test(took) ? ", after " + took.replace(/ ago$/, "") + " of problems" : "";
+				return "<tr class='ws-recovered'><td>" + w.escape(w.ago(h.lastAt, now)) + "</td><td>" + w.escape(h.source === "live" ? "Live updates" : "Sync")
+					+ "</td><td>" + w.escape((h.source === "live" ? "Connected again" : "Working again") + after) + "</td></tr>";
+			}
+			return "<tr><td>" + w.escape(w.whenText(h, now)) + "</td><td>" + w.escape(w.sourceText(h)) + "</td><td class='ws-bad'>" + w.escape(h.error) + "</td></tr>";
+		});
+		return "<div class='ws-history'><p class='ws-history-title'>Recent problems and recoveries <span class='ws-dim'>(newest first, the last " + list.length + ")</span></p>"
+			+ "<table class='ws-history-table'>" + rows.join("") + "</table></div>";
+	},
+
+	/** The usage action of a save for the Discord alerts: "alerts_on" / "alerts_off" for a new link with the tick, or a link
+	whose tick changed; null otherwise (no tick in the form: the mask has no Discord) */
+	alertAction: function(link, f) {
+		if (!f || typeof f.alertDiscord !== "boolean") { return null; }
+		if (link && !!link.alertDiscord === f.alertDiscord) { return null; }
+		return f.alertDiscord ? "alerts_on" : "alerts_off";
+	},
+
+	/** The Discord row of the link form: the tick (and the channel, with several webhooks), or why there is none */
+	alertFormHtml: function(data, link, k) {
+		const w = wandererSync;
+		const discord = data && data.discord;
+		if (!discord || !discord.ok) {
+			return "<tr><th>Discord</th><td><span class='ws-dim'>" + (discord && discord.why === "mask" ? "No alerts: only corporation masks (with a Tripwire admin) can post to Discord."
+				: "No alerts: set up a Discord webhook in Mask Admin &gt; Discord, then tick them here.") + "</span></td></tr>";
+		}
+		const hooks = discord.webhooks || [];
+		const pick = link && hooks.some(function(h) { return h.id === link.alertWebhookID; }) ? link.alertWebhookID : (hooks[0] ? hooks[0].id : 0);
+		return "<tr><th>Discord</th><td><label><input type='checkbox' class='ws-alert'" + (!link || link.alertDiscord ? " checked" : "") + "> Post when this map stops syncing, and when it works again</label>"
+			+ (hooks.length > 1 ? " <label for='ws-alert-hook-" + k + "' class='ws-dim'>to</label> <select id='ws-alert-hook-" + k + "' class='ws-alert-hook'>"
+				+ hooks.map(function(h) { return "<option value='" + w.escape(h.id) + "'" + (h.id === pick ? " selected" : "") + ">" + w.escape(h.name) + "</option>"; }).join("") + "</select>" : "")
+			+ "<br><span class='ws-dim'>Once after " + w.escape(discord.runs || 3) + " failed runs in a row over " + w.escape(discord.minutes || 5) + " min or more, never again for the same outage; no pings.</span></td></tr>";
 	},
 
 	/** Checks before sending (the server checks again); returns a message or "" */
@@ -218,6 +292,7 @@ const wandererSync = {
 			+ "</select> <span class='ws-dim ws-pull-only'><span class='ws-not-both'>when live updates aren't available</span><span class='ws-both-only'>a full check; Tripwire's changes go out within seconds</span></span><span class='ws-dim ws-push-only'>a full check; changes go out within seconds</span></td></tr>"
 			+ "<tr class='ws-pull-only'><th></th><td><label><input type='checkbox' class='ws-live'" + (!link || link.live ? " checked" : "") + "> Use live updates when available</label>"
 			+ " <span class='ws-dim'>(Wanderer's event stream: changes arrive in seconds)</span></td></tr>"
+			+ w.alertFormHtml(data, link, k)
 			+ "<tr><th></th><td><label><input type='checkbox' class='ws-enabled'" + (!link || link.enabled ? " checked" : "") + "> Keep "
 			+ "<span class='ws-pull-only ws-not-both'>this mask's map in step with Wanderer</span><span class='ws-both-only'>this mask's map and Wanderer in step</span><span class='ws-push-only'>the Wanderer map in step with this mask</span></label></td></tr>"
 			+ "</table>"
@@ -271,7 +346,8 @@ const wandererSync = {
 	statusHtml: function(data, link, now, systemName) {
 		const w = wandererSync;
 		const rows = w.statusRows(w.view(data, link), now, systemName);
-		return rows.length ? "<table class='ws-status-table'>" + rows.map(function(r) { return "<tr><th>" + w.escape(r[0]) + "</th><td>" + r[1] + "</td></tr>"; }).join("") + "</table>" : "";
+		return rows.length ? "<table class='ws-status-table'>" + rows.map(function(r) { return "<tr><th>" + w.escape(r[0]) + "</th><td>" + r[1] + "</td></tr>"; }).join("") + "</table>"
+			+ w.historyHtml(link, now) : "";
 	},
 
 	/** One linked map: heading, status, its buttons, and its form (hidden until Change) */
@@ -399,6 +475,11 @@ const wandererSync = {
 		const f = { baseUrl: $box.find(".ws-url").val(), mapSlug: $box.find(".ws-slug").val(), token: $box.find(".ws-token").val(), direction: wandererSync.direction($box.find(".ws-direction").val()),
 			intervalMin: parseInt($box.find(".ws-interval").val(), 10), live: $box.find(".ws-live").is(":checked"), enabled: $box.find(".ws-enabled").is(":checked") };
 		if (link) { f.linkID = link.linkID; }
+		// Discord alerts: only when the form offers them (the mask has Discord); else the link keeps what it has
+		if ($box.find(".ws-alert").length) {
+			f.alertDiscord = $box.find(".ws-alert").is(":checked");
+			f.alertWebhookID = parseInt($box.find(".ws-alert-hook").val(), 10) || 0;
+		}
 		return f;
 	},
 
@@ -457,6 +538,10 @@ const wandererSync = {
 					else if (f.direction === "both") { forkUsage.track("wandererSync", "connected_both"); }
 					else { forkUsage.track("wandererSync", "connected"); }
 					if (another) { forkUsage.track("wandererSync", "added_map"); }
+				}
+				const alertAction = w.alertAction(link, f);
+				if (alertAction && typeof forkUsage !== "undefined") {
+					if (alertAction === "alerts_on") { forkUsage.track("wandererSync", "alerts_on"); } else { forkUsage.track("wandererSync", "alerts_off"); }
 				}
 			});
 		});

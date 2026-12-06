@@ -257,6 +257,8 @@ function wanderer_push_mask(PDO $db, array $row, $reason = 'interval') {
         $db->prepare('UPDATE fork_wanderer_maps SET mapName = ?, lastRunAt = UTC_TIMESTAMP(), lastSuccessAt = UTC_TIMESTAMP(), lastError = ?, failures = 0,
                 lastCounts = ?, nextRunAt = ?, firstImportAt = COALESCE(firstImportAt, UTC_TIMESTAMP()), mode = \'push\' WHERE linkID = ?')
             ->execute([$p['mapName'], $p['problem'], json_encode($stored), wanderer_utc($next), $link]);
+        // the history: changes Wanderer refused, else a recovery (a hold is no problem: it is on purpose)
+        wanderer_history_succeeded($db, $link, !empty($p['problemIsError']) ? [['send', $p['problem']]] : []);
         return ['ok' => true, 'counts' => $counts, 'fingerprint' => $p['fingerprint']];
     } catch (Throwable $e) {
         wanderer_log(wanderer_link_label($row) . ': push failed: ' . $e->getMessage());
@@ -315,5 +317,6 @@ function wanderer_push_run(PDO $db, array $row, array $opts = []) {
         : ($counts['errors'] ? $counts['errors'] . ' change(s) could not be written; see the server log'
         : ($sigsHeld ? 'Wanderer did not list ' . $sigsHeld . ' of the signatures it had; not taking them as deleted yet (only once they stay missing for '
             . WANDERER_HOLD_RUNS . ' checks and ' . (WANDERER_HOLD_SECONDS / 60) . ' minutes)' : ''));
-    return ['ok' => true, 'counts' => $counts, 'fingerprint' => $fingerprint, 'mapName' => $name, 'problem' => $problem, 'held' => $held, 'unsent' => $unsent];
+    return ['ok' => true, 'counts' => $counts, 'fingerprint' => $fingerprint, 'mapName' => $name, 'problem' => $problem, 'held' => $held, 'unsent' => $unsent,
+        'problemIsError' => !$held && $counts['errors'] > 0];   // (the problem is changes not written, not a hold)
 }

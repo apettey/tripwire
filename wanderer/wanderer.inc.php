@@ -17,7 +17,9 @@
 //          other; Tripwire's wins where both changed the same field between two runs. Each half leaves out what the
 //          other side already has, so what one half writes doesn't come back as a change. Structures and system notes
 //          come from Wanderer only.
-// Shared: http.php (requests with the SSRF guard), public/wanderer.php (Mask Admin endpoint).
+// Shared: http.php (requests with the SSRF guard), public/wanderer.php (Mask Admin endpoint), history.php (each link's
+// last problems and recoveries, fork_wanderer_history, and the Discord alert when a link fails for a while and when it
+// works again: once per outage, per link alertDiscord / alertWebhookID, state in failingSince / alertedAt).
 //
 // Several links of one mask: each keeps its own mappings (fork_wanderer_objects / fork_wanderer_pushed, by linkID) and
 // status, and runs on its own schedule; runs of one mask take turns (the mask's lock), so two never write its chain at
@@ -59,6 +61,10 @@ const WANDERER_DDL = [
       `firstImportAt` datetime DEFAULT NULL,
       `homeSystemID` int NOT NULL DEFAULT 0,
       `unconnected` int NOT NULL DEFAULT 0,
+      `alertDiscord` tinyint(1) NOT NULL DEFAULT 1,
+      `alertWebhookID` int unsigned NOT NULL DEFAULT 0,
+      `failingSince` datetime DEFAULT NULL,
+      `alertedAt` datetime DEFAULT NULL,
       `createdBy` varchar(100) NOT NULL DEFAULT '',
       `updatedBy` varchar(100) NOT NULL DEFAULT '',
       `updatedAt` datetime NOT NULL,
@@ -97,6 +103,22 @@ const WANDERER_DDL = [
       `updatedAt` datetime NOT NULL,
       PRIMARY KEY (`linkID`, `kind`, `pushKey`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
+    // A link's problems and recoveries (wanderer/history.php), the newest WANDERER_HISTORY_KEEP per link: source 'run' (a
+    // sync run) or 'live' (the event stream); dir 'import' or 'send' ('' for a recovery); repeats of one problem are one
+    // row (repeats, firstAt, lastAt); a recovery's firstAt is when the problems it ends began. Times UTC.
+    "CREATE TABLE IF NOT EXISTS `fork_wanderer_history` (
+      `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+      `linkID` int unsigned NOT NULL,
+      `source` varchar(4) NOT NULL DEFAULT 'run',
+      `dir` varchar(6) NOT NULL DEFAULT '',
+      `kind` varchar(9) NOT NULL DEFAULT 'problem',
+      `error` varchar(255) NOT NULL DEFAULT '',
+      `repeats` int unsigned NOT NULL DEFAULT 1,
+      `firstAt` datetime NOT NULL,
+      `lastAt` datetime NOT NULL,
+      PRIMARY KEY (`id`),
+      KEY `linkID` (`linkID`, `id`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
 ];
 
 // Columns added after the first version (tables made by it get them here)
@@ -108,6 +130,12 @@ const WANDERER_COLUMNS = [
     ['fork_wanderer_maps', 'removeHeld', '`removeHeld` int DEFAULT NULL AFTER `failures`'],                    // a mask admin approved removing that many held objects
     ['fork_wanderer_pushed', 'missingSince', '`missingSince` datetime DEFAULT NULL AFTER `missing`'],     // when it was first missing (UTC)
     ['fork_wanderer_maps', 'direction', '`direction` varchar(4) NOT NULL DEFAULT \'pull\' AFTER `mapSlug`'],     // pull (Wanderer -> Tripwire), push (Tripwire -> Wanderer) or both
+    // Discord alerts (wanderer/history.php): on/off (on unless an admin unticked it), the webhook (0: the mask's first
+    // working one), when the failed runs in a row began, and when the outage's alert was queued (NULL: none yet)
+    ['fork_wanderer_maps', 'alertDiscord', '`alertDiscord` tinyint(1) NOT NULL DEFAULT 1 AFTER `unconnected`'],
+    ['fork_wanderer_maps', 'alertWebhookID', '`alertWebhookID` int unsigned NOT NULL DEFAULT 0 AFTER `alertDiscord`'],
+    ['fork_wanderer_maps', 'failingSince', '`failingSince` datetime DEFAULT NULL AFTER `alertWebhookID`'],
+    ['fork_wanderer_maps', 'alertedAt', '`alertedAt` datetime DEFAULT NULL AFTER `failingSince`'],
 ];
 
 const WANDERER_DIRECTIONS = ['pull', 'push', 'both'];
@@ -300,6 +328,8 @@ function wanderer_public_state(?array $row, $now = null) {
         'counts' => is_array($counts) ? $counts : null, 'nextRunAt' => $iso($row['nextRunAt']), 'requestedAt' => $iso($row['requestedAt']),
         'firstImportAt' => $iso($row['firstImportAt']), 'homeSystemID' => (int) $row['homeSystemID'], 'unconnected' => (int) $row['unconnected'],
         'updatedBy' => $row['updatedBy'], 'updatedAt' => $iso($row['updatedAt']),
+        'alertDiscord' => (bool) ($row['alertDiscord'] ?? 1), 'alertWebhookID' => (int) ($row['alertWebhookID'] ?? 0),
+        'failingSince' => $iso($row['failingSince'] ?? null), 'alertedAt' => $iso($row['alertedAt'] ?? null),
     ];
 }
 

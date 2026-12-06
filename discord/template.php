@@ -266,6 +266,7 @@ function discord_payload(array $ctx) {
     if ($kind === 'structureTimer') return discord_structure_timer_payload($ctx);   // discord/structure_timers.php
     if ($kind === 'chainHole' || $kind === 'homeStatic') return discord_chain_alerts_payload($ctx);   // discord/chain_alerts.php
     if ($kind === 'chainPaused' || $kind === 'chainResumed') return discord_chain_notice_payload($ctx);   // discord/chain_notice.php
+    if ($kind === 'wandererDown' || $kind === 'wandererUp') return discord_wanderer_payload($ctx);   // discord/wanderer_alert.php
     $values = [
         'pings' => $ctx['ping'] ?? '', 'mask' => $ctx['mask'] ?? '', 'system' => $ctx['system'] ?? '',
         'security' => isset($ctx['security']) ? discord_security_text($ctx['security']) : '', 'class' => $ctx['class'] ?? '',

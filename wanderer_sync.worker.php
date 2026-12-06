@@ -9,6 +9,8 @@
 //     least every 15 minutes;
 //   - otherwise (no stream, or while it is down) syncs every N minutes (the link's interval);
 //   - runs at once on "Sync now" (Mask Admin sets requestedAt; picked up within 2 s).
+// Every run's outcome goes to the link's history, and a link failing for a while to the mask's Discord (once per outage,
+// and once when it recovers: wanderer/history.php); so do the event stream's refusals and reconnects (history only).
 // A run reads /systems (with connections), /signatures and /structures and reconciles them (wanderer/sync.php). A
 // failing map backs off (up to 30 minutes) without holding up the others; streams are non-blocking (curl_multi).
 // With several containers on one database a MySQL named lock ('wanderer-sync') makes one of them the active worker.
@@ -247,6 +249,7 @@ function ws_run() {
                     $live[$m] = true;
                     $openedAt[$m] = time();   // the backoff starts over only once it stays up (WS_STREAM_STEADY)
                     ws_status($db, $m, 'live', 'Connected');
+                    wanderer_history_live($db, $m, null);   // (a recovery row when it was refused before)
                     ws_log(ws_label($rows[$m] ?? $pushRows[$m] ?? null, $m) . ": live updates connected");
                 } elseif ($h['type'] === 'event') {
                     $ev = $h['event'];
@@ -260,6 +263,8 @@ function ws_run() {
                         $ref = wanderer_sse_refusal($h['status'], $h['body']);
                         $sseRetry[$m] = time() + $ref['retry'];
                         ws_status($db, $m, 'polling', $ref['status']);
+                        // a refusal is a problem in the link's history; a map or server without live updates is not
+                        if (empty($ref['unavailable'])) wanderer_history_live($db, $m, $ref['status']);
                         ws_log(ws_label($rows[$m] ?? $pushRows[$m] ?? null, $m) . ": " . $ref['status'] . ' (HTTP ' . $h['status'] . ')');
                     } else {
                         if (!empty($h['opened']) && time() - ($openedAt[$m] ?? time()) >= WS_STREAM_STEADY) $sseFails[$m] = 0;
