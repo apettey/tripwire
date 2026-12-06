@@ -58,7 +58,8 @@ const wandererSync = {
 		}
 		if (wandererSync.isBoth(link)) {
 			if (!link.firstImportAt) { return "Waiting for the first sync"; }
-			return "Both ways: Tripwire's changes go out within seconds; Wanderer's come in " + (link.mode === "live" ? "live (SSE), full check every 15 min" : "every " + link.intervalMin + " min");
+			return "Both ways: changes go out within seconds and come in " + (link.mode === "live" ? "live (SSE)" : "every " + link.intervalMin + " min")
+				+ (link.mode === "live" ? ", full check every " + link.intervalMin + " min" : "");
 		}
 		if (!link.firstImportAt) { return "Waiting for the first import"; }
 		if (link.mode === "live") { return "Live (SSE), full check every 15 min"; }
@@ -174,7 +175,7 @@ const wandererSync = {
 				+ ". <button type='button' class='ws-remove-held' data-count='" + held.count + "'>Remove them now...</button>"]);
 		}
 		if (link.lastError) { rows.push(["Problem", "<span class='ws-bad'>" + w.escape(link.lastError) + "</span>" + (link.lastErrorAt ? " <span class='ws-dim'>(" + w.escape(w.ago(link.lastErrorAt, now)) + ")</span>" : "")]); }
-		if (link.enabled && link.nextRunAt && link.mode !== "live") { rows.push([push ? "Next full check" : "Next run", w.escape(w.ago(link.nextRunAt, now))]); }
+		if (link.enabled && link.nextRunAt && (link.mode !== "live" || both)) { rows.push([push || (both && link.mode === "live") ? "Next full check" : "Next run", w.escape(w.ago(link.nextRunAt, now))]); }
 		return rows;
 	},
 
@@ -207,7 +208,7 @@ const wandererSync = {
 			+ "<option value='pull'" + (push || both ? "" : " selected") + ">Wanderer -&gt; Tripwire (import the Wanderer map)</option>"
 			+ "<option value='push'" + (push ? " selected" : "") + ">Tripwire -&gt; Wanderer (send this mask's chain to Wanderer)</option>"
 			+ "<option value='both'" + (both ? " selected" : "") + ">Both ways (Tripwire wins when both change the same thing)</option>"
-			+ "</select> <span class='ws-dim'>changing it starts the link afresh</span></td></tr>"
+			+ "</select> <span class='ws-dim'>switching import between one way and the other it starts the link afreshlt;-between one way and the other it starts the link afreshgt; push starts the link afresh</span></td></tr>"
 			+ "<tr><th><label for='ws-interval'>Sync every</label></th><td><select id='ws-interval' class='ws-interval'>"
 			+ intervals.map(function(m) { return "<option value='" + m + "'" + (m === interval ? " selected" : "") + ">" + m + " min</option>"; }).join("")
 			+ "</select> <span class='ws-dim ws-pull-only'>when live updates aren't available<span class='ws-both-only'>; Tripwire's changes go out within seconds</span></span><span class='ws-dim ws-push-only'>a full check; changes go out within seconds</span></td></tr>"

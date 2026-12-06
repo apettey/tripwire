@@ -105,6 +105,16 @@ function pilotDeletes(PDO $db, $mask, $sid, $sys) {
     } catch (Throwable $e) { /* no audit log: told apart by the time Tripwire's clean-up would remove it */ }
     $db->prepare('DELETE FROM signatures WHERE maskID = ? AND signatureID = ? AND systemID = ?')->execute([$mask, $sid, $sys]);
 }
+/** A pilot's delete of a hole, as Tripwire records it (one wormhole delete, its signatures with it) */
+function pilotDeletesHole(PDO $db, $mask, $holeID) {
+    $h = q($db, 'SELECT initialID, secondaryID FROM wormholes WHERE id = ?', [$holeID])[0];
+    try {
+        $db->prepare("INSERT INTO fork_audit_log (maskID, at, characterID, characterName, entity, action, systemID, subject, detail) VALUES (?, UTC_TIMESTAMP(), 990201, 'Scout', 'wormhole', 'delete', ?, '', ?)")
+            ->execute([$mask, HOME, json_encode(['wh' => (int) $holeID])]);
+    } catch (Throwable $e) { /* no audit log */ }
+    $db->prepare('DELETE FROM wormholes WHERE id = ?')->execute([$holeID]);
+    $db->prepare('DELETE FROM signatures WHERE id IN (?, ?)')->execute([$h['initialID'], $h['secondaryID']]);
+}
 function both(PDO $db, $mask, $reason = 'interval') {
     // the worker's run, with "now" a bit later each time (the import keeps what went missing for a while)
     return wanderer_both_mask($db, linkRow($db, $mask), $reason);
@@ -149,6 +159,8 @@ try {
     check("Wanderer's own holes and signatures came in", [twSig($db, $mask, 'ghi789')['name'] ?? null, twSig($db, $mask, 'def456') !== null, twSig($db, $mask, 'low111') !== null],
         ['Unsecured Perimeter Information Center', true, true]);
     check("Tripwire's own rows untouched", $plain(array_values(array_filter(sigRows($db, $mask), function ($s) use ($own) { return in_array((int) $s['id'], array_map('intval', array_column($own, 'id')), true); }))), $plain($own));
+    $db->prepare('UPDATE signatures SET lifeLeft = NOW() + INTERVAL 10 MINUTE WHERE id IN (?, ?, ?)')->execute([$pqr, $stu, $site]);
+    $sentLife = q($db, 'SELECT id, lifeLeft FROM signatures WHERE id IN (?, ?, ?)', [$pqr, $stu, $site]);
     both($db, $mask);
     check('what Tripwire sent is not kept alive by Wanderer listing it (it expires in Tripwire, then leaves the map)', q($db, 'SELECT id, lifeLeft FROM signatures WHERE id IN (?, ?, ?)', [$pqr, $stu, $site]), $sentLife);
     $sent = (int) q($db, 'SELECT COUNT(*) n FROM fork_wanderer_objects WHERE maskID = ? AND origin = "created"', [$mask])[0]['n'];
@@ -213,6 +225,33 @@ try {
     $writes = [];
     both($db, $mask);
     check('and then quiet', $writes, []);
+    // the same for a hole both had (its two signatures are mapped by the import with the connection)
+    $db->prepare('UPDATE fork_wanderer_objects SET expiresAt = ? WHERE maskID = ? AND kind = "hole" AND wandererKey = ?')->execute([time() - 60, $mask, 'c0000000-0000-4000-8000-000000000001']);
+    $db->prepare('DELETE FROM wormholes WHERE id = ?')->execute([$h1]);
+    $db->prepare('DELETE FROM signatures WHERE maskID = ? AND signatureID IN ("abc123", "xyz789")')->execute([$mask]);
+    $writes = [];
+    both($db, $mask);
+    check('a hole both had, cleaned up in Tripwire: its signatures and connection stay on the map', [$writes, wsig($F, HOME, 'ABC-123') !== null, wsig($F, J2, 'XYZ-789') !== null, wconn($F, HOME, J2) !== null],
+        [[], true, true, true]);
+    check('and it is back in Tripwire with its signature IDs', [twSig($db, $mask, 'abc123') !== null, twSig($db, $mask, 'xyz789') !== null], [true, true]);
+    $h1 = (int) q($db, 'SELECT w.id FROM wormholes w JOIN signatures s ON s.id IN (w.initialID, w.secondaryID) WHERE w.maskID = ? AND s.signatureID = "abc123"', [$mask])[0]['id'];
+
+    // ---- a hole scanned in Tripwire whose far side isn't known yet: Tripwire learns it from Wanderer ----
+    $ins->execute(['qrs555', HOME, 'wormhole', null, $mask]); $qa = (int) $db->lastInsertId();
+    $ins->execute([null, null, 'wormhole', null, $mask]); $qb = (int) $db->lastInsertId();
+    $db->prepare('INSERT INTO wormholes (initialID, secondaryID, type, parent, life, mass, maskID) VALUES (?, ?, "D383", "initial", "stable", "stable", ?)')->execute([$qa, $qb, $mask]);
+    both($db, $mask, 'change');
+    both($db, $mask);
+    check('sent', wsig($F, HOME, 'QRS-555') !== null, true);
+    setW($F, 'QRS-555', ['linked_system_id' => 30002510]);
+    $F['connections'][] = ['id' => 'c0000000-0000-4000-8000-0000000000aa', 'solar_system_source' => HOME, 'solar_system_target' => 30002510, 'type' => 0, 'time_status' => 0, 'mass_status' => 0,
+        'ship_size_type' => 2, 'wormhole_type' => 'D383', 'inserted_at' => gmdate('Y-m-d\TH:i:s') . '.000000Z', 'updated_at' => gmdate('Y-m-d\TH:i:s') . '.000000Z'];
+    both($db, $mask, 'event');
+    both($db, $mask);
+    check('a Wanderer user jumped it: the far side comes in', (int) q($db, 'SELECT systemID FROM signatures WHERE id = ?', [$qb])[0]['systemID'], 30002510);
+    $writes = [];
+    both($db, $mask);
+    check('and then quiet', array_values(array_filter($writes, function ($x) { return strpos($x, 'DELETE') === 0; })), []);
 
     // ---- removals both ways ----
     // removed in Wanderer: gone from Tripwire, not sent back
@@ -228,6 +267,10 @@ try {
     check('removed in Tripwire: removed from Wanderer', [wsig($F, HOME, 'GHI-789'), wconn($F, J2, NEWJ), visible($F, NEWJ)], [null, null, false]);
     for ($i = 0; $i < 2; $i++) $r = both($db, $mask);
     check('and not brought back', [twSig($db, $mask, 'ghi789'), twSig($db, $mask, 'pqr111'), $r['counts']['created']], [null, null, 0]);
+    // a hole from Wanderer a pilot deleted in Tripwire (recorded as the wormhole's delete): removed from the map
+    pilotDeletesHole($db, $mask, (int) q($db, 'SELECT w.id FROM wormholes w JOIN signatures s ON s.id = w.initialID OR s.id = w.secondaryID WHERE w.maskID = ? AND s.signatureID = "mno345"', [$mask])[0]['id']);
+    both($db, $mask, 'change');
+    check('a pilot deleted a hole from Wanderer: removed from the map', wsig($F, HOME, 'MNO-345'), null);
     check('no problem shown', linkRow($db, $mask)['lastError'], '');
 
     // ---- the status keeps both halves ----

@@ -16,7 +16,8 @@ in Wanderer get one chain instead of two half chains. When both sides change the
 | ![before](before.png) | ![after](after.png) |
 
 Before: one direction at a time (here Tripwire -> Wanderer). After: "Both ways", with what came in ("Last changes",
-"On the Wanderer map") and what went out ("Sent to Wanderer", "From Tripwire"); what both sides had is "linked".
+"On the Wanderer map") and what went out ("Sent to Wanderer", "From Tripwire"): here a site renamed in Wanderer came in
+and two holes' mass changed in Tripwire went out.
 Taken on the dev stack against the fake Wanderer.
 
 ## Settings
@@ -40,9 +41,13 @@ No new tip: the existing Mask Admin > Wanderer tip leads to the same page, where
 - Both ways, what Wanderer lists is kept alive in Tripwire as for an import link, except what the push created:
   Tripwire's own holes expire as usual and the push then removes them (kept alive because Wanderer lists what Tripwire
   sent, they would never expire).
-- The push removes what it linked from Wanderer only when a pilot deleted it in Tripwire (audit log; without it, before
-  Tripwire's clean-up time): Tripwire's own clean-up of something Wanderer has (after an outage) leaves it on the map,
-  and the import brings it back (`wanderer_both_protect`).
+- The push removes what it linked from Wanderer only when a pilot deleted it in Tripwire (audit log, a signature's or
+  the hole's delete as Tripwire records it; without it, before Tripwire's clean-up time): Tripwire's own clean-up of
+  something Wanderer has (after an outage) leaves it on the map, also both signatures of a hole, and the import brings it
+  back (`wanderer_both_protect`). What the push created is never brought back by the import (the push removes it).
+- Linking a hole Tripwire has one side of still fills in what Tripwire doesn't know: the far side's system and a blank
+  signature ID (a pilot scans in Tripwire, a Wanderer user jumps it).
+- "Sync now" is cleared as soon as a both-ways run starts, also one that fails.
 - Switching between a one-way direction and both ways on the same map keeps the staying half's mappings (what an import
   link brought in stays the sync's: W marked, kept alive).
 - W marks only on what came from Wanderer.
@@ -55,8 +60,8 @@ No new tip: the existing Mask Admin > Wanderer tip leads to the same page, where
   / "From Tripwire", "linked" counts; usage action `connected_both` (feature catalog).
 - Tests: both-ways checks in `wanderer/tests/wanderer_model_test.php` and `wanderer_push_model_test.php`, the new
   `wanderer/tests/wanderer_both_sync_test.php` (dev database: first run, no echo either way, a tie, removals both ways,
-  Tripwire's clean-up vs a pilot's delete, what was sent not kept alive, an import link switched to both ways, W marks,
-  a refused token), mocha.
+  Tripwire's clean-up vs a pilot's delete (a site, a lone wormhole signature, a hole both had), what was sent not kept
+  alive, a far side learnt from Wanderer, an import link switched to both ways, W marks, a refused token), mocha.
 - Known limit: a pilot's edit made during a run (seconds), to a field Wanderer also changed, can lose to Wanderer's value.
 - Checked on the dev stack: switching the dev mask to "Both ways" linked the 6 objects both had without a write and
   brought in 9 from Wanderer; renaming a site in Wanderer came into Tripwire and setting a hole critical in Tripwire went

@@ -1012,7 +1012,7 @@ Mask Admin > Wanderer: address, map slug or id, the map's API token (Wanderer: m
 poll, "Use live updates when available", a direction and an on/off switch. Tripwire then keeps the mask's chain and the
 map in step, whether or not anyone has Tripwire open: **Wanderer -> Tripwire** (the default, "import"; nothing is ever
 written to Wanderer), **Tripwire -> Wanderer** ("push", below; nothing is imported) or **Both ways** ("both", below: the
-push, then the import, in one run). Changing the direction starts the link afresh. Fork-owned:
+push, then the import, in one run). Changing the direction starts the link afresh (to or from both ways it keeps what the half that stays knows). Fork-owned:
 `wanderer/` (`model.php` the pure snapshot -> objects -> plan, `apply.php` the writes, `http.php` requests and the SSRF
 guard, `sse.php` the event stream, `sync.php` one run, `refresh.inc.php` the browser marks, `push_model.php` / `push.php` the
 push, `both.php` a run both ways), `wanderer_sync.worker.php`
@@ -1090,7 +1090,7 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   the import no field Tripwire already has; either only moves its baseline ("rebase"), so a change that came in is not
   sent back and one that went out does not come back. What both sides already have when linked (a hole between the same
   systems, a signature with the same ID) is linked as it is on both sides, nothing written (a hole Tripwire has one side
-  of still gets the other). Removals go both ways, each with its own safety: deleted in Tripwire -> removed from the map
+  of still gets the other, and its far side's system and a blank signature ID are filled in). Removals go both ways, each with its own safety: deleted in Tripwire -> removed from the map
   by the push (what it sent; what it linked only when a pilot deleted it, told apart by the audit log, without it by
   the time Tripwire's clean-up would have removed it: Tripwire's clean-up of something Wanderer has, e.g. after
   Wanderer was down and nothing kept it alive, leaves it on the map and the import brings it back); deleted in Wanderer

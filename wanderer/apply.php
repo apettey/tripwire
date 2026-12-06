@@ -353,8 +353,9 @@ function wanderer_create_object(PDO $db, $maskID, $kind, array $obj) {
 }
 
 /**
- * Links an existing Tripwire object, filling in what it lacks ($write false, both ways: as it is, unless Tripwire has only
- * one side of a hole, which then gets the other). Returns ids, or null when it can't be taken over.
+ * Links an existing Tripwire object, filling in what it lacks ($write false, both ways: as it is, except a hole's far side
+ * Tripwire doesn't know yet (its system, a blank signature ID; Tripwire with only one side of a hole gets the other)).
+ * Returns ids, or null when it can't be taken over.
  */
 function wanderer_adopt_object(PDO $db, $maskID, $kind, array $obj, array $target, $write = true) {
     $st = $obj['state'];
@@ -374,12 +375,17 @@ function wanderer_adopt_object(PDO $db, $maskID, $kind, array $obj, array $targe
                 if ((int) $other->systemID >= 30000000 && (int) $other->systemID !== (int) $otherSystem) return null;   // leads elsewhere in Tripwire
                 $sideA = $target['side'] === 'a' ? $known : $other;
                 $sideB = $sideA === $known ? $other : $known;
-                if ((int) $other->systemID < 30000000) $other->systemID = (int) $otherSystem;
+                $farUnknown = (int) $other->systemID < 30000000;
+                if ($farUnknown) $other->systemID = (int) $otherSystem;
             } else {
                 $sideA = (int) $s1->systemID === (int) $obj['a'] ? $s1 : $s2;
                 $sideB = $sideA === $s1 ? $s2 : $s1;
             }
             if ($write) wanderer_write_hole($db, $w, $sideA, $sideB, $st, $all, true, null, $obj['statusFrom'] ?? null);
+            // linked as it is, except what Tripwire doesn't know yet: the far side's system and a blank signature ID
+            elseif (!empty($farUnknown) || (wanderer_blank_sig($sideA->signatureID) && $st['sigA'] !== null) || (wanderer_blank_sig($sideB->signatureID) && $st['sigB'] !== null)) {
+                wanderer_write_hole($db, $w, $sideA, $sideB, $st, ['sigA', 'sigB'], true, null, $obj['statusFrom'] ?? null);
+            }
             return [(int) $w->id, (int) $sideA->id, (int) $sideB->id];
         }
         $sig = wanderer_sig_fetch($db, $target['sig']);

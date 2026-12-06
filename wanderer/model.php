@@ -561,7 +561,9 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
             if (!$exists($row)) {
                 // gone from Tripwire: removed by Tripwire's own clean-up (a Wanderer outage) -> back, quietly, through the
                 // same search as a new object (pilots may have mapped it again meanwhile); removed by a user -> left gone
-                if (!wanderer_cleaned_up($row, $obj, $tw, $now)) {
+                // (both ways, what the push created is Tripwire's own: gone from Tripwire, it is the push's to remove from
+                // Wanderer, never brought back by the import; $opts['sent']: the Wanderer ids it created)
+                if (!wanderer_cleaned_up($row, $obj, $tw, $now) || isset($opts['sent'][$obj['key']])) {
                     $actions[] = ['op' => 'dismiss', 'kind' => $kind, 'key' => $obj['key'], 'row' => $row, 'obj' => $obj];
                     continue;
                 }

@@ -184,8 +184,8 @@ describe('wanderer-sync (Mask Admin > Wanderer)', () => {
 			assert.strictEqual(wandererSync.direction('both'), 'both');
 			assert.strictEqual(wandererSync.direction('push'), 'push');
 			assert.strictEqual(wandererSync.direction('anything'), 'pull');
-			assert.strictEqual(wandererSync.modeText(bothLink(), true), "Both ways: Tripwire's changes go out within seconds; Wanderer's come in every 2 min");
-			assert.strictEqual(wandererSync.modeText(bothLink({ mode: 'live' }), true), "Both ways: Tripwire's changes go out within seconds; Wanderer's come in live (SSE), full check every 15 min");
+			assert.strictEqual(wandererSync.modeText(bothLink(), true), 'Both ways: changes go out within seconds and come in every 2 min');
+			assert.strictEqual(wandererSync.modeText(bothLink({ mode: 'live' }), true), 'Both ways: changes go out within seconds and come in live (SSE), full check every 2 min', 'the full check runs at the interval');
 			assert.strictEqual(wandererSync.modeText(bothLink({ firstImportAt: null }), true), 'Waiting for the first sync');
 			assert.strictEqual(wandererSync.modeText(bothLink({ enabled: false }), true), 'Paused');
 		});
@@ -198,6 +198,7 @@ describe('wanderer-sync (Mask Admin > Wanderer)', () => {
 			assert.strictEqual(row(rows, 'From Tripwire'), '3 holes between known systems, 5 signatures');
 			assert.strictEqual(row(rows, 'On the Wanderer map'), '6 systems, 3 wormhole connections', 'the import rows stay');
 			assert.strictEqual(row(rows, 'Next run'), 'in a few seconds');
+			assert.strictEqual(row(rowsOf({ link: bothLink({ mode: 'live' }), serverEnabled: true }), 'Next full check'), 'in a few seconds', 'shown also when live');
 			const both = rowsOf({ link: bothLink({ counts: Object.assign({}, bothLink().counts, { created: 1, lastChange: { created: 1 } }) }), serverEnabled: true });
 			assert.strictEqual(row(both, 'Last sync'), '3 min ago: in 1 created, 0 updated; out 2 created, 4 linked, 1 updated');
 			const quiet = rowsOf({ link: bothLink({ counts: Object.assign({}, bothLink().counts, { push: { holes: 0, signatures: 0, lastChange: null } }) }), serverEnabled: true });

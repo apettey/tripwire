@@ -30,6 +30,7 @@ function wanderer_both_protect(PDO $db, array $row, array $desired, array $mappi
     $mask = (string) $row['maskID'];
     $imported = null;
     $deleted = null;
+    $holeOf = null;   // "system:sig" of a side of a hole the import knows => that import mapping
     $out = [];
     foreach ($mapping as $mk => $m) {
         if ($m['kind'] === 'sys' || $m['origin'] === 'created' || $m['dismissed']) continue;
@@ -43,9 +44,26 @@ function wanderer_both_protect(PDO $db, array $row, array $desired, array $mappi
         }
         $wid = (string) ($there['id'] ?: $m['wid']);
         $im = $m['kind'] === 'conn' ? ($imported['hole:' . $wid] ?? null) : ($imported['sig:' . $wid] ?? $imported['whsig:' . $wid] ?? null);
+        if (!$im && $m['kind'] === 'sig') {
+            // a side of a hole: the import maps it with its connection (the systems from Wanderer's connection)
+            if ($holeOf === null) {
+                $holeOf = [];
+                $pairOf = [];
+                foreach ($w['conns'] as $pair => $c) $pairOf[(string) $c['id']] = explode(':', $pair);
+                foreach ($imported as $ir) {
+                    if ($ir['kind'] !== 'hole' || !isset($pairOf[$ir['key']])) continue;
+                    foreach (['sigA', 'sigB'] as $s) {
+                        $code = strtolower((string) ($ir['state'][$s] ?? ''));
+                        if ($code !== '') foreach ($pairOf[$ir['key']] as $sys) $holeOf[$sys . ':' . $code] = $ir;
+                    }
+                }
+            }
+            $im = $holeOf[strtolower($m['key'])] ?? null;
+        }
         if (!$im) continue;   // only the push knows it: removed as usual
         if ($deleted !== null) {
-            $byPilot = $m['kind'] === 'sig' ? isset($deleted['sig'][strtolower($m['key'])])
+            // (Tripwire records deleting a wormhole signature as the wormhole's delete)
+            $byPilot = $im['kind'] === 'sig' ? isset($deleted['sig'][strtolower($m['key'])])
                 : isset($deleted['wh'][(int) ($im['ids'][0] ?? 0)]);
         } else {
             $byPilot = $im['expiresAt'] === null || $im['expiresAt'] > time();
@@ -70,9 +88,13 @@ function wanderer_both_mask(PDO $db, array $row, $reason = 'interval') {
         if (!$fresh || !(int) $fresh['enabled'] || $fresh['baseUrl'] !== $row['baseUrl'] || $fresh['mapSlug'] !== $row['mapSlug'] || wanderer_direction($fresh) !== 'both') {
             return ['ok' => false, 'error' => 'the link changed', 'busy' => true];
         }
+        // "Sync now" is done once a run really starts (also when it fails or throws: it then waits for its backoff)
+        if ($fresh['requestedAt'] !== null) {
+            $db->prepare('UPDATE fork_wanderer_maps SET requestedAt = NULL WHERE maskID = ?')->execute([$mask]);
+            $fresh['requestedAt'] = null;
+        }
         $p = wanderer_push_run($db, $fresh, ['both' => true]);
         if (!$p['ok']) {
-            if ($fresh['requestedAt'] !== null) $db->prepare('UPDATE fork_wanderer_maps SET requestedAt = NULL WHERE maskID = ?')->execute([$mask]);
             return wanderer_record_failure($db, $fresh, $p['status'], 'Sending to Wanderer: ' . $p['error']) + ['fingerprint' => $p['fingerprint']];
         }
         // the import (the lock is the same one, taken again: MySQL named locks count per connection)

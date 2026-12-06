@@ -205,6 +205,11 @@ $bothAdopt = array_values(array_filter(wanderer_plan($m, [], $tw, ['both' => tru
 check('both ways: adopts link without writing', array_map(function ($a) { return [$a['kind'], !empty($a['link'])]; }, $bothAdopt),
     array_map(function ($a) { return [$a['kind'], $a['kind'] !== 'structure']; }, $bothAdopt));
 check('both ways: there is something to adopt', count($bothAdopt) >= 2, true);
+// Tripwire's clean-up removed a signature: brought back, unless the push created it (Tripwire's own: the push removes it)
+$gone = $tw2; unset($gone['sigs'][$mapping['sig:' . $skey]['ids'][0]]);
+$expired = $mapping; $expired['sig:' . $skey]['expiresAt'] = time() - 60;
+check('cleaned up: brought back', $opsOf(wanderer_plan($m, $expired, $gone, ['both' => true])), ['create:sig:' . $skey]);
+check('unless the push created it: left to the push', $opsOf(wanderer_plan($m, $expired, $gone, ['both' => true, 'sent' => [$skey => true]])), ['dismiss:sig:' . $skey]);
 check('one way: adopts fill in', array_values(array_filter(wanderer_plan($m, [], $tw), function ($a) { return !empty($a['link']); })), []);
 
 $mappingMissed = $mapping;
