@@ -5,8 +5,14 @@
 //   POST   systems                {systems: [{solar_system_id}], connections: [...]}: systems put on the map; a connection is
 //                                 found by its two systems either way round and updated (mass_status, time_status,
 //                                 ship_size_type, type, locked; wormhole_type only when created), else created
-//   POST   signatures             upsert by eve_id in the system (the system goes on the map); answers {data: signature}
-//   PUT    signatures/<id>        the fields given
+//   POST   signatures             upsert by eve_id in the system (the system goes on the map); answers {data: signature}.
+//                                 Like Wanderer's (SignaturesImpl.parse_signatures), the upsert sets name, description,
+//                                 temporary_name, type and custom_info to what was sent, empty when left out;
+//                                 linked_system_id only when sent
+//   PUT    signatures/<id>        the fields given over the stored ones, but temporary_name only when given (Wanderer's
+//                                 update_signature doesn't carry it over)
+//   DELETE signatures/<id>        also removes the signature its linked system has back to this one (a hole's other
+//                                 side), as Wanderer does; an id that isn't there answers 422 (Wanderer: unexpected_error)
 //   DELETE signatures/<id>, connections/<id>, connections?solar_system_source=&solar_system_target=, systems/<solar system id>
 // Returns [HTTP status, answer]; $now: ISO time; $event: fn($type, $payload) (the mock announces changes on its stream).
 
@@ -68,6 +74,7 @@ function wm_write(array &$s, $method, $sub, array $query, ?array $body, ?callabl
         $fields = array_diff_key($body, ['solar_system_id' => 1, 'id' => 1]);
         foreach ($s['signatures'] as &$sig) {
             if ($sig['deleted'] || (int) $sig['solar_system_id'] !== $sys || $sig['eve_id'] !== $eve) continue;
+            foreach (['name', 'description', 'temporary_name', 'type', 'custom_info'] as $k) if (!array_key_exists($k, $fields)) $fields[$k] = null;
             $sig = array_merge($sig, $fields, ['updated_at' => $now]);
             $event('signatures_updated', ['solar_system_id' => $sys]);
             return [201, ['data' => $sig]];
@@ -84,7 +91,7 @@ function wm_write(array &$s, $method, $sub, array $query, ?array $body, ?callabl
         foreach ($s['signatures'] as &$sig) {
             if ($sig['id'] !== $m[1] || $sig['deleted']) continue;
             if ($method === 'PUT') {
-                $sig = array_merge($sig, array_diff_key($body, ['id' => 1, 'solar_system_id' => 1, 'eve_id' => 1]), ['updated_at' => $now]);
+                $sig = array_merge($sig, ['temporary_name' => null], array_diff_key($body, ['id' => 1, 'solar_system_id' => 1, 'eve_id' => 1]), ['updated_at' => $now]);
                 $event('signatures_updated', ['solar_system_id' => $sig['solar_system_id']]);
                 return [200, ['data' => $sig]];
             }
@@ -92,10 +99,16 @@ function wm_write(array &$s, $method, $sub, array $query, ?array $body, ?callabl
                 $sig['deleted'] = true;
                 $sig['updated_at'] = $now;
                 $event('signature_removed', ['solar_system_id' => $sig['solar_system_id'], 'eve_id' => $sig['eve_id']]);
+                $from = (int) $sig['solar_system_id'];
+                $to = (int) ($sig['linked_system_id'] ?? 0);
+                unset($sig);
+                if ($to) $s['signatures'] = array_values(array_filter($s['signatures'], function ($o) use ($from, $to) {
+                    return $o['deleted'] || (int) $o['solar_system_id'] !== $to || (int) ($o['linked_system_id'] ?? 0) !== $from;
+                }));
                 return [204, null];
             }
         }
-        return [404, ['error' => 'not_found']];
+        return $method === 'DELETE' ? [422, ['error' => 'unexpected_error']] : [404, ['error' => 'not_found']];
     }
     if ($method === 'DELETE' && preg_match('~^connections(?:/([A-Za-z0-9-]+))?$~', $sub, $m)) {
         foreach ($s['connections'] as $i => $c) {

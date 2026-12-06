@@ -155,7 +155,7 @@ function wanderer_push_apply(PDO $db, $maskID, $base, $slug, $token, array $acti
             $bump('adopted', $a['kind']);
         } else {
             // a system the push adds keeps its origin when it was the push's before (written again)
-            wanderer_push_save($db, $maskID, $a['kind'], $a['key'], ['origin' => $row['origin'] ?? 'created', 'seen' => 0, 'attempts' => (int) ($row['attempts'] ?? 0) + 1,
+            wanderer_push_save($db, $maskID, $a['kind'], $a['key'], ['origin' => $row['origin'] ?? 'created', 'seen' => 0, 'attempts' => min(250, (int) ($row['attempts'] ?? 0) + 1),
                 'missing' => 0, 'state' => $a['obj']['state']]);
             if (!$row) $bump('created', $a['kind']);
         }
@@ -169,9 +169,9 @@ function wanderer_push_apply(PDO $db, $maskID, $base, $slug, $token, array $acti
         $row = $a['row'] ?? null;
         $wid = (string) ($a['wid'] ?? '');
         if ($a['op'] === 'update' && $wid !== '') {
-            $r = wanderer_request('PUT', $base, $path . '/signatures/' . rawurlencode($wid), $token, wanderer_push_sig_body($a['obj'], $a['fields']));
+            $r = wanderer_request('PUT', $base, $path . '/signatures/' . rawurlencode($wid), $token, wanderer_push_sig_body($a['obj'], $a['fields'], $a['have'] ?? []));
         } else {
-            $r = wanderer_request('POST', $base, $path . '/signatures', $token, wanderer_push_sig_body($a['obj']));
+            $r = wanderer_request('POST', $base, $path . '/signatures', $token, wanderer_push_sig_body($a['obj'], null, $a['have'] ?? []));
         }
         if ($r['error'] !== null) { $fail($a, $r); if ($counts['fatal']) return $counts; continue; }
         $got = (string) ($r['json']['data']['id'] ?? '');
@@ -183,7 +183,7 @@ function wanderer_push_apply(PDO $db, $maskID, $base, $slug, $token, array $acti
             wanderer_push_save($db, $maskID, 'sig', $a['key'], ['origin' => 'adopted', 'seen' => 1, 'state' => $a['obj']['state'], 'wandererID' => $wid]);
             $bump('adopted', 'sig');
         } else {
-            wanderer_push_save($db, $maskID, 'sig', $a['key'], ['origin' => $row['origin'] ?? 'created', 'seen' => 0, 'attempts' => (int) ($row['attempts'] ?? 0) + 1,
+            wanderer_push_save($db, $maskID, 'sig', $a['key'], ['origin' => $row['origin'] ?? 'created', 'seen' => 0, 'attempts' => min(250, (int) ($row['attempts'] ?? 0) + 1),
                 'missing' => 0, 'state' => $a['obj']['state'], 'wandererID' => $wid]);
             if (!$row) $bump('created', 'sig');
         }
@@ -205,6 +205,9 @@ function wanderer_push_apply(PDO $db, $maskID, $base, $slug, $token, array $acti
         }
         $writes++;
         $r = wanderer_request('DELETE', $base, $path . $target, $token);
+        // a hole's two signatures: removing one makes Wanderer remove its back-linked partner too, whose own removal then
+        // answers 422 (not 404). Left in the mapping: the next snapshot shows whether it is gone (forgotten) or not (again)
+        if ($r['error'] !== null && $a['kind'] === 'sig' && (int) $r['status'] === 422) continue;
         if ($r['error'] !== null && (int) $r['status'] !== 404) { $fail($a, $r); if ($counts['fatal']) return $counts; continue; }
         wanderer_push_forget($db, $maskID, $a['kind'], $a['key']);
         $bump('removed', $a['kind']);
@@ -245,6 +248,7 @@ function wanderer_push_mask(PDO $db, array $row, $reason = 'interval') {
         $w = wanderer_push_index($snap['systems'], $snap['signatures']);
         $actions = wanderer_push_plan($desired, wanderer_push_mapping($db, $mask), $w);
         $held = $actions && $actions[0]['op'] === 'hold';
+        $sigsHeld = $actions && $actions[0]['op'] === 'holdsigs' ? (int) $actions[0]['key'] : 0;
         $counts = $held ? ['created' => 0, 'adopted' => 0, 'updated' => 0, 'removed' => 0, 'dismissed' => 0, 'errors' => 0, 'pending' => 0, 'byKind' => [], 'fatal' => null]
             : wanderer_push_apply($db, $mask, $row['baseUrl'], $row['mapSlug'], $token, $actions);
         if ($counts['fatal']) {
@@ -261,7 +265,8 @@ function wanderer_push_mask(PDO $db, array $row, $reason = 'interval') {
         $stored = $counts;
         $stored['lastChange'] = wanderer_last_change($counts, json_decode((string) ($row['lastCounts'] ?? ''), true));
         $error = $held ? 'Wanderer returned no systems; not changing anything (if the map really is empty, disconnect and link it again)'
-            : ($counts['errors'] ? $counts['errors'] . ' change(s) could not be written; see the server log' : '');
+            : ($counts['errors'] ? $counts['errors'] . ' change(s) could not be written; see the server log'
+            : ($sigsHeld ? 'Wanderer did not list ' . $sigsHeld . ' of the signatures it had; not taking them as deleted this time' : ''));
         // pending writes (over the per-run cap) are planned again at once; else the next full check after the interval
         $next = time() + ($counts['pending'] ? WANDERER_PUSH_GAP : 60 * (int) $row['intervalMin']);
         $db->prepare('UPDATE fork_wanderer_maps SET mapName = ?, lastRunAt = UTC_TIMESTAMP(), lastSuccessAt = UTC_TIMESTAMP(), lastError = ?, failures = 0,

@@ -117,6 +117,9 @@ try {
     check('the import leaves a push link alone', wanderer_sync_mask($db, linkRow($db, $mask))['busy'] ?? false, true);
 
     // ---- first push ----
+    // a Wanderer user's own temporary name and a type Tripwire doesn't know survive the adopt (Wanderer's upsert would empty them)
+    foreach ($F['signatures'] as &$s) if ($s['eve_id'] === 'ABC-123' && (int) $s['solar_system_id'] === HOME) $s['temporary_name'] = 'Their name';
+    unset($s);
     $r = wanderer_push_mask($db, linkRow($db, $mask), 'requested');
     check('first push ok', $r['ok'], true);
     $c = $r['counts'];
@@ -134,6 +137,7 @@ try {
     check('the site', [wsig($F, HOME, 'MNO-777')['group'], wsig($F, HOME, 'MNO-777')['name']], ['Data Site', 'Unsecured Frontier Enclave Relay']);
     check('a hole to a class: its destination', wsig($F, HOME, 'JKL-333')['custom_info'], '{"destType":"c3"}');
     check('the chain label of an adopted signature', wsig($F, HOME, 'ABC-123')['description'], 'A');
+    check("an adopted signature keeps the Wanderer user's temporary name", wsig($F, HOME, 'ABC-123')['temporary_name'], 'Their name');
     check("Wanderer's own signatures stay", [wsig($F, HOME, 'GHI-789') !== null, wsig($F, HOME, 'AAA-001') !== null], [true, true]);
     check('Tripwire rows untouched', q($db, 'SELECT id, signatureID, systemID, type, name, modifiedTime FROM signatures WHERE maskID = ? ORDER BY id', [$mask]), $before);
     check('nothing imported', (int) q($db, 'SELECT COUNT(*) n FROM fork_wanderer_objects WHERE maskID = ?', [$mask])[0]['n'], 0);
@@ -155,14 +159,14 @@ try {
     check('the change is one write', [$r['counts']['updated'], $writes], [1, ['POST systems']]);
     check('mass critical on the map', wconn($F, J2, NEWJ)['mass_status'], 2);
     check("Wanderer's edit of a field Tripwire didn't change stays", wsig($F, HOME, 'MNO-777')['name'], 'Renamed in Wanderer');
-    foreach ($F['signatures'] as &$s) if ($s['eve_id'] === 'MNO-777') $s['group'] = 'Relic Site';
+    foreach ($F['signatures'] as &$s) if ($s['eve_id'] === 'MNO-777') { $s['group'] = 'Relic Site'; $s['temporary_name'] = 'T-site'; }
     unset($s);
     $db->prepare('UPDATE signatures SET name = ? WHERE id = ?')->execute(['Central Guristas Survey Site', $site]);
     $writes = [];
     wanderer_push_mask($db, linkRow($db, $mask), 'change');
     check('until Tripwire changes it: then only that field, by the signature id', [$writes, wsig($F, HOME, 'MNO-777')['name']],
         [['PUT signatures/' . wsig($F, HOME, 'MNO-777')['id']], 'Central Guristas Survey Site']);
-    check('and an edit made in Wanderer to another field of it stays', wsig($F, HOME, 'MNO-777')['group'], 'Relic Site');
+    check('and an edit made in Wanderer to another field of it stays', [wsig($F, HOME, 'MNO-777')['group'], wsig($F, HOME, 'MNO-777')['temporary_name']], ['Relic Site', 'T-site']);
 
     // ---- deleted in Wanderer: left deleted while Tripwire keeps it ----
     foreach ($F['signatures'] as &$s) if ($s['eve_id'] === 'MNO-777') $s['deleted'] = true;
@@ -179,13 +183,17 @@ try {
     // ---- the J2 -> NEWJ hole collapses in Tripwire: removed from Wanderer, with the system the push added ----
     $db->prepare('DELETE FROM wormholes WHERE id = ?')->execute([$h2]);
     $db->prepare('DELETE FROM signatures WHERE id IN (?, ?)')->execute([$pqr, $stu]);
+    $pqrID = wsig($F, J2, 'PQR-111')['id'];
+    $stuID = wsig($F, NEWJ, 'STU-222')['id'];
     $writes = [];
     $r = wanderer_push_mask($db, linkRow($db, $mask), 'change');
-    check('removed: both signatures, the connection, the system', [$r['counts']['removed'], $writes],
-        [4, ['DELETE signatures/' . array_values(array_filter($F['signatures'], function ($s) { return $s['eve_id'] === 'PQR-111'; }))[0]['id'],
-            'DELETE signatures/' . array_values(array_filter($F['signatures'], function ($s) { return $s['eve_id'] === 'STU-222'; }))[0]['id'],
+    // (removing one side of a hole makes Wanderer remove the other side too; its own removal then answers 422: not an error)
+    check('removed: both signatures, the connection, the system', [$r['counts']['removed'], $r['counts']['errors'], linkRow($db, $mask)['lastError'], $writes],
+        [3, 0, '', ['DELETE signatures/' . $pqrID, 'DELETE signatures/' . $stuID,
             'DELETE connections/' . $conn['id'], 'DELETE systems/' . NEWJ]]);
     check('gone from the map', [wconn($F, J2, NEWJ), visible($F, NEWJ), wsig($F, J2, 'PQR-111')], [null, false, null]);
+    wanderer_push_mask($db, linkRow($db, $mask), 'interval');
+    check('the other side is forgotten by the next run', (int) q($db, 'SELECT COUNT(*) n FROM fork_wanderer_pushed WHERE maskID = ? AND pushKey LIKE ?', [$mask, NEWJ . ':%'])[0]['n'], 0);
     check('the adopted hole and the home system stay', [wconn($F, HOME, J2) !== null, visible($F, HOME), visible($F, J2)], [true, true, true]);
 
     // ---- Wanderer refuses: the run fails and backs off; nothing is lost ----

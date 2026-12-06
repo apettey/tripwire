@@ -100,7 +100,10 @@ $w = wanderer_push_index($snapSystems, $snapSigs);
 check('index: visible systems, marked by status / lock / names', $w['systems'], [HOME => ['marked' => true], J2 => ['marked' => false], JITA => ['marked' => false]]);
 check('index: wormhole connections by pair, either way round', $w['conns'], [HOME . ':' . J2 => ['id' => 'c-1', 'source' => J2, 'target' => HOME]]);
 check('index: links of any type count for a system', [$w['links'][JITA], $w['links'][HOME]], [1, 1]);
-check('index: signatures by system and ID, not deleted ones', $w['sigs'], [HOME . ':abc123' => ['id' => 's-1']]);
+check('index: signatures by system and ID, not deleted ones', $w['sigs'], [HOME . ':abc123' => ['id' => 's-1', 'have' => []]]);
+check('index: gates kept apart', $w['others'], [JITA . ':30000144' => true]);
+$lab = wanderer_push_index(['data' => ['systems' => [['solar_system_id' => J2, 'labels' => '{"customLabel":"","labels":["la"]}'], ['solar_system_id' => J3, 'labels' => '{"customLabel":"","labels":[]}']]]], ['data' => []]);
+check('index: a label marks a system, an empty label list does not', [$lab['systems'][J2]['marked'], $lab['systems'][J3]['marked']], [true, false]);
 
 // ---- Plan ----
 $empty = ['systems' => [], 'conns' => [], 'links' => [], 'sigs' => []];
@@ -190,6 +193,53 @@ check('a dismissed one is never removed from Wanderer', in_array('delete sig ' .
 // A Wanderer answer without systems while the push keeps things: a broken answer, nothing happens
 check('no systems in the answer: hold', ops(wanderer_push_plan($d3, $map, $empty)), ['hold map empty']);
 check('no systems and nothing pushed yet: a first push', wanderer_push_plan($d, [], $empty)[0]['op'], 'create');
+
+// ---- Review round 1 ----
+// A hole whose far side isn't filled in yet (NULL) is unknown, not null-sec
+$blank = [1 => sigRow(1, 'abc123', HOME), 2 => sigRow(2, '???', null)];
+$db1 = wanderer_push_desired($blank, [1 => ['id' => 1, 'initialID' => 1, 'secondaryID' => 2, 'type' => 'N062', 'parent' => 'initial', 'life' => 'stable', 'mass' => 'stable']], $types, $now);
+check('a blank far side: no destination', [$db1['sigs'][HOME . ':abc123']['state']['custom_info'], $db1['sigs'][HOME . ':abc123']['state']['linked_system_id'], $db1['conns']], [null, null, []]);
+$ns = [1 => sigRow(1, 'abc123', HOME), 2 => sigRow(2, '???', 0)];
+check('a far side set to Null-Sec (class 0) still says so', wanderer_push_desired($ns, [1 => ['id' => 1, 'initialID' => 1, 'secondaryID' => 2, 'type' => 'N062', 'parent' => 'initial', 'life' => 'stable', 'mass' => 'stable']], $types, $now)['sigs'][HOME . ':abc123']['state']['custom_info'], '{"destType":"ns"}');
+
+// Adopting a signature Wanderer has: Wanderer's own values where Tripwire has none (Wanderer's upsert would empty them)
+$haveW = $w; $haveW['sigs'][HOME . ':jkl222'] = ['id' => 's-j', 'have' => ['type' => 'C247', 'description' => 'theirs', 'temporary_name' => 'T1', 'name' => 'Unstable Wormhole']];
+$adoptJ = array_values(array_filter(wanderer_push_plan($d, [], $haveW), function ($a) { return $a['key'] === HOME . ':jkl222'; }))[0];
+check('adopt keeps what Tripwire has and Wanderer\'s own values for the rest', wanderer_push_sig_body($adoptJ['obj'], null, $adoptJ['have']),
+    ['solar_system_id' => HOME, 'eve_id' => 'JKL-222', 'kind' => 'Cosmic Signature', 'group' => 'Wormhole', 'name' => 'Unstable Wormhole', 'type' => 'D845', 'description' => 'theirs', 'custom_info' => '{"destType":"c3"}', 'temporary_name' => 'T1']);
+check('an update sends temporary_name back (Wanderer\'s update would drop it)', wanderer_push_sig_body($d['sigs'][HOME . ':mno333'], ['name'], ['temporary_name' => 'T1']), ['name' => 'Unsecured Perimeter Amplifier', 'temporary_name' => 'T1']);
+
+// A Wanderer user removes a system the push added: its connection and signatures go with it; the system isn't added back
+$noJ3 = $full; unset($noJ3['systems'][J3], $noJ3['conns'][J2 . ':' . J3], $noJ3['sigs'][J3 . ':ghi111'], $noJ3['links'][J3]);
+check('a removed system is not added back while its objects are missing', ops(wanderer_push_plan($d, $map, $noJ3)), ['miss conn ' . J2 . ':' . J3, 'miss sig ' . J3 . ':ghi111']);
+$dis2 = $map; foreach (['conn:' . J2 . ':' . J3, 'sig:' . J3 . ':ghi111'] as $k) $dis2[$k]['dismissed'] = true;
+check('nor once they are left alone', wanderer_push_plan($d, $dis2, $noJ3), []);
+check('a system whose pushed objects were deleted (dismissed) stays on the map', in_array('delete sys ' . J3, ops(wanderer_push_plan($d, $dis2, $full)), true), false);
+
+// Wanderer lists no signatures (its answer on its own errors) or far fewer at once: not taken as deletions
+$noSigs = $full; $noSigs['sigs'] = [];
+check('no signatures in the answer: held, nothing missed', ops(wanderer_push_plan($d, $map, $noSigs)), ['holdsigs map 8']);
+check('and no signature or system removed or forgotten either (the connection goes)', ops(wanderer_push_plan($d3, $map, $noSigs)), ['holdsigs map 8', 'delete conn ' . J2 . ':' . J3]);
+$half = $full; foreach (array_slice(array_keys($half['sigs']), 0, 5) as $k) unset($half['sigs'][$k]);
+check('most of them missing at once: held', ops(wanderer_push_plan($d, $map, $half))[0], 'holdsigs map 5');
+$one = $full; unset($one['sigs'][HOME . ':mno333']);
+check('one missing: counted as usual', ops(wanderer_push_plan($d, $map, $one)), ['miss sig ' . HOME . ':mno333']);
+
+// A system with signatures Wanderer users added stays when the push no longer needs it
+$theirs = $full; $theirs['sigs'][J3 . ':zzz999'] = ['id' => 's-z', 'have' => []];
+check('a system with others\' signatures stays', in_array('delete sys ' . J3, ops(wanderer_push_plan($d3, $map, $theirs)), true), false);
+
+// A system Wanderer never takes is not asked for again after every attempt
+$noJ3sys = $full; unset($noJ3sys['systems'][J3]);
+$tried = $map; $tried['sys:' . J3]['seen'] = false; $tried['sys:' . J3]['attempts'] = WANDERER_PUSH_ATTEMPTS;
+check('a system never taken: not added again', in_array('create sys ' . J3, ops(wanderer_push_plan($d, $tried, $noJ3sys)), true), false);
+$tried['sys:' . J3]['attempts'] = 1;
+check('before that: added again', in_array('create sys ' . J3, ops(wanderer_push_plan($d, $tried, $noJ3sys)), true), true);
+
+// A gate Wanderer users have between the same two systems: left as it is, not made a wormhole
+$gate = $empty; $gate['others'] = [HOME . ':' . J2 => true]; $gate['systems'] = [HOME => ['marked' => false], J2 => ['marked' => false]];
+$gp = ops(wanderer_push_plan($d, [], $gate));
+check('a gate on the pair: no connection written', [in_array('create conn ' . HOME . ':' . J2, $gp, true), in_array('adopt sys ' . HOME, $gp, true)], [false, true]);
 
 echo ($failures ? "FAILED $failures of $count" : "OK: $count checks") . "\n";
 exit($failures ? 1 : 0);

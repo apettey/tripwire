@@ -1070,11 +1070,15 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   only on create); signatures -> signatures (ID `ABC-123`, group, name; a hole's sides: type, leads-to system, the chain
   label as description); the systems they need. Not pushed: system notes, structures, Tripwire's own markers. It adopts
   what Wanderer already has (a connection between the same systems, a signature with the same ID in the same system)
-  instead of duplicating, and removes only what it wrote or adopted once Tripwire no longer has it (a system only if the
-  push put it there, nobody marked it and no other connection uses it). Something deleted by a Wanderer user stays
-  deleted after two snapshots without it ("left alone" in the status). Edits in Wanderer to fields Tripwire didn't
-  change stay. At most 120 writes a run (the rest go in the next run, 10 s later). A snapshot without systems changes
-  nothing. Disconnect leaves everything on the Wanderer map ("Remove what the sync created" is refused for a push link).
+  instead of duplicating (an adopt sends Wanderer's own values for the fields Tripwire doesn't know, and every write
+  sends a signature's temporary name back, since Wanderer's upsert would empty them), and removes only what it wrote or
+  adopted once Tripwire no longer has it (a system only if the push put it there, nobody marked or labelled it, and no
+  other connection or signature uses it). A gate or jump bridge between the same two systems is left as it is.
+  Something deleted by a Wanderer user stays deleted after two snapshots without it ("left alone" in the status); the
+  systems it stood on are neither added back nor removed meanwhile. Edits in Wanderer to fields Tripwire didn't change
+  stay. At most 120 writes a run (the rest go in the next run, 10 s later). A snapshot without systems changes nothing;
+  one without signatures (or with most pushed ones missing at once, which is how Wanderer answers its own errors) takes
+  none of them as deleted that run. Disconnect leaves everything on the Wanderer map ("Remove what the sync created" is refused for a push link).
   The mock (`docker/dev/wanderer-writes.inc.php`) takes the same writes; tests: `php wanderer/tests/wanderer_push_model_test.php`
   (pure) and `php wanderer/tests/wanderer_push_sync_test.php` (dev database).
 - **Disconnect.** "Keep the imported data" (default) leaves everything as ordinary Tripwire data; "Remove what the sync

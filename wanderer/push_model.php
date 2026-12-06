@@ -28,6 +28,11 @@ const WANDERER_PUSH_SIZE_DUMMY = ['SML' => 0, 'MED' => 1, 'LRG' => 2, 'XLG' => 4
 const WANDERER_PUSH_EOL_1H = 3600;           // a critical hole with less than this left is "< 1 h" (time_status 1), else "< 4 h" (2)
 const WANDERER_PUSH_MISSING_RUNS = 2;        // a pushed object Wanderer no longer has is left alone after this many snapshots
 const WANDERER_PUSH_ATTEMPTS = 5;            // a create Wanderer never shows is given up after this many runs
+const WANDERER_PUSH_MISSING_SHARE = 0.5;     // more than this share of the pushed signatures gone at once (and at least
+const WANDERER_PUSH_MISSING_MIN = 3;         // this many): taken as a broken answer (Wanderer lists [] on its own errors)
+// A signature's fields Wanderer replaces with nothing when a write leaves them out (its upsert sets every field it
+// parses): an adopt sends Wanderer's own value where Tripwire has none, and every write sends temporary_name back
+const WANDERER_PUSH_KEEP = ['name', 'description', 'type', 'group', 'custom_info', 'temporary_name', 'linked_system_id'];
 
 /** A system Wanderer can hold (k-space, w-space, Pochven); Tripwire's generic far sides (class indexes) are not */
 function wanderer_push_real_system($id) {
@@ -92,8 +97,9 @@ function wanderer_push_desired(array $sigs, array $holes, array $holeTypes, $now
         $sb = $sigs[(int) $h['secondaryID']] ?? null;
         if (!$sa || !$sb) continue;
         $inHole[(int) $sa['id']] = $inHole[(int) $sb['id']] = true;
-        $a = (int) $sa['systemID'];
-        $b = (int) $sb['systemID'];
+        // a side whose system isn't filled in yet is NULL in Tripwire: not known (0 would be the class index of null-sec)
+        $a = $sa['systemID'] === null || $sa['systemID'] === '' ? null : (int) $sa['systemID'];
+        $b = $sb['systemID'] === null || $sb['systemID'] === '' ? null : (int) $sb['systemID'];
         $real = wanderer_push_real_type($h['type']);
         $parent = in_array($h['parent'], ['initial', 'secondary'], true) ? $h['parent'] : null;
         if (wanderer_push_real_system($a) && wanderer_push_real_system($b) && $a !== $b) {
@@ -120,7 +126,7 @@ function wanderer_push_desired(array $sigs, array $holes, array $holeTypes, $now
             $type = null;
             if ($real !== null && $parent !== null) $type = $parent === $side ? $real : 'K162';
             $info = null;
-            if (!wanderer_push_real_system($other) && ($dest = wanderer_push_dest($other)) !== null) {
+            if ($other !== null && !wanderer_push_real_system($other) && ($dest = wanderer_push_dest($other)) !== null) {
                 $info = json_encode([$type === 'K162' ? 'k162Type' : 'destType' => $dest]);
             }
             $name = wanderer_clip($s['name'] ?? '', 100);
@@ -160,12 +166,13 @@ function wanderer_push_desired(array $sigs, array $holes, array $holeTypes, $now
 /**
  * The Wanderer map as the push needs it, from the snapshot ($systems: answer of /systems, $signatures: answer of
  * /signatures). Returns ['systems' => [id => ['marked' => bool (a Wanderer user marked it: locked, status, tag, name,
- * description)]], 'conns' => ["low:high" => ['id', 'source', 'target']] (wormhole connections), 'links' => [system id =>
- * number of connections of any type], 'sigs' => ["system:abc123" => ['id']]].
+ * labels, description)]], 'conns' => ["low:high" => ['id', 'source', 'target']] (wormhole connections), 'others' =>
+ * ["low:high" => true] (gates, jump bridges: other connection types), 'links' => [system id => number of connections of
+ * any type], 'sigs' => ["system:abc123" => ['id', 'have' => the fields as Wanderer has them now]]].
  */
 function wanderer_push_index(array $systems, array $signatures) {
     $data = wanderer_data($systems);
-    $out = ['systems' => [], 'conns' => [], 'links' => [], 'sigs' => []];
+    $out = ['systems' => [], 'conns' => [], 'others' => [], 'links' => [], 'sigs' => []];
     foreach ((isset($data['systems']) && is_array($data['systems']) ? $data['systems'] : []) as $s) {
         if (!is_array($s)) continue;
         $id = (int) ($s['solar_system_id'] ?? 0);
@@ -173,7 +180,7 @@ function wanderer_push_index(array $systems, array $signatures) {
         $custom = trim((string) ($s['custom_name'] ?? ''));
         $marked = !empty($s['locked']) || (int) ($s['status'] ?? 0) !== 0 || trim((string) ($s['tag'] ?? '')) !== ''
             || ($custom !== '' && $custom !== (string) ($s['original_name'] ?? '')) || trim((string) ($s['temporary_name'] ?? '')) !== ''
-            || trim((string) ($s['description'] ?? '')) !== '';
+            || trim((string) ($s['description'] ?? '')) !== '' || wanderer_labels($s['labels'] ?? '') !== [];
         $out['systems'][$id] = ['marked' => $marked];
     }
     foreach ((isset($data['connections']) && is_array($data['connections']) ? $data['connections'] : []) as $c) {
@@ -183,7 +190,7 @@ function wanderer_push_index(array $systems, array $signatures) {
         if (!$a || !$b || $a === $b) continue;
         $out['links'][$a] = ($out['links'][$a] ?? 0) + 1;
         $out['links'][$b] = ($out['links'][$b] ?? 0) + 1;
-        if ((int) ($c['type'] ?? 0) !== WANDERER_CONN_WORMHOLE) continue;
+        if ((int) ($c['type'] ?? 0) !== WANDERER_CONN_WORMHOLE) { $out['others'][min($a, $b) . ':' . max($a, $b)] = true; continue; }
         $out['conns'][min($a, $b) . ':' . max($a, $b)] = ['id' => (string) ($c['id'] ?? ''), 'source' => $a, 'target' => $b];
     }
     foreach (wanderer_data($signatures) as $s) {
@@ -191,7 +198,9 @@ function wanderer_push_index(array $systems, array $signatures) {
         $sys = (int) ($s['solar_system_id'] ?? 0);
         $sid = wanderer_sig_id($s['eve_id'] ?? '');
         if ($sid === null || !$sys) continue;
-        $out['sigs'][$sys . ':' . $sid] = ['id' => (string) ($s['id'] ?? '')];
+        $have = [];
+        foreach (WANDERER_PUSH_KEEP as $k) if (isset($s[$k]) && (is_string($s[$k]) || is_int($s[$k])) && $s[$k] !== '') $have[$k] = $s[$k];
+        $out['sigs'][$sys . ':' . $sid] = ['id' => (string) ($s['id'] ?? ''), 'have' => $have];
     }
     return $out;
 }
@@ -204,7 +213,8 @@ function wanderer_push_index(array $systems, array $signatures) {
  *    'row' (mapping), 'fields' (update: the changed state fields), 'wid' (the Wanderer id, where known)]
  * create / adopt write the whole state (adopt: Wanderer had it already); update writes the changed fields; seen / miss /
  * dismiss / forget only change the mapping; delete removes it from Wanderer. A snapshot without systems while the push
- * keeps something is taken as a broken answer: then nothing is removed, dismissed or created ('hold').
+ * keeps something is taken as a broken answer: then nothing is removed, dismissed or created ('hold'). Many pushed
+ * signatures missing at once likewise: they are left as they are this run ('holdsigs', first; the rest goes ahead).
  */
 function wanderer_push_plan(array $desired, array $mapping, array $w) {
     if (!$w['systems'] && array_filter($mapping, function ($r) { return $r['seen'] && !$r['dismissed']; })) {
@@ -213,19 +223,40 @@ function wanderer_push_plan(array $desired, array $mapping, array $w) {
     $actions = [];
     $deleting = [];   // system id => connections of it this run removes from Wanderer
     $needed = [];     // systems the kept connections and signatures stand on
+    $holding = [];    // systems of objects missing from this snapshot: neither added nor removed until it is clear why
+    // Many pushed signatures missing at once (or all of them) is taken as a broken answer, not as Wanderer users'
+    // deletions: they are neither counted missing nor forgotten this run
+    $seenSigs = $missingSigs = 0;
+    foreach ($mapping as $r) {
+        if ($r['kind'] !== 'sig' || !$r['seen'] || $r['dismissed']) continue;
+        $seenSigs++;
+        if (!isset($w['sigs'][$r['key']])) $missingSigs++;
+    }
+    $sigsHeld = $missingSigs > 0 && (!$w['sigs'] || ($missingSigs >= WANDERER_PUSH_MISSING_MIN && $missingSigs > WANDERER_PUSH_MISSING_SHARE * $seenSigs));
+    if ($sigsHeld) $actions[] = ['op' => 'holdsigs', 'kind' => 'map', 'key' => (string) $missingSigs];
     foreach (['conns' => 'conn', 'sigs' => 'sig'] as $list => $kind) {
         foreach ($desired[$list] as $key => $obj) {
             $mk = $kind . ':' . $key;
             $row = $mapping[$mk] ?? null;
+            // a gate or jump bridge Wanderer users put between the same systems: left as it is (an upsert would make it a wormhole)
+            if ($kind === 'conn' && isset($w['others'][$key]) && !isset($w['conns'][$key])) {
+                $needed[$obj['source']] = $needed[$obj['target']] = true;
+                continue;
+            }
             $there = $w[$list][$key] ?? null;
             $wid = $there['id'] ?? ($row['wid'] ?? '');
             $stand = function () use ($kind, $obj, &$needed) {
                 if ($kind === 'conn') { $needed[$obj['source']] = true; $needed[$obj['target']] = true; }
                 else $needed[$obj['systemID']] = true;
             };
-            if ($row && $row['dismissed']) continue;   // deleted in Wanderer by someone: left so while Tripwire keeps it
+            if ($row && $row['dismissed']) {
+                // deleted in Wanderer by someone: left so while Tripwire keeps it (its systems neither added nor removed)
+                if ($kind === 'conn') $holding[$obj['source']] = $holding[$obj['target']] = true;
+                else $holding[$obj['systemID']] = true;
+                continue;
+            }
             if (!$row) {
-                $actions[] = ['op' => $there ? 'adopt' : 'create', 'kind' => $kind, 'key' => $key, 'obj' => $obj, 'wid' => $wid];
+                $actions[] = ['op' => $there ? 'adopt' : 'create', 'kind' => $kind, 'key' => $key, 'obj' => $obj, 'wid' => $wid, 'have' => $there['have'] ?? []];
                 $stand();
                 continue;
             }
@@ -237,10 +268,13 @@ function wanderer_push_plan(array $desired, array $mapping, array $w) {
                     $stand();
                     continue;
                 }
-                // it was on the map and is gone: a Wanderer user (or Wanderer's clean-up) removed it
+                // it was on the map and is gone: a Wanderer user (or Wanderer's clean-up) removed it. Its systems are
+                // neither added back (the user may have removed the system) nor removed meanwhile
+                if ($kind === 'conn') $holding[$obj['source']] = $holding[$obj['target']] = true;
+                else $holding[$obj['systemID']] = true;
+                if ($kind === 'sig' && $sigsHeld) continue;
                 $op = (int) $row['missing'] + 1 >= WANDERER_PUSH_MISSING_RUNS ? 'dismiss' : 'miss';
                 $actions[] = ['op' => $op, 'kind' => $kind, 'key' => $key, 'row' => $row, 'obj' => $obj];
-                if ($op === 'miss') $stand();
                 continue;
             }
             $stand();
@@ -248,7 +282,7 @@ function wanderer_push_plan(array $desired, array $mapping, array $w) {
                 $actions[] = ['op' => 'seen', 'kind' => $kind, 'key' => $key, 'row' => $row, 'wid' => $wid];
             }
             $fields = wanderer_changed($row['state'], $obj['state']);
-            if ($fields) $actions[] = ['op' => 'update', 'kind' => $kind, 'key' => $key, 'obj' => $obj, 'row' => $row, 'fields' => $fields, 'wid' => $wid];
+            if ($fields) $actions[] = ['op' => 'update', 'kind' => $kind, 'key' => $key, 'obj' => $obj, 'row' => $row, 'fields' => $fields, 'wid' => $wid, 'have' => $there['have'] ?? []];
         }
     }
 
@@ -258,26 +292,34 @@ function wanderer_push_plan(array $desired, array $mapping, array $w) {
         $list = $row['kind'] === 'conn' ? 'conns' : 'sigs';
         if (isset($desired[$list][$row['key']])) continue;
         $there = $w[$list][$row['key']] ?? null;
+        if (!$there && $row['kind'] === 'sig' && $sigsHeld && !$row['dismissed']) continue;   // (removed next time, if still there)
         if ($row['dismissed'] || !$there) { $actions[] = ['op' => 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row]; continue; }
         $actions[] = ['op' => 'delete', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row, 'wid' => $there['id'] ?: $row['wid']];
         if ($row['kind'] === 'conn') foreach (explode(':', $row['key']) as $s) $deleting[(int) $s] = ($deleting[(int) $s] ?? 0) + 1;
     }
 
     // Systems: the needed ones on the map (added when missing); one the push added and no longer needs leaves the map
-    // once nothing else there uses (connections) or marks it (locked, status, tag, names, description)
+    // once nothing else there uses (connections, signatures the push didn't write) or marks it (locked, status, tag,
+    // names, labels, description)
+    $userSigs = [];
+    foreach ($w['sigs'] as $k => $_) if (!isset($mapping['sig:' . $k])) { $sys = (int) explode(':', $k)[0]; $userSigs[$sys] = ($userSigs[$sys] ?? 0) + 1; }
     foreach (array_keys($needed) as $id) {
         $row = $mapping['sys:' . $id] ?? null;
         $there = isset($w['systems'][$id]);
+        // added but never on the map after every attempt (Wanderer won't take it): not asked again
+        if (!$there && $row && !$row['seen'] && (int) $row['attempts'] >= WANDERER_PUSH_ATTEMPTS) continue;
+        if (!$there && isset($holding[$id])) continue;
         if (!$there) $actions[] = ['op' => 'create', 'kind' => 'sys', 'key' => (string) $id, 'obj' => ['key' => (string) $id, 'state' => []], 'row' => $row];
         elseif (!$row) $actions[] = ['op' => 'adopt', 'kind' => 'sys', 'key' => (string) $id, 'obj' => ['key' => (string) $id, 'state' => []]];
         elseif (!$row['seen']) $actions[] = ['op' => 'seen', 'kind' => 'sys', 'key' => (string) $id, 'row' => $row, 'wid' => ''];
     }
     foreach ($mapping as $mk => $row) {
-        if ($row['kind'] !== 'sys' || isset($needed[(int) $row['key']])) continue;
+        if ($row['kind'] !== 'sys' || isset($needed[(int) $row['key']]) || isset($holding[(int) $row['key']])) continue;
         $id = (int) $row['key'];
         $there = $w['systems'][$id] ?? null;
         $links = ($w['links'][$id] ?? 0) - ($deleting[$id] ?? 0);
-        if ($there && $row['origin'] === 'created' && !$there['marked'] && $links <= 0) {
+        if ($there && $sigsHeld) continue;   // its signatures aren't known this time: decided next run
+        if ($there && $row['origin'] === 'created' && !$there['marked'] && $links <= 0 && empty($userSigs[$id])) {
             $actions[] = ['op' => 'delete', 'kind' => 'sys', 'key' => $row['key'], 'row' => $row, 'wid' => (string) $id];
         } else {
             $actions[] = ['op' => 'forget', 'kind' => 'sys', 'key' => $row['key'], 'row' => $row];
@@ -306,14 +348,20 @@ function wanderer_push_conn_body(array $obj, ?array $fields = null) {
     return $body;
 }
 
-/** The JSON a signature is written with: all known fields (create / adopt), or the changed ones (update, $fields) */
-function wanderer_push_sig_body(array $obj, ?array $fields = null) {
+/**
+ * The JSON a signature is written with: all known fields (create / adopt), or the changed ones (update, $fields). $have:
+ * the fields as Wanderer has them now (wanderer_push_index): Wanderer's upsert empties a field a write leaves out, so an
+ * adopt sends Wanderer's own value where Tripwire knows none, and temporary_name (which Tripwire never has) goes back as is.
+ */
+function wanderer_push_sig_body(array $obj, ?array $fields = null, array $have = []) {
     $body = $fields === null ? ['solar_system_id' => (int) $obj['systemID']] : [];
     foreach ($obj['state'] as $k => $v) {
         if ($fields !== null && !in_array($k, $fields, true)) continue;
+        if ($fields === null && ($v === null || $v === '') && isset($have[$k])) { $body[$k] = $have[$k]; continue; }
         // a field Tripwire no longer knows is cleared on update; on create it is left out
         if ($v === null) { if ($fields !== null) $body[$k] = $k === 'linked_system_id' ? null : ''; continue; }
         $body[$k] = $v;
     }
+    if (isset($have['temporary_name'])) $body['temporary_name'] = $have['temporary_name'];
     return $body;
 }
