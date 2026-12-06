@@ -12,7 +12,8 @@
 //
 //				GET  ?mode=get                 -> {links: [... each with its history (wanderer/history.php)], maxLinks,
 //				                                  csrf, intervals, defaults, serverEnabled, discord (the mask's Discord for
-//				                                  the alerts: {ok, why, webhooks: [{id, name}], canChange})}
+//				                                  the alerts: {ok, why, webhooks: [{id, name}] (corporation Tripwire
+//				                                  admins only), canChange, runs, minutes})}
 //				POST JSON {mode, ...}          -> save {linkID? (none: a new link), baseUrl, mapSlug, token?, direction,
 //				                                  intervalMin, enabled, live, alertDiscord?, alertWebhookID? (0: the
 //				                                  mask's first webhook that works; both only from the corporation's
