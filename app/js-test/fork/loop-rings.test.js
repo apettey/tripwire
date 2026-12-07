@@ -182,6 +182,16 @@ describe('Loop rings in the tree layouts', () => {
 		const src = require('fs').readFileSync(require('path').join(__dirname, '../../js/fork/chain-map-renderer-graph.js'), 'utf8');
 		assert.ok(src.indexOf('function holeSides') < 0 && src.indexOf('loopRings.holeSides') > 0, 'the Graph layout uses the same signatures');
 	});
+	it('rings on change nothing on a chain without loops, holes named on the far side and tags included', () => {
+		const region = "<span class='home-region-tag home-region-other' data-tooltip='x'>R09<span class='home-region-sr'>, x</span></span>";
+		const c = chainOf([[1, null, '31000001'], [2, 1, '31000002', '~K162', ['eol', 'eol-chain']], [4, 1, '31000004', '~K162'],
+			[3, 2, '31000003', 'B', ['eol-chain']], [5, 4, '31000005', '~K162']], { 2: ['eol', 'eol-chain'], 3: ['eol-chain'] }, { 2: 'HA', 4: 'HD', 5: 'DE' });
+		c.map.rows.forEach(r => { r.c[0].f = r.c[0].f.replace(/<h4 class='nodeSystem'>(J\d+)<\/h4>/, "<h4 class='nodeSystem'><a href='.?system=$1'>$1</a>" + region + "</h4>"); });
+		const p = prep(c);
+		assert.deepStrictEqual(p.map.rows.map(r => [r.c[0].v, r.c[1].v, r.c[0].f]), c.map.rows.map(r => [r.c[0].v, r.c[1].v, r.c[0].f]));
+		assert.deepStrictEqual(p.lines, c.lines);
+		assert.strictEqual(p.extras.length, 0);
+	});
 	it('a drawn loop raises the tip trigger', () => {
 		const emitted = [];
 		global.forkHints = { emit: (name, data) => emitted.push(name) };

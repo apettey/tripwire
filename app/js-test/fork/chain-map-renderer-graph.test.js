@@ -129,10 +129,10 @@ describe('Graph chain layout', () => {
 			assert.strictEqual(g.byId[3].name, 'AB', 'named in 31000011 (towards A\'s system), but its only hole: shown by that name');
 			assert.strictEqual(g.byId[3].homeParent.id, 2, 'still shown: hangs from the system it has a hole to');
 			assert.deepStrictEqual(g.byId[2].alsoNames, [], 'its tree hole');
-			assert.ok(chainGraph.nodeMarkup(g.byId[3], { sigNameLocation: 'ref' }).indexOf(">AB</a></h4>") > 0, 'the node shows the hole name with its signature link');
+			assert.strictEqual(chainGraph.nodeMarkup(g.byId[3], { sigNameLocation: 'ref' }), g.byId[3].markup, 'drawn over its own row: its markup as chain.nodes() made it');
 		});
 		it('the node\'s data-inSigid is the hole\'s signature in the parent system, whichever way the hole is named', () => {
-			// H -> C named only in C ("HOME"): C hangs from H against the name; its return signature is the one in C
+			// H -> C named only in C ("HOME"): C hangs from H against the name, over its own row (ids as the row has them)
 			const c = chainOf([[1, null, '31000001'], [2, 1, '31000002', '~K162']], null, { 2: 'HOME' });
 			const g = layout(c);
 			const m = chainGraph.nodeMarkup(g.byId[2], {});
@@ -140,22 +140,46 @@ describe('Graph chain layout', () => {
 			assert.strictEqual(chainGraph.sigIn(g.byId[2].homeEdge, 1).id, 3002);
 			assert.strictEqual(chainGraph.sigIn(g.byId[2].homeEdge, 2).id, 5002);
 		});
-		it('a node hung from a hole against its row follows Settings > Chain Map (node reference, name location)', () => {
-			const c = chainOf([[1, null, '31000001'], [2, 1, '31000002', '~K162']], null, { 2: 'HOME' });
+		it('a node re-hung over a hole whose row describes its parent is edited in place, following Settings > Chain Map', () => {
+			// H -> N named only in N ("HN"); H -> P named P; a loop row puts P's system under N over a hole named only in P
+			// ("PN"). From H the names lead H -> P -> N: N hangs from P over that hole, whose row describes P's system.
+			const c = chainOf([[1, null, '31000001'], [2, 1, '31000002', '~K162'], [3, 1, '31000003', 'P'], [4, 2, '31000003', '~K162', ['loop']]],
+				null, { 2: 'HN', 4: 'PN' });
 			const sides = c.holeSides;
-			c.holeSides = id => sides(id).map((s, i) => Object.assign({}, s, { signatureID: i ? 'XYZ-789' : 'ABC-123', type: i ? 'K162' : 'H296' }));
-			c.map.rows[1].c[0].f = c.map.rows[1].c[0].f.replace("<h4 class='nodeSystem'>J31000002</h4>", "<h4 class='nodeSystem'><a href='.?system=J100820'>J100820</a></h4>");
-			const n = layout(c).byId[2];
-			const type = o => chainGraph.lineOf(chainGraph.nodeMarkup(n, o), 'nodeType').replace(/<[^>]*>/g, '');
-			const system = o => chainGraph.lineOf(chainGraph.nodeMarkup(n, o), 'nodeSystem');
-			assert.strictEqual(type({}), 'H296', 'by type (the signature in H\'s system)');
-			assert.strictEqual(system({}), "<a href='.?system=J100820'>HOME</a>", 'the name in the system line');
-			assert.strictEqual(type({ 'node-reference': 'id' }), 'ABC');
-			assert.strictEqual(type({ 'node-reference': 'id', sigNameLocation: 'ref' }), 'HOME');
-			assert.strictEqual(type({ sigNameLocation: 'ref_prefix' }), 'HOME - H296');
-			assert.strictEqual(system({ sigNameLocation: 'name_prefix' }), "<a href='.?system=J100820'>HOME - J100820</a>");
-			assert.strictEqual(system({ sigNameLocation: 'ref' }), "<a href='.?system=J100820'>J100820</a>");
-			assert.ok(chainGraph.nodeMarkup(n, {}).indexOf('signature: 3002') > 0, 'links the signature in H\'s system');
+			c.holeSides = id => sides(id).map((s, i) => Object.assign({}, s, { signatureID: i ? 'XYZ-789' : 'ABC-123', type: i ? 'C247' : 'K162' }));
+			const region = "<span class='home-region-tag home-region-other' data-tooltip='x'>R09<span class='home-region-sr'>, x</span></span>";
+			const broken = " <span class='broken-hole-tag' title='t'>&#10007; <a href='#' class='broken-hole-restore' data-wormhole='1002'>Restore</a></span>";
+			c.map.rows[1].c[0].f = c.map.rows[1].c[0].f
+				.replace("class='node ", "class='node broken-hole-far ")
+				.replace("<h4 class='nodeSystem'>J31000002</h4>", "<h4 class='nodeSystem'><a href='.?system=J100820'>J100820</a>" + region + "</h4>")
+				.replace(/<h4 class='nodeType'>[\s\S]*?<\/h4>/, "<h4 class='nodeType'><a href='#' onclick='sigDialog.openSignatureDialog({data: { signature: 3002, mode: \"update\" }}); return false;'>K162</a>" + broken + "</h4>");
+			const g = layout(c);
+			const n = g.byId[2];
+			assert.deepStrictEqual([n.homeParent.id, n.homeEdge.id], [3, 4]);
+			const m = o => chainGraph.nodeMarkup(n, o);
+			const type = o => chainGraph.lineOf(m(o), 'nodeType').replace(/<[^>]*>/g, '');
+			const system = o => chainGraph.lineOf(m(o), 'nodeSystem');
+			assert.strictEqual(type({}), 'C247', 'by type (the signature in P\'s system)');
+			assert.strictEqual(system({}), "<a href='.?system=J100820'>PN</a>" + region, 'the name inside the system link; the region tag stays');
+			assert.strictEqual(type({ 'node-reference': 'id' }), 'XYZ');
+			assert.strictEqual(type({ 'node-reference': 'id', sigNameLocation: 'ref' }), 'PN');
+			assert.strictEqual(type({ sigNameLocation: 'ref_prefix' }), 'PN - C247');
+			assert.strictEqual(system({ sigNameLocation: 'name_prefix' }), "<a href='.?system=J100820'>PN - J100820</a>" + region);
+			assert.strictEqual(system({ sigNameLocation: 'ref' }), "<a href='.?system=J100820'>J100820</a>" + region);
+			assert.ok(m({}).indexOf("data-sigid='1004' data-inSigid='5004'") > 0, 'the hole it hangs from, its signature in P\'s system');
+			assert.ok(m({}).indexOf('signature: 5004') > 0 && m({}).indexOf('signature: 3002') < 0, 'the type link opens that signature');
+			assert.ok(m({}).indexOf('broken-hole') < 0, 'the broken tag and dimming of its own row\'s hole do not stay on it: ' + m({}));
+			const home = chainGraph.nodeMarkup(g.byId[1], {});
+			assert.ok(/<span class='nodeAlsoHole' data-sigid='1002'[^>]*>.*Restore<\/a><\/span><\/span><\/h4>/.test(home), 'the broken hole\'s Restore tag goes with it, on its "also": ' + home);
+		});
+		it('a system drawn over a loop row takes that row\'s hole classes and tags; its own row\'s go to its "also"', () => {
+			const broken = " <span class='broken-hole-tag' title='t'>&#10007; <a href='#' class='broken-hole-restore' data-wormhole='1009'>Restore</a></span>";
+			const rows = userCase.map.rows.map(r => Object.assign({}, r, { c: [Object.assign({}, r.c[0]), r.c[1]] }));
+			rows[8].c[0].f = rows[8].c[0].f.replace("class='node ", "class='node broken-hole-far ").replace(/(<h4 class='nodeType'>[\s\S]*?)(<\/h4>)/, '$1' + broken + '$2');
+			const g = layout({ map: { rows: rows }, lines: userCase.lines, holeSides: userCase.holeSides });
+			const aaabc = chainGraph.nodeMarkup(g.byId[9], {}), dea = chainGraph.nodeMarkup(g.byId[7], {});
+			assert.ok(aaabc.indexOf('broken-hole') < 0 && !/class='node[^']*\bloop\b/.test(aaabc), 'drawn under AAABC, a working hole: not dimmed, not round: ' + aaabc);
+			assert.ok(/data-sigid='1009'[^>]*>.*Restore<\/a><\/span><\/span>/.test(dea), 'the K162\'s Restore tag on DEA\'s "also AAABCA": ' + dea);
 		});
 		it('children of a loop row move to the first node; a duplicate gate route is dropped', () => {
 			const c = chainOf([

@@ -125,6 +125,13 @@ It names the catalog feature `loopRings` (use: `hover`), added with the PR's Wha
   layout reads the signatures with their ID and type (loopRings.holeSides); the legacy chart puts the loop hole's
   markers on its layer and hides gate routes under a hidden copy; the Map key keeps the round Loop entry while a round
   copy is drawn.
+- Review round 4: rings on change nothing on a chain without loops. A system drawn under its row's parent over its
+  row's hole keeps its row's markup exactly (only an "also" line is added, and "-chain" classes follow the drawn tree);
+  only a system hung from another hole is edited, in place: over a loop row it takes that row's hole classes, lines and
+  ids; otherwise only the text inside the type and system links is replaced (region tags, high-sec labels and other
+  tags after them stay). Broken-hole dimming and Restore tags go with their hole (onto the "also" element when that
+  hole is drawn as one). The Graph layout falls back to the default drawing on an error, and the rolling calculator's
+  tip no longer anchors on a hidden round copy.
 
 - `app/js/fork/chain-map-renderer-graph.js` (new): `chainGraph`, the pure logic (tested in
   `app/js-test/fork/chain-map-renderer-graph.test.js`), and `ChainMapRendererGraph`, the renderer.
