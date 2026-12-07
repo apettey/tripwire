@@ -474,8 +474,9 @@ function wanderer_model(array $systems, array $signatures, ?array $structures, $
     }
 
     // Chain names: each side of a hole gets the name of the system it leads to (its temporary_name, what Wanderer's map
-    // shows) when the hole is the one that system is reached through from home (wanderer_name_parents; home: $opts['home']
-    // when it is on the map, else the system marked Home), else its signature's temporary_name
+    // shows; blank when it has none, so clearing it there is one) when the hole is the one that system is reached through
+    // from home (wanderer_name_parents; home: $opts['home'] when it is on the map, else the system marked Home), else its
+    // signature's temporary_name
     $tnames = [];
     foreach ($onMap as $id => $s) if (($n = wanderer_name($s['temporary_name'] ?? '', WANDERER_TW_NAME_MAX)) !== null) $tnames[$id] = $n;
     $edges = [];
@@ -486,7 +487,7 @@ function wanderer_model(array $systems, array $signatures, ?array $structures, $
         foreach ([['A', 0, 'b'], ['B', 1, 'a']] as [$side, $i, $far]) {
             $sk = $h['sigKeys'][$i];
             $name = $sk !== null ? wanderer_name($usable[$sk]['temporary_name'] ?? '', WANDERER_TW_NAME_MAX) : null;
-            if (isset($tnames[$h[$far]]) && ($parents[$h[$far]] ?? null) === (string) $ck) $name = $tnames[$h[$far]];
+            if (($parents[$h[$far]] ?? null) === (string) $ck) $name = $tnames[$h[$far]] ?? null;
             $h['state']['name' . $side] = $name;
         }
     }
@@ -773,9 +774,20 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
                 // what Tripwire changed and the push couldn't send yet (Wanderer refused the write): Tripwire's value
                 // stays (it goes out on a later run), not Wanderer's older one
                 // (a hole: also its two signatures', which its type and side come from)
-                $unsent = $opts['unsent'][$obj['key']] ?? [];
-                foreach ($kind === 'hole' ? ($obj['sigKeys'] ?? []) : [] as $sk) if ($sk !== null) $unsent = array_merge($unsent, $opts['unsent'][(string) $sk] ?? []);
-                if ($unsent) $fields = array_values(array_diff($fields, wanderer_both_unsent_fields($unsent)));
+                $drop = wanderer_both_unsent_fields($opts['unsent'][$obj['key']] ?? []);
+                if ($kind === 'hole') {
+                    // (a signature's chain name stands for its own side only)
+                    foreach (($obj['sigKeys'] ?? []) as $i => $sk) {
+                        if ($sk === null) continue;
+                        $sf = $opts['unsent'][(string) $sk] ?? [];
+                        $drop = array_merge($drop, array_diff(wanderer_both_unsent_fields($sf), ['nameA', 'nameB']));
+                        if (in_array('temporary_name', $sf, true)) $drop[] = $i === 0 ? 'nameA' : 'nameB';
+                    }
+                    // a system's chain name the push couldn't write ('sys:<id>', push.php): the side leading to it
+                    if (isset($opts['unsent']['sys:' . $obj['b']])) $drop[] = 'nameA';
+                    if (isset($opts['unsent']['sys:' . $obj['a']])) $drop[] = 'nameB';
+                }
+                if ($drop) $fields = array_values(array_diff($fields, $drop));
                 if (!$fields) { $actions[] = ['op' => 'rebase', 'kind' => $kind, 'key' => $obj['key'], 'row' => $row, 'obj' => $obj]; continue; }
             }
             // only a chain name changed, and it isn't written: Wanderer's name is still recorded (so a later change of it

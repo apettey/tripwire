@@ -654,13 +654,15 @@ check('names: the far system\'s temporary name on the near side', $names($m, $nk
 $fn = $f;
 $fn['signatures'][3]['temporary_name'] = 'B';            // DEF-456, J115405 -> 31000007
 $fn['signatures'][6]['temporary_name'] = str_repeat('N', 120);   // MNO-345, a lone K162
-check('names: else the signature\'s', $names($modelOf($fn), 'c0000000-0000-4000-8000-000000000003'), ['B', null]);
+check('names: the system\'s even when blank (clearing it there is a change), not its signature\'s', $names($modelOf($fn), 'c0000000-0000-4000-8000-000000000003'), [null, null]);
+$fn['signatures'][1]['temporary_name'] = 'K';            // XYZ-789, the return side of J115405 -> J160941
+check('names: a side not on the way from home: its signature\'s', $names($modelOf($fn), $nk), ['C2 west', 'K']);
 check('names: a lone wormhole signature\'s, clipped to Tripwire\'s 100', $modelOf($fn)['whsigs']['51000000-0000-4000-8000-000000000007']['state']['name'], str_repeat('N', 100));
 $fn['systems'][3]['temporary_name'] = 'Bee';
 check('names: the system\'s wins over its signature\'s', $names($modelOf($fn), 'c0000000-0000-4000-8000-000000000003'), ['Bee', null]);
 $fn['systems'][0]['temporary_name'] = 'Z';
 check('names: the mask\'s home is the root when on the map', $names($modelOf($fn, ['home' => 31000376]), $nk), [null, 'Z']);
-check('names: a home not on the map: Wanderer\'s Home', $names($modelOf($fn, ['home' => 31000142]), $nk), ['C2 west', null]);
+check('names: a home not on the map: Wanderer\'s Home', $names($modelOf($fn, ['home' => 31000142]), $nk), ['C2 west', 'K']);
 // the plan: written only where wanderer_name_take says, else Wanderer's name recorded (rebase)
 $nmap = ['hole:' . $nk => ['kind' => 'hole', 'key' => $nk, 'ids' => [900, 901, 902], 'origin' => 'created', 'quiet' => false, 'dismissed' => false, 'state' => $m['holes'][$nk]['state']]];
 $ntw = function ($name) {
@@ -688,6 +690,8 @@ check('plan names: cleared in Wanderer: one typed in Tripwire kept (recorded)', 
 $old = $nmap; unset($old['hole:' . $nk]['state']['nameA'], $old['hole:' . $nk]['state']['nameB']);
 check('plan names: first look (a mapping from before names): Tripwire\'s kept', $nplan($mr, $old, $ntw('A')), ['rebase']);
 check('plan names: first look: a blank filled', $nplan($mr, $old, $ntw(null)), ['update:nameA']);
+check('plan names: unsent on the other side\'s signature: this side\'s name still comes', $nplan($mr, $nmap, $ntw(null), ['both' => true, 'unsent' => ['51000000-0000-4000-8000-000000000002' => ['temporary_name']]]), ['update:nameA']);
+check('plan names: the system\'s name unsent (push refused it): kept', $nplan($mr, $nmap, $ntw('A'), ['both' => true, 'unsent' => ['sys:31000376' => ['temporary_name']]]), ['rebase']);
 check('plan names: unsent from Tripwire (push refused): kept', $nplan($mr, $nmap, $ntw('A'), ['both' => true, 'unsent' => ['51000000-0000-4000-8000-000000000001' => ['temporary_name']]]), ['rebase']);
 
 // ---- token at rest ----

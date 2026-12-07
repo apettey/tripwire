@@ -493,26 +493,29 @@ $nsys = function (array $names) {
     foreach ($names as $id => $n) $list[] = ['solar_system_id' => $id, 'status' => $id === HOME ? 8 : 0, 'temporary_name' => $n];
     return wanderer_push_index(['data' => ['systems' => $list, 'connections' => []]], ['data' => []]);
 };
-$acts = function ($r) { return array_map(function ($a) { return [$a['key'], $a['write'], $a['value'], $a['save']]; }, $r['actions']); };
+$acts = function ($r) { return array_map(function ($a) { return [$a['key'], $a['write'], $a['value'], $a['save'], $a['forget']]; }, $r['actions']); };
 $nw = $nsys([HOME => null, J2 => null, J3 => 'Mine']);
-check('names: a system gets the name of the hole it is reached through (the named one of two); one typed in Wanderer stays',
-    $acts(wanderer_push_names($d, [], $nw, HOME, [])), [[J2, true, 'A', 'A']]);
-check('names: Wanderer has it: just recorded', $acts(wanderer_push_names($d, [], $nsys([HOME => null, J2 => 'A', J3 => null]), HOME, [])), [[J2, false, 'A', 'A']]);
-$nrow = [J2 => ['state' => ['name' => 'A']]];
+check('names: a system gets the name of the hole it is reached through (the named one of two); one typed in Wanderer stays; blanks recorded',
+    $acts(wanderer_push_names($d, [], $nw, HOME, [])), [[HOME, false, '', null, false], [J2, true, 'A', 'A', false], [J3, false, '', null, false]]);
+check('names: Wanderer has it: just recorded', $acts(wanderer_push_names($d, [], $nsys([HOME => null, J2 => 'A']), HOME, [])), [[HOME, false, '', null, false], [J2, false, 'A', 'A', false]]);
+$nrow = [HOME => ['state' => ['name' => null]], J2 => ['state' => ['name' => 'A']]];
 check('names: recorded and the same: nothing', $acts(wanderer_push_names($d, $nrow, $nsys([HOME => null, J2 => 'A']), HOME, [])), []);
 check('names: renamed in Wanderer: kept (the import brings it)', $acts(wanderer_push_names($d, $nrow, $nsys([HOME => null, J2 => 'Bob']), HOME, [])), []);
 $dr = $d; $dr['sigs'][HOME . ':abc123']['state']['temporary_name'] = 'AB';
-check('names: renamed in Tripwire: written', $acts(wanderer_push_names($dr, $nrow, $nsys([HOME => null, J2 => 'A']), HOME, [])), [[J2, true, 'AB', 'AB']]);
-check('names: renamed in Tripwire over a Wanderer rename: Tripwire\'s change goes', $acts(wanderer_push_names($dr, $nrow, $nsys([HOME => null, J2 => 'Bob']), HOME, [])), [[J2, true, 'AB', 'AB']]);
+check('names: renamed in Tripwire: written', $acts(wanderer_push_names($dr, $nrow, $nsys([HOME => null, J2 => 'A']), HOME, [])), [[J2, true, 'AB', 'AB', false]]);
+check('names: renamed in Tripwire over a Wanderer rename: Tripwire\'s change goes', $acts(wanderer_push_names($dr, $nrow, $nsys([HOME => null, J2 => 'Bob']), HOME, [])), [[J2, true, 'AB', 'AB', false]]);
 $dc = $d; $dc['sigs'][HOME . ':abc123']['state']['temporary_name'] = null;
-check('names: cleared in Tripwire: the push\'s own cleared, record forgotten', $acts(wanderer_push_names($dc, $nrow, $nsys([HOME => null, J2 => 'A']), HOME, [])), [[J2, true, '', null]]);
-check('names: cleared in Tripwire: one typed in Wanderer kept, record forgotten', $acts(wanderer_push_names($dc, $nrow, $nsys([HOME => null, J2 => 'Bob']), HOME, [])), [[J2, false, '', null]]);
-check('names: off the map: record forgotten', $acts(wanderer_push_names($d, $nrow, $nsys([HOME => null]), HOME, [])), [[J2, false, '', null]]);
-$np = wanderer_push_names($d, [], $nsys([HOME => null]), HOME, [J2 => true]);
-check('names: a system added this run is named on the next', [$acts($np), $np['pending']], [[], 1]);
+check('names: cleared in Tripwire: the push\'s own cleared, a blank recorded', $acts(wanderer_push_names($dc, $nrow, $nsys([HOME => null, J2 => 'A']), HOME, [])), [[J2, true, '', null, false]]);
+check('names: cleared in Tripwire: one typed in Wanderer kept, a blank recorded', $acts(wanderer_push_names($dc, $nrow, $nsys([HOME => null, J2 => 'Bob']), HOME, [])), [[J2, false, '', null, false]]);
+$blankRow = [HOME => ['state' => ['name' => null]], J2 => ['state' => ['name' => null]]];
+check('names: named in Tripwire after a blank was recorded: a change, over one typed in Wanderer', $acts(wanderer_push_names($d, $blankRow, $nsys([HOME => null, J2 => 'Bob']), HOME, [])), [[J2, true, 'A', 'A', false]]);
+check('names: off the map: record forgotten', $acts(wanderer_push_names($d, $nrow, $nsys([HOME => null]), HOME, [])), [[J2, false, '', null, true]]);
+$np = wanderer_push_names($d, $nrow, $nsys([HOME => null]), HOME, [J2 => true]);
+check('names: a system added this run is named on the next', [$acts($np), $np['pending']], [[[J2, false, '', null, true]], 1]);
 $rev = $nsys([HOME => null, J2 => null, J3 => null]);
-check('names: no mask home: Wanderer\'s Home', $acts(wanderer_push_names($d, [], $rev, 31009999, [])), [[J2, true, 'A', 'A']]);
-check('names: rooted at J3, J2 is reached from J3 (a nameless side): nothing', $acts(wanderer_push_names($d, [], $rev, J3, [])), []);
+$named = function ($r) { return array_values(array_filter($r['actions'], function ($a) { return $a['save'] !== null; })); };
+check('names: no mask home: Wanderer\'s Home', $acts(['actions' => $named(wanderer_push_names($d, [], $rev, 31009999, []))]), [[J2, true, 'A', 'A', false]]);
+check('names: rooted at J3, J2 is reached from J3 (a nameless side): none', $named(wanderer_push_names($d, [], $rev, J3, [])), []);
 $um = wanderer_push_names_unmark($nsys([HOME => null, J2 => 'A', J3 => 'Mine']), [J2 => ['state' => ['name' => 'A']], J3 => ['state' => ['name' => 'A']]]);
 check('names: a name the push set doesn\'t mark a system; one typed in Wanderer does', [$um['systems'][J2]['marked'], $um['systems'][J3]['marked'], $um['systems'][HOME]['marked']], [false, true, true]);
 check('names: a link records no name where Wanderer has none (so it is still sent)', [wanderer_push_link_state(['temporary_name' => 'A'], [])['temporary_name'],

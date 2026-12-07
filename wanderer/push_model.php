@@ -623,7 +623,8 @@ function wanderer_push_names_unmark(array $w, array $rows) {
  * solo signatures (wanderer_push_drop_solo); $rows: the push's name records ([system id => ['state' => ['name' => what
  * it last set or found]]], fork_wanderer_pushed kind 'tname'); $w: wanderer_push_index(); $creating: [system id => true]
  * the push adds this run. Returns [['key' => system id, 'write' => bool (PUT /systems/<id> temporary_name 'value'),
- * 'value' => the name sent ('' clears), 'save' => the name to record, or null: no record (forget)], 'pending' => int
+ * 'value' => the name sent ('' clears), 'save' => the name to record (null: none), 'forget' => drop the record (the
+ * system is off the map)], 'pending' => int
  * (named systems not on the map until this run adds them: named next run)].
  */
 function wanderer_push_names(array $desired, array $rows, array $w, $home, array $creating) {
@@ -660,14 +661,14 @@ function wanderer_push_names(array $desired, array $rows, array $w, $home, array
         if (!$sys) {
             // not on the map: nothing to name (Wanderer clears a system's temporary name when it comes back)
             if ($name !== null && isset($creating[$id])) $out['pending']++;
-            if ($row) $out['actions'][] = ['key' => $id, 'write' => false, 'value' => '', 'save' => null];
+            if ($row) $out['actions'][] = ['key' => $id, 'write' => false, 'value' => '', 'save' => null, 'forget' => true];
             continue;
         }
+        // (a blank is recorded too: a name Tripwire gives it later is then a change, not a first look)
         $old = $row['state']['name'] ?? null;
         $write = wanderer_name_take($sys['tname'], $name, $old, $row !== null);
-        if (!$write && $name !== null && $row && $old === $name) continue;
-        if (!$write && $name === null && !$row) continue;
-        $out['actions'][] = ['key' => $id, 'write' => $write, 'value' => $name ?? '', 'save' => $name];
+        if (!$write && $row && $old === $name) continue;
+        $out['actions'][] = ['key' => $id, 'write' => $write, 'value' => $name ?? '', 'save' => $name, 'forget' => false];
     }
     return $out;
 }

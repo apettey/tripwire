@@ -55,23 +55,27 @@ No tip: nothing new to find; the names simply match on both maps.
   is on the side of the one connection it is reached through; in a loop (two ways in at the same distance) there is
   none; a system home doesn't reach takes its only connection's.
 - **Import** (`wanderer_model`, `wanderer/apply.php`): a hole's state has `nameA` / `nameB`: the temporary name of the
-  system the side leads to when this hole is that system's connection from home, else the side's signature's
-  temporary name; a lone wormhole signature's state has `name`. Created and adopted holes fill blank names; a change is
+  system the side leads to when this hole is that system's connection from home (blank when it has none, so a name
+  cleared there is a change), else the side's signature's temporary name; a lone wormhole signature's state has
+  `name`. Created and adopted holes fill blank names; a change is
   written where `wanderer_name_take` says (`wanderer_name_fields`), else only recorded (`rebase`, so a later change of
-  it is one). Both ways, a name the push couldn't send yet stays Tripwire's (`unsent`: `temporary_name`).
+  it is one). Both ways, a name the push couldn't send yet stays Tripwire's (`unsent`: a signature's `temporary_name`
+  holds back only its own side; a system's name the push couldn't write, `sys:<id>`, the side leading there).
 - **Push** (`wanderer/push_model.php`, `wanderer/push.php`): a hole side's name goes out as its signature's
   `temporary_name` (clipped to 12): a create sends it, an adopt / link fills only a blank one (a link both ways writes
   just that field, `wanderer_push_link_state`), an update writes it where `wanderer_name_take` says ('' clears the
   push's own) and otherwise sends Wanderer's back. System names (`wanderer_push_names`): the name of the hole each
   system is reached through from home (a system without one: the name all named signatures leading to it agree on),
   written with `PUT /systems/<id> {temporary_name}` and recorded in `fork_wanderer_pushed` as kind `tname` (key the
-  system id, `{name}`; left out of the push's mapping). A system the push adds is named on the next run (10 s later;
+  system id, `{name}`, a blank too, so a name Tripwire gives later is a change; forgotten when the system leaves the
+  map; left out of the push's mapping). A system the push adds is named on the next run (10 s later;
   Wanderer's batch create takes no name). A temporary name the push set doesn't mark the system as a Wanderer user's
   (`wanderer_push_names_unmark`), so the layout and the bare-system removal still treat it as the push's.
 - **Multi-map / history / layout:** names are per link like the rest of the mapping (records keyed by linkID); what
   another map keeps (`wanderer_kept_by_other`) is unchanged; a name write is a normal "updated" write for the problem
   history; the layout is unchanged apart from the unmark above.
 - Dev mock: `PUT /systems/<id>` (`docker/dev/wanderer-writes.inc.php`, as Wanderer's `MapSystemAPIController.update`);
+  a system put back on the map loses its temporary name, tag and labels (as Wanderer's `cleanup_temporary_name!`);
   controls `/mock/name?system=<id>&name=` and `/mock/sig-name?eve_id=&name=` for a Wanderer user's temporary names.
 - Tests: `wanderer/tests/wanderer_model_test.php` (the rules, the parent connection, `nameA` / `nameB` from a system's
   or a signature's temporary name, the mask's home, the plan writing / recording names, first look, unsent),

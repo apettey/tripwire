@@ -65,6 +65,8 @@ function wm_write_put_system(array &$s, $id, callable $event, ?array $pos = null
         if (!$sys['visible']) {
             [$sys['position_x'], $sys['position_y']] = $pos ?? wm_write_auto_position($s);
             $sys['visible'] = true;
+            // (as Wanderer's cleanup_temporary_name! etc. when a system comes back: map_server_systems_impl.ex)
+            foreach (['temporary_name', 'tag', 'labels', 'linked_sig_eve_id'] as $k) if (array_key_exists($k, $sys)) $sys[$k] = null;
             $event('add_system', ['solar_system_id' => $id]);
         } elseif ($pos !== null && $move) {
             [$sys['position_x'], $sys['position_y']] = $pos;

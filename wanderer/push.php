@@ -240,7 +240,7 @@ function wanderer_push_apply(PDO $db, $linkID, $base, $slug, $token, array $acti
             if ($r['error'] !== null) { $fail(['op' => 'name', 'kind' => 'sys', 'key' => $n['key']], $r); if ($counts['fatal']) return $counts; continue; }
             $bump('updated', 'sys');
         }
-        if ($n['save'] === null) wanderer_push_forget($db, $linkID, 'tname', $n['key']);
+        if ($n['forget']) wanderer_push_forget($db, $linkID, 'tname', $n['key']);
         else wanderer_push_save($db, $linkID, 'tname', $n['key'], ['origin' => 'adopted', 'seen' => 1, 'state' => ['name' => $n['save']]]);
     }
 
@@ -362,6 +362,13 @@ function wanderer_push_run(PDO $db, array $row, array $opts = []) {
     $counts['pending'] += $names['pending'];
     // both ways: what didn't go out, so the import doesn't take Wanderer's value over it (Tripwire wins a tie)
     $unsent = !empty($opts['both']) && !$held ? wanderer_push_unsent($desired, wanderer_push_mapping($db, $link), $w) : [];
+    // (and the systems whose chain name didn't go out: 'sys:<id>', the import keeps Tripwire's name of the side leading there)
+    if (!empty($opts['both']) && !$held && $names['actions']) {
+        $after = wanderer_push_name_rows($db, $link);
+        foreach ($names['actions'] as $n) {
+            if ($n['write'] && !(isset($after[$n['key']]) && ($after[$n['key']]['state']['name'] ?? null) === $n['save'])) $unsent['sys:' . $n['key']] = ['temporary_name'];
+        }
+    }
     // both ways: the Wanderer ids of the signatures this run took off the map because their system has no connection any
     // more (the import lets go of them, wanderer_plan $opts['soloRemoved'], rather than taking it as a Wanderer user's delete)
     $soloRemoved = [];

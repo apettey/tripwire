@@ -706,6 +706,21 @@ try {
     $writes = [];
     $r = $run5();
     check('names: both renamed: Tripwire wins, on both sides; then quiet', [$sysName(J2), $twName($abc5), $writes], ['AC', 'AC', []]);
+    // the same tie while Wanderer refuses the system's name: Tripwire's still wins (the import keeps it while unsent)
+    $db->prepare('UPDATE signatures SET name = "AD" WHERE id = ?')->execute([$abc5]);
+    $setSysName(J2, 'Wz');
+    $failWrites = 422; $failOnly = 'systems/';
+    $run5('change');
+    check("names: a tie while the system's name is refused: Tripwire keeps its name", [$twName($abc5), $sysName(J2)], ['AD', 'Wz']);
+    $failWrites = false; $failOnly = null;
+    $run5();
+    $writes = [];
+    $run5();
+    check('names: and it goes out once Wanderer takes it; then quiet', [$twName($abc5), $sysName(J2), $writes], ['AD', 'AD', []]);
+    $db->prepare('UPDATE signatures SET name = "AC" WHERE id = ?')->execute([$abc5]);
+    $run5('change');
+    $run5();
+    check('names: (back to AC)', [$twName($abc5), $sysName(J2)], ['AC', 'AC']);
 
     $setSysName(NEWJ, 'Typed in W');
     $db->prepare('UPDATE signatures SET name = NULL WHERE id = ?')->execute([$pqr5]);
@@ -723,7 +738,11 @@ try {
     $writes = [];
     $run5('event');
     $run5();
-    check('names: cleared in Wanderer on the system only (its signature keeps it): not filled again, Tripwire keeps it', [$sysName(NEWJ), $writes, $twName($pqr5)], [null, [], 'Typed in W']);
+    check('names: cleared in Wanderer (the system, what its map shows): the name the sync carried is cleared in Tripwire, then on the signature',
+        [$sysName(NEWJ), $twName($pqr5), $wName(J2, 'PQR-111'), $writes], [null, null, null, ['PUT signatures/' . wsig($F, J2, 'PQR-111')['id']]]);
+    $writes = [];
+    $run5();
+    check('names: then quiet', $writes, []);
     cleanup($db, $mask5);
     $F = $F0;
 } finally {
