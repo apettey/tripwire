@@ -1,4 +1,5 @@
-/* Fork: "Graph (loops as rings)" chain map renderer (app/js/fork/chain-map-renderer-graph.js) */
+/* Fork: "Graph (loops as rings)" chain map renderer (app/js/fork/chain-map-renderer-graph.js), and the loop rings every
+   layout draws (app/js/fork/loop-rings.js): also names, chips, the lit way home */
 
 /* The other names of the holes into a system ("also AAABCA"), under its own */
 #chainMap .node .nodeAlso, #map-key-map .node .nodeAlso, #temp-div-node-width .node .nodeAlso {
@@ -28,7 +29,7 @@
 /* The lit way home (hover a system on a loop): the canvas reads colour and width from here, so it can be themed */
 .temp.graph-home-path, .temp.connection.graph-home-path { border-top-color: #4cc3ff; border-color: #4cc3ff; border-width: 4px; color: #4cc3ff; }
 
-#chainMap .graph-map .graph-home-node > div.node {
+#chainMap .graph-home-node > div.node, #chainMap div.node.graph-home-node {
 	box-shadow: 0 0 0 2px #4cc3ff, 0 0 10px rgba(76, 195, 255, 0.6);
 }
 
@@ -45,7 +46,7 @@
 .graph-legend-ring .graph-legend-chip { left: 50%; top: 50%; border-color: hsla(200, 80%, 60%, 0.85); }
 
 /* A node with the extra line grows to fit it; the staging area is where nodes are measured before they are placed */
-#chainMap div.node.graph-also { height: auto; min-height: 30px; }
+#chainMap div.node.graph-also, #temp-div-node-width div.node.graph-also { height: auto; min-height: 30px; }
 #chainMap .graph-staging { position: absolute; left: 0; top: 0; visibility: hidden; }
 
 /* Hovering a system on a loop: its ways home, shortest first, above it */

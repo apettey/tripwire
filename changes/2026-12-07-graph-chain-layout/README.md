@@ -1,15 +1,53 @@
-# Graph chain layout (loops as rings)
+# Loops as rings in every layout, and the Graph chain layout
 
 **Date:** 2026-12-07
 
 ## Description
 
-A new chain map layout, Settings > Chain Map > Chain Renderer > "Graph (loops as rings)". The other layouts draw a
-chain as a tree, so a loop (two ways to the same system) shows as a small round copy of the system, cut off from it and
-without its hole name. The Graph layout draws every system once, joins the hole that closes a loop to it, shades each
-loop as a ring with a "Loop · N holes" chip and, when you hover a system on a loop, lights its shortest way home.
+A loop is two ways to the same system. The chain layouts drew the second way as a small round copy of the system, cut
+off from it and without its hole name. Now every layout (Radial, New Org Chart top and side, the legacy org chart and
+the new Graph layout) draws every system once, joins the hole that closes a loop to it, shades each loop as a ring with
+a "Loop · N holes" chip and, when you hover a system on a loop, lights its shortest way home and compares the ways
+("Home via DEA: 3 jumps · via AAABCA: 6 jumps"). Settings > Chain Map > "Draw loops as rings" (on by default) brings
+the round copies back. The new renderer "Graph (loops as rings)" (Settings > Chain Map > Chain Renderer) lays the chain
+out in layers by hole names and always draws rings.
 
-## Before / After
+## Every layout (`layouts/`)
+
+`layouts/<layout>-<scenario>-<before|after>.png`, layout = `radial`, `orgChartTop`, `orgChartSide`, `orgChart` (legacy
+Google org chart), `graph`; before = "Draw loops as rings" off, after = on. Scenarios b and f have both, a c d e an
+after; `layouts/<layout>-hover.png` is hovering DEA in scenario b. The Graph layout ignores the setting (its before and
+after are the same).
+
+| Layout | b) before | b) after | f) before | f) after |
+| --- | --- | --- | --- | --- |
+| Radial | ![](layouts/radial-b-before.png) | ![](layouts/radial-b-after.png) | ![](layouts/radial-f-before.png) | ![](layouts/radial-f-after.png) |
+| New Org Chart (top) | ![](layouts/orgChartTop-b-before.png) | ![](layouts/orgChartTop-b-after.png) | ![](layouts/orgChartTop-f-before.png) | ![](layouts/orgChartTop-f-after.png) |
+| New Org Chart (side) | ![](layouts/orgChartSide-b-before.png) | ![](layouts/orgChartSide-b-after.png) | ![](layouts/orgChartSide-f-before.png) | ![](layouts/orgChartSide-f-after.png) |
+| Org chart (legacy) | ![](layouts/orgChart-b-before.png) | ![](layouts/orgChart-b-after.png) | ![](layouts/orgChart-f-before.png) | ![](layouts/orgChart-f-after.png) |
+| Graph | ![](layouts/graph-b-before.png) | ![](layouts/graph-b-after.png) | ![](layouts/graph-f-before.png) | ![](layouts/graph-f-after.png) |
+
+| Layout | a | c | d | e | hover |
+| --- | --- | --- | --- | --- | --- |
+| Radial | ![](layouts/radial-a-after.png) | ![](layouts/radial-c-after.png) | ![](layouts/radial-d-after.png) | ![](layouts/radial-e-after.png) | ![](layouts/radial-hover.png) |
+| New Org Chart (top) | ![](layouts/orgChartTop-a-after.png) | ![](layouts/orgChartTop-c-after.png) | ![](layouts/orgChartTop-d-after.png) | ![](layouts/orgChartTop-e-after.png) | ![](layouts/orgChartTop-hover.png) |
+| New Org Chart (side) | ![](layouts/orgChartSide-a-after.png) | ![](layouts/orgChartSide-c-after.png) | ![](layouts/orgChartSide-d-after.png) | ![](layouts/orgChartSide-e-after.png) | ![](layouts/orgChartSide-hover.png) |
+| Org chart (legacy) | ![](layouts/orgChart-a-after.png) | ![](layouts/orgChart-c-after.png) | ![](layouts/orgChart-d-after.png) | ![](layouts/orgChart-e-after.png) | ![](layouts/orgChart-hover.png) |
+| Graph | ![](layouts/graph-a-after.png) | ![](layouts/graph-c-after.png) | ![](layouts/graph-d-after.png) | ![](layouts/graph-e-after.png) | ![](layouts/graph-hover.png) |
+
+How each layout draws a loop hole: Radial bows it outwards across the rings the short way round; New Org Chart top an
+S between layers (bends halfway, where the tree's own lines bend at their ends) or an arc under a layer; side the same
+turned sideways; a loop hole beside a tree hole between the same two systems is pushed aside. The legacy org chart
+(Google's HTML table) keeps its layout and its rows (it collapses by row index): the round copy is made invisible (its
+cell stays, so the gap stays) with its connector line, and the loop hole, rings, chips and hover are drawn on a canvas
+over the chart from the node divs' places, redrawn after each draw, collapse and window resize. Limits there: the loop
+hole has no size tag / preserve-mass / rolling marker (those sit in table cells), lines on the canvas are straight
+between node centres for the lit way home, systems under a round copy (only gate routes) stay under its empty cell,
+and Google's own collapse is used (not the reachability rule below).
+
+## The Graph layout (first version)
+
+### Before / After
 
 | Before | After |
 | --- | --- |
@@ -33,7 +71,7 @@ Hovering DEA lights its way home and says which way is shorter ("Home via DEA: 3
 | e) two holes between the same two systems (next to home, and an EOL one deeper in) | ![](scenario-e-before.png) | ![](scenario-e-after.png) |
 | f) 78 systems, five overlapping loops, EOL / crit / destab / frigate loop holes | ![](scenario-f-before.png) | ![](scenario-f-after.png) |
 
-The tip, on another layout when a chain has a loop: ![tip](tip.png)
+The tip (`loopRings.hover`) on a system on a ring: ![tip](tip.png)
 
 Dev data: `docker compose -f docker-compose.dev.yml exec -T app php /opt/app/docker/dev/seed-loop-chains.php` seeds the
 six chains (44-78 systems each, hierarchical hole names) into the dev mask and prints their chain tabs as JSON;
@@ -41,17 +79,31 @@ six chains (44-78 systems each, hierarchical hole names) into the dev mask and p
 
 ## Settings
 
-No extra toggle: the layout is a choice of Settings > Chain Map > Chain Renderer, off until a user picks it, and the
-default renderer is unchanged.
+Yes: Settings > Chain Map > "Draw loops as rings" (`options.loopRings.enabled`, missing = on). Off = the round copies,
+as before, in Radial, both New Org Charts and the legacy org chart. The Graph layout always draws rings. The Map key's
+"Loop ring" and "Shortest way home" entries show whenever rings are drawn, the round "Loop" entry only when they aren't.
 
 ## Tip
 
-Yes, one: the layout is easy to miss in Settings and only matters when a chain has a loop. When a chain with a loop is
-drawn by another layout, a callout on the round loop node points to the setting (`graphLayout.loop`, trigger
-`chain.loop`, a new hints event). It names the catalog feature `graphLayout`, which is added with the PR's
-What's New entry.
+Yes, one, changed: the first version's tip pointed users with a loop to the Graph layout; rings are now on in every
+layout, so that tip is gone. The new tip (`loopRings.hover`, trigger `chain.loop` when a chain with a loop is drawn
+with rings) points at a system on a ring and says to hover it for the shortest way home: hovering is easy to miss.
+It names the catalog feature `loopRings` (use: `hover`), added with the PR's What's New entry, as is `graphLayout`.
 
 ## Change
+
+- `app/js/fork/loop-rings.js` (new): the setting, Map key entries, tip, and the loop drawing shared by every layout
+  (tested in `app/js-test/fork/loop-rings.test.js`). `forLayout` runs chainGraph (below) before a tree layout and gives
+  it one row per shown system, re-parented to the tree of hole names (a row's id is the row of the hole it hangs from,
+  so size tags, preserve mass and rolling find that hole), plus the holes closing loops. `mapFor` / `fillRings` /
+  `finishMap` draw them on each of the base renderer's maps: the loop holes go through the renderer's own
+  `drawConnection` (a `loopCurve` on the connection object; size tags, preserve mass, rolling, life states, watchlist
+  and line styles work on them as on any connection), the ring is traced along the drawn connections, the chips avoid
+  nodes and tags, and an overlay canvas carries the hover. The Graph layout uses the same chips, ring fill and hover.
+- `app/js/chain-map-renderer-base.js`: calls those hooks (no change with rings off); `loopCurve` per layout in
+  `-radial.js` and `-orgchart-side.js`; each layout's `drawConnection` draws a `loopCurve` connection first.
+- `app/js/chain-map-renderer-orgchart.js`: the legacy org chart hooks (`forOrgChart`, `paintOrgChart`).
+- `app/css/fork/loop-rings.css` (new): the legacy org chart layer.
 
 - `app/js/fork/chain-map-renderer-graph.js` (new): `chainGraph`, the pure logic (tested in
   `app/js-test/fork/chain-map-renderer-graph.test.js`), and `ChainMapRendererGraph`, the renderer.
@@ -90,9 +142,9 @@ What's New entry.
   falls back to radial instead of throwing.
 - `app/js/global-hooks.js`, `preserve-mass.js`, `rolling.js`, `rolling-guide.js`, `rolling-calculator.js`: the chain
   menu also opens on an "also" hole name and acts on that hole.
-- Map key: the round "Loop" entry is hidden when the Graph layout is in use.
+- Map key: the round "Loop" entry shows only when loops are not drawn as rings.
 - `tripwire.php`: the option in Settings > Chain Map > Chain Renderer.
 - `app/css/fork/chain-map-renderer-graph.css` (new): also line, chips, way home, Map key sample.
-- Map key: "Loop ring" and "Shortest way home" entries (shown when the Graph layout is in use).
+- Map key: "Loop ring" and "Shortest way home" entries (shown whenever rings are drawn; registered in loop-rings.js).
 - `app/js/fork/hints.js`: new event `chain.loop`.
 - `docker/dev/seed-loop-chains.php` (new): the dev data above.

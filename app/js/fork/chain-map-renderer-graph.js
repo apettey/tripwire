@@ -771,30 +771,12 @@ var ChainMapRendererGraph = function(owner) {
 				inner.appendChild(n.domNode);
 				const systemID = 1 * n.systemID;
 				$(n.domNode).dblclick(function() { _this.collapse(systemID, data.collapsed.indexOf(systemID) < 0); });
-				if (n.cycles.length) {
-					$(n.domNode).on("mouseenter", function() { lightWayHome(comp, n, overlay); })
-						.on("mouseleave", function() { lightWayHome(comp, null, overlay); });
-				}
 				nodeBoxes.push({ x0: n.pos.x - n.size.width / 2, y0: n.pos.y - n.size.height / 2, x1: n.pos.x + n.size.width / 2, y1: n.pos.y + n.size.height / 2 });
 			});
 
-			// Loop chips (DOM, so they are crisp and themeable), behind the nodes
-			const chipBoxes = [], tagBoxes = chainGraph.tagBoxes(graph, comp.edges);
-			comp.cycles.forEach(function(cycle) {
-				const hue = chainGraph.HUES[cycle.index % chainGraph.HUES.length];
-				cycle.points = chainGraph.ringPoints(cycle);
-				const chip = document.createElement("div");
-				chip.className = "graph-loop-chip";
-				chip.textContent = "Loop · " + cycle.holes + " holes";
-				chip.style.borderColor = "hsla(" + hue + ", 80%, 60%, 0.85)";
-				chip.title = "A loop of " + cycle.holes + " holes: " + cycle.edges.map(function(e) { return e.name || "?"; }).join(" → ");
-				inner.insertBefore(chip, overlay.nextSibling);
-				const w = chip.offsetWidth || 90, h = chip.offsetHeight || 16;
-				const at = chainGraph.chipSpot(chainGraph.centroid(cycle.points), w, h, nodeBoxes.concat(tagBoxes, chipBoxes));
-				chip.style.left = at.x + "px";
-				chip.style.top = at.y + "px";
-				chipBoxes.push({ x0: at.x - w / 2, y0: at.y - h / 2, x1: at.x + w / 2, y1: at.y + h / 2 });
-			});
+			// Loop chips (DOM, so they are crisp and themeable), behind the nodes (loop-rings.js, shared with the other layouts)
+			comp.cycles.forEach(function(cycle) { cycle.points = chainGraph.ringPoints(cycle); });
+			const chipBoxes = loopRings.addChips(inner, comp.cycles, nodeBoxes.concat(chainGraph.tagBoxes(graph, comp.edges)), overlay.nextSibling);
 
 			// Size the map like the base renderer: the outer container sits at the origin, the canvas covers the bounds
 			const b = comp.bounds;
@@ -832,20 +814,7 @@ var ChainMapRendererGraph = function(owner) {
 			}
 
 			// Loop rings: a faint tint per loop, behind the connections
-			comp.cycles.forEach(function(cycle) {
-				const hue = chainGraph.HUES[cycle.index % chainGraph.HUES.length];
-				ctx.save();
-				ctx.beginPath();
-				cycle.points.forEach(function(p, i) { if (i) { ctx.lineTo(p.x, p.y); } else { ctx.moveTo(p.x, p.y); } });
-				ctx.closePath();
-				ctx.fillStyle = "hsla(" + hue + ", 80%, 60%, 0.11)";
-				ctx.fill();
-				ctx.strokeStyle = "hsla(" + hue + ", 80%, 60%, 0.25)";
-				ctx.lineWidth = 1;
-				ctx.setLineDash([2, 4]);
-				ctx.stroke();
-				ctx.restore();
-			});
+			loopRings.fillRings(ctx, comp.cycles);
 
 			// Connections: one object per hole, shaped like the base renderer's nodes (position = one end, parent = the
 			// other, connection = the chain line, domNode / requestedSize of the end) so size tags, preserve mass and
@@ -877,6 +846,11 @@ var ChainMapRendererGraph = function(owner) {
 			}
 			drawAll(function(c) { strokeStyle(ctx, c.styles, weight); ctx.stroke(); });
 			ctx.restore();
+			// Hover a system on a loop: its way home (loop-rings.js, shared with the other layouts)
+			const drawn = new Map();
+			comp.connections.forEach(function(c) { drawn.set(c.graphEdge, { node: c, startsAt: graph.byId[c.graphEdge.to] }); });
+			loopRings.hoverAll({ renderer: _this, graph: graph, drawn: drawn, layoutOf: function(n) { return n; }, overlay: overlay,
+				fp: fp, nodes: comp.nodes });
 		});
 
 		staging.parentNode.removeChild(staging);
@@ -901,45 +875,6 @@ var ChainMapRendererGraph = function(owner) {
 			forkUsage.track("graphLayout", "drawn");
 		}
 	}
-
-	/** Light the way home of a node on a loop on the overlay canvas (null clears it) */
-	function lightWayHome(comp, node, overlay) {
-		const ctx = overlay.getContext("2d");
-		ctx.setTransform(1, 0, 0, 1, 0, 0);
-		ctx.clearRect(0, 0, overlay.width, overlay.height);
-		$(comp.nodes.map(function(n) { return n.domNode; })).removeClass("graph-home-node");
-		$(overlay.parentNode).children(".graph-ways").remove();
-		if (!node || !comp.fp) { return; }
-		// Which way home is shorter, above the node (the ways round each of its loops)
-		const text = chainGraph.waysHomeText(node.waysHome);
-		if (text) {
-			const label = document.createElement("div");
-			label.className = "graph-ways";
-			label.textContent = text;
-			label.style.left = node.pos.x + "px";
-			label.style.top = (node.pos.y - node.size.height / 2 - 6) + "px";
-			overlay.parentNode.appendChild(label);
-		}
-		ctx.translate(comp.fp.cx, comp.fp.cy);
-		const styles = [chainGraph.HOME_PATH_CLASS];
-		ctx.lineWidth = parseInt(propertyFromCssClass(styles, "border-width")) || 4;
-		ctx.strokeStyle = propertyFromCssClass(styles, "border-top-color") || "#4cc3ff";
-		ctx.shadowColor = ctx.strokeStyle;
-		ctx.shadowBlur = 8;
-		ctx.lineCap = "round";
-		// The fewest jumps home (analyse: node.wayHome), which may go round the loop the other way from the tree
-		node.domNode.classList.add("graph-home-node");
-		node.wayHome.forEach(function(edge) {
-			[edge.from, edge.to].forEach(function(id) { const n = comp.nodes.filter(function(x) { return String(x.id) === String(id); })[0]; if (n) { n.domNode.classList.add("graph-home-node"); } });
-			const conn = comp.connections.filter(function(c) { return c.graphEdge === edge; })[0];
-			if (conn) {
-				ctx.beginPath();
-				ctx.moveTo(conn.position.x, conn.position.y);
-				_this.drawConnection(ctx, conn);
-				ctx.stroke();
-			}
-		});
-	}
 };
 
 if (typeof ChainMapRendererBase === "function") { ChainMapRendererGraph.prototype = new ChainMapRendererBase(); }
@@ -948,54 +883,5 @@ if (typeof chain !== "undefined" && chain && typeof chain.registerRenderer === "
 	chain.registerRenderer(chainGraph.RENDERER, new ChainMapRendererGraph(chain));
 }
 
-if (typeof $ === "function" && typeof document !== "undefined") {
-	$(function() {
-		// The renderer itself is chosen in Settings > Chain Map > Chain Renderer (the option is in tripwire.php)
-		// Map key
-		if (typeof forkLegend !== "undefined") {
-			const isOn = function(o) { return !!(o && o.chain && o.chain.renderer === chainGraph.RENDERER); };
-			const where = "Settings > Chain Map > Chain Renderer > " + chainGraph.LABEL;
-			forkLegend.register({
-				id: "graphLoopRing", group: "connections", order: 200, title: "Loop ring",
-				text: "Graph layout: a shaded ring is a loop, two ways between the same systems. The chip says how many holes go round it; a system's second hole name shows as \"also ...\".",
-				where: where, enabled: isOn,
-				sample: function() {
-					return "<span class='graph-legend-ring'><span class='graph-loop-chip graph-legend-chip'>Loop · 5 holes</span></span>";
-				}
-			});
-			forkLegend.register({
-				id: "graphWayHome", group: "connections", order: 210, title: "Shortest way home",
-				text: "Graph layout: hover a system on a loop to light its way home through the fewest holes; its tooltip compares both ways.",
-				where: where, enabled: isOn,
-				sample: function() { return forkLegend.line(chainGraph.HOME_PATH_CLASS); }
-			});
-		}
-		// Tip: a chain with a loop drawn by a layout that shows the loop as a round copy of the system
-		if (typeof forkHints !== "undefined") {
-			forkHints.register({
-				id: "graphLayout.loop", feature: "graphLayout", section: "chain",
-				trigger: "chain.loop", kind: "callout", placement: "bottom",
-				eligible: function(ctx) { return !(ctx.options && ctx.options.chain && ctx.options.chain.renderer === chainGraph.RENDERER); },
-				anchor: function() { return $("#chainMap div.node.loop:visible")[0] || null; },
-				title: "Loops as rings",
-				body: "This round node is a system that is already on your chain: there is a loop. "
-					+ "Settings > Chain Map > Chain Renderer > Graph (loops as rings) draws each system once, shades each loop "
-					+ "and lights the shortest way home.\n\nTurn tips off in Settings > General.",
-				priority: 45, maxShows: 2, cooldownHours: 72
-			});
-		}
-		if (typeof chain !== "undefined" && chain && typeof chain.draw === "function" && !chain.draw.graphLoopWrapped) {
-			const draw = chain.draw;
-			chain.draw = function(data) {
-				const result = draw.apply(this, arguments);
-				try {
-					if (data && data.map && options.chain.renderer !== chainGraph.RENDERER && chainGraph.hasLoop(chain.data.map)) {
-						typeof forkHints !== "undefined" && forkHints.emit("chain.loop", {});
-					}
-				} catch (e) { /* tips are optional */ }
-				return result;
-			};
-			chain.draw.graphLoopWrapped = true;
-		}
-	});
-}
+// The renderer is chosen in Settings > Chain Map > Chain Renderer (the option is in tripwire.php). Its Map key entries,
+// tip and setting are loop-rings.js's: the rings, chips and way home are drawn the same way in every layout.

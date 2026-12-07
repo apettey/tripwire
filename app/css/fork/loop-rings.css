@@ -1,0 +1,9 @@
+/* Fork: loops as rings on the legacy Google org chart (app/js/fork/loop-rings.js): a layer over the chart for the loop
+   holes, rings, chips and the lit way home; the round loop copies and their connector line are hidden */
+#chainMap .loop-rings-orgchart { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 1; }
+#chainMap .loop-rings-orgchart .loop-rings-canvas { position: absolute; left: 0; top: 0; }
+#chainMap .loop-rings-orgchart .graph-loop-chip { pointer-events: none; }
+#chainMap td.google-visualization-orgchart-lineleft.loop-rings-hidden-line { border-left-color: transparent !important; box-shadow: none !important; }
+#chainMap td.google-visualization-orgchart-lineright.loop-rings-hidden-line { border-right-color: transparent !important; box-shadow: none !important; }
+#chainMap td.loop-rings-hidden-line > * { display: none !important; }
+#chainMap .loop-rings-orgchart .graph-ways { pointer-events: none; }

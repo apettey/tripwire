@@ -59,7 +59,7 @@ const mapLegendEntries = [
 	{
 		id: "loop", group: "systems", order: 90, title: "Loop",
 		text: "A round node: this system is already on the chain higher up (a loop back to it).",
-		enabled: function(o) { return !(o && o.chain && o.chain.renderer === "graph"); },	// the Graph layout draws loops as rings
+		enabled: function(o) { return typeof loopRings === "undefined" || !loopRings.shown(o); },	// rings instead (loop-rings.js)
 		sample: function() { return forkLegend.node({ cls: "loop", name: "J105443" }); }
 	},
 	{
