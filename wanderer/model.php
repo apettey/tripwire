@@ -144,7 +144,8 @@ const WANDERER_TW_NAME_MAX = 100;   // Tripwire's signature name (signatures.nam
 
 /** A chain name as a side holds it (spaces collapsed, at most $max characters), null when blank */
 function wanderer_name($text, $max) {
-    $t = wanderer_clip(is_string($text) || is_int($text) ? $text : '', $max);
+    // (trimmed after the cut too: a cut that ends in a space would not compare equal to what the other side reads back)
+    $t = rtrim(wanderer_clip(is_string($text) || is_int($text) ? $text : '', $max));
     return $t === '' ? null : $t;
 }
 

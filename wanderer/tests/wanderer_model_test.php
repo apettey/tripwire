@@ -630,6 +630,8 @@ wanderer_transport(null, true);
 // ---- chain names (Wanderer's temporary names <-> Tripwire's signature names) ----
 check('name: spaces collapsed, clipped', wanderer_name('  A   B ', 12), 'A B');
 check('name: blank is null', wanderer_name('  ', 12), null);
+check('name: a cut at a space is trimmed', wanderer_name('Chain Alpha Long', 12), 'Chain Alpha');
+check('name same: a long name and what Wanderer reads back', wanderer_name_same('Chain Alpha Long', wanderer_name(wanderer_name('Chain Alpha Long', 12), 100)), true);
 check('name same: compared as Wanderer holds them (12 characters)', wanderer_name_same('Chain-West-Alpha', 'Chain-West-A'), true);
 check('name same: blanks alike', wanderer_name_same(null, ''), true);
 check('take: fills a blank', wanderer_name_take(null, 'A', null, false), true);

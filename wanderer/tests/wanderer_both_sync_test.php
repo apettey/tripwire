@@ -721,6 +721,16 @@ try {
     $run5('change');
     $run5();
     check('names: (back to AC)', [$twName($abc5), $sysName(J2)], ['AC', 'AC']);
+    // a long name: clipped in Wanderer (cut at a space: trimmed), kept whole in Tripwire, nothing back and forth
+    $db->prepare('UPDATE signatures SET name = "Chain Alpha Long" WHERE id = ?')->execute([$abc5]);
+    $run5('change');
+    $writes = [];
+    $r = $run5();
+    check('names: a long name: Wanderer has it clipped, Tripwire keeps it whole; then quiet', [$twName($abc5), $sysName(J2), $writes, $r['counts']['updated']],
+        ['Chain Alpha Long', 'Chain Alpha', [], 0]);
+    $db->prepare('UPDATE signatures SET name = "AC" WHERE id = ?')->execute([$abc5]);
+    $run5('change');
+    $run5();
 
     $setSysName(NEWJ, 'Typed in W');
     $db->prepare('UPDATE signatures SET name = NULL WHERE id = ?')->execute([$pqr5]);
