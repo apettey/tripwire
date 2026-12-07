@@ -524,6 +524,19 @@ check('names: a side with no signature ID yet still names the system it leads to
     [[J2, true, 'A', 'A', false]]);
 check('names: no home: return bookmarks ("!A", "!AA") neither name a system nor stand against a name', $acts(['actions' => $named(wanderer_push_names($dn, [], $nsys([HOME => null, J2 => null, J3 => null]), 0, []))]),
     [[J2, true, 'A', 'A', false]]);
+// a hole that closed: a name the push wrote stays on a system no connection holds any more: cleared (not one a user typed)
+$closed = $d; unset($closed['conns'][J2 . ':' . J3], $closed['names'][J2 . ':' . J3]); $closed['systems'] = [HOME => true, J2 => true];
+$crow = [J3 => ['state' => ['name' => 'AA', 'set' => true, 'via' => 'c-x']]];
+check('names: its hole closed: the name the push wrote on the system is cleared', $acts(['actions' => array_values(array_filter(wanderer_push_names($closed, $crow, $nsys([HOME => null, J2 => 'A', J3 => 'AA']), HOME, [])['actions'],
+    function ($a) { return $a['key'] === J3; }))]), [[J3, true, '', null, false]]);
+check('names: ... not one a Wanderer user typed, nor while a connection holds it', [array_filter(wanderer_push_names($closed, [J3 => ['state' => ['name' => 'AA', 'set' => false]]], $nsys([HOME => null, J2 => 'A', J3 => 'AA']), HOME, [])['actions'], function ($a) { return $a['key'] === J3; }),
+    array_filter(wanderer_push_names($closed, $crow, $nsys([HOME => null, J2 => 'A', J3 => 'AA']), HOME, [], [], [J2 . ':' . J3 => [J2, J3]])['actions'], function ($a) { return $a['key'] === J3; })], [[], []]);
+// removed and added back in Wanderer (its temporary name cleared, a new connection): named again
+$vw = $nsys([HOME => null, J2 => null]); $vw['conns'][HOME . ':' . J2] = ['id' => 'c-new', 'source' => HOME, 'target' => J2, 'have' => []];
+$vrow = [HOME => ['state' => ['name' => null]], J2 => ['state' => ['name' => 'A', 'set' => true, 'via' => 'c-old']]];
+check('names: a system Wanderer re-added (another connection): named again', $acts(wanderer_push_names($d, $vrow, $vw, HOME, [])), [[J2, true, 'A', 'A', false]]);
+$vrow[J2]['state']['via'] = 'c-new';
+check('names: the same connection: a blank there is a Wanderer user\'s clear, kept', $acts(wanderer_push_names($d, $vrow, $vw, HOME, [])), []);
 $um = wanderer_push_names_unmark($nsys([HOME => null, J2 => 'A', J3 => 'Mine', 31000400 => 'Z']),
     [J2 => ['state' => ['name' => 'A', 'set' => true]], J3 => ['state' => ['name' => 'A', 'set' => true]], 31000400 => ['state' => ['name' => 'Z', 'set' => false]]]);
 check('names: a name the push wrote doesn\'t mark a system; one typed in Wanderer does (also when Tripwire has the same)',

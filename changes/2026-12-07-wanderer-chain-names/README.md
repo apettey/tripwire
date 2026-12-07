@@ -93,9 +93,11 @@ No tip: nothing new to find; the names simply match on both maps.
   Tripwire cleared the one the sync had put in Wanderer, and the runs after wrote nothing.
 - A system out of Tripwire's chain but still on the map (a hole Tripwire's clean-up dropped while Wanderer keeps it,
   `wanderer_both_protect`), or reached only through a connection only Wanderer has, is left as it is; a temporary name
-  counts as the push's own (`set`) only when the push wrote it.
-- Known limits: a closed hole's system keeps its chain name in Wanderer until the push removes it as bare (or a
-  Wanderer user clears it); a name over 12 characters is clipped in Wanderer (Tripwire keeps it whole; compared clipped, so it
+  counts as the push's own (`set`) only when the push wrote it; a name the push wrote on a system no connection holds
+  any more (its hole closed) is cleared, so it never comes back on another hole there; a record keeps the Wanderer id of
+  the connection the system is reached through (`via`): a different one (removed and added back, which clears its
+  temporary name) is a first look, so the name is written again.
+- Known limits: a name over 12 characters is clipped in Wanderer (Tripwire keeps it whole; compared clipped, so it
   never goes back); a system's name needs a home or a single connection to tell which hole it belongs to (in a loop,
   or the middle of a group with no home, only the signatures' temporary names are used); a first link keeps differing
   names on both sides until one changes; a system the push adds is named one run later; when the two sides' homes

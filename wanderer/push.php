@@ -241,7 +241,7 @@ function wanderer_push_apply(PDO $db, $linkID, $base, $slug, $token, array $acti
             $bump('updated', 'sys');
         }
         if ($n['forget']) wanderer_push_forget($db, $linkID, 'tname', $n['key']);
-        else wanderer_push_save($db, $linkID, 'tname', $n['key'], ['origin' => 'adopted', 'seen' => 1, 'state' => ['name' => $n['save'], 'set' => $n['set']]]);
+        else wanderer_push_save($db, $linkID, 'tname', $n['key'], ['origin' => 'adopted', 'seen' => 1, 'state' => ['name' => $n['save'], 'set' => $n['set'], 'via' => $n['via']]]);
     }
 
     // Removals (a 404 is fine: already gone)

@@ -634,7 +634,8 @@ function wanderer_push_names_unmark(array $w, array $rows) {
  * Wanderer has that stay on the map (a Wanderer user's, one Tripwire's clean-up dropped while Wanderer keeps it): part of
  * the tree, but a system reached through one has no say. Returns [['key' => system id, 'write' => bool (PUT /systems/<id> temporary_name 'value'),
  * 'value' => the name sent ('' clears), 'save' => the name to record (null: none), 'set' => whether it is the push's
- * own (written by it), 'forget' => drop the record (the system is off the map)], 'pending' => int
+ * own (written by it), 'via' => the Wanderer id of the connection it is reached through, 'forget' => drop the record
+ * (the system is off the map)], 'pending' => int
  * (named systems not on the map until this run adds them: named next run)].
  */
 function wanderer_push_names(array $desired, array $rows, array $w, $home, array $creating, array $skip = [], array $extra = []) {
@@ -666,29 +667,43 @@ function wanderer_push_names(array $desired, array $rows, array $w, $home, array
         elseif (!$names) $want[$id] = null;
     }
     $out = ['actions' => [], 'pending' => 0];
-    // a recorded system out of Tripwire's chain now has no say (its hole may come back: Tripwire's clean-up of one Wanderer
-    // still has, wanderer_both_protect); its record goes once it is off the map
-    foreach ($rows as $id => $_) {
-        if (!array_key_exists((int) $id, $want) && !isset($desired['systems'][(int) $id]) && !isset($w['systems'][(int) $id])) {
-            $out['actions'][] = ['key' => (int) $id, 'write' => false, 'value' => '', 'save' => null, 'set' => false, 'forget' => true];
-        }
-    }
-    ksort($want);
-    foreach ($want as $id => $name) {
+    $touched = [];
+    foreach ($edges as [$a, $b]) $touched[$a] = $touched[$b] = true;
+    $ids = array_unique(array_merge(array_keys($want), array_map('intval', array_keys($rows))));
+    sort($ids);
+    foreach ($ids as $id) {
         $row = $rows[$id] ?? null;
         $sys = $w['systems'][$id] ?? null;
+        $say = array_key_exists($id, $want);
+        $name = $say ? $want[$id] : null;
         if (!$sys) {
-            // not on the map: nothing to name (Wanderer clears a system's temporary name when it comes back)
-            if ($name !== null && isset($creating[$id])) $out['pending']++;
-            if ($row) $out['actions'][] = ['key' => $id, 'write' => false, 'value' => '', 'save' => null, 'set' => false, 'forget' => true];
+            // not on the map: nothing to name (Wanderer clears a system's temporary name when it comes back); the record goes
+            if ($say && $name !== null && isset($creating[$id])) $out['pending']++;
+            if ($row) $out['actions'][] = ['key' => $id, 'write' => false, 'value' => '', 'save' => null, 'set' => false, 'via' => '', 'forget' => true];
             continue;
         }
-        // (a blank is recorded too: a name Tripwire gives it later is then a change, not a first look)
+        if (!$say) {
+            // no say (out of Tripwire's chain: its hole may come back, wanderer_both_protect; a loop): left as it is, but a
+            // name the push wrote that stays on a system no connection holds any more (its hole closed) is cleared, so it
+            // never comes back on another hole there
+            if ($row && !empty($row['state']['set']) && !isset($desired['systems'][$id]) && !isset($touched[$id]) && $sys['tname'] !== null
+                && wanderer_name_same($sys['tname'], $row['state']['name'] ?? null)) {
+                $out['actions'][] = ['key' => $id, 'write' => true, 'value' => '', 'save' => null, 'set' => false, 'via' => '', 'forget' => false];
+            }
+            continue;
+        }
+        // (a blank is recorded too: a name Tripwire gives it later is then a change, not a first look; 'via': the Wanderer id
+        // of the connection it is reached through, another one (the system was removed and added back, which clears its
+        // temporary name): a first look)
+        $via = isset($parents[$id]) ? (string) ($w['conns'][$parents[$id]]['id'] ?? '') : '';
+        $rowVia = (string) ($row['state']['via'] ?? '');
         $old = $row['state']['name'] ?? null;
-        $write = wanderer_name_take($sys['tname'], $name, $old, $row !== null);
-        if (!$write && $row && $old === $name) continue;
+        $write = wanderer_name_take($sys['tname'], $name, $old, $row !== null && ($via === '' || $rowVia === '' || $via === $rowVia));
+        $newVia = $via !== '' ? $via : $rowVia;
+        if (!$write && $row && $old === $name && $newVia === $rowVia) continue;
         // ('set': the name on the map is one the push wrote, not a Wanderer user's: wanderer_push_names_unmark)
-        $out['actions'][] = ['key' => $id, 'write' => $write, 'value' => $name ?? '', 'save' => $name, 'set' => $write && $name !== null, 'forget' => false];
+        $set = $write ? $name !== null : ($row && $old === $name && !empty($row['state']['set']));
+        $out['actions'][] = ['key' => $id, 'write' => $write, 'value' => $name ?? '', 'save' => $name, 'set' => $set, 'via' => $newVia, 'forget' => false];
     }
     return $out;
 }
