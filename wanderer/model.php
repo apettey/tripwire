@@ -498,6 +498,14 @@ function wanderer_model(array $systems, array $signatures, ?array $structures, $
         }
     }
     unset($h);
+    // a system whose temporary name is carried as the name of the hole it is reached through: not in its note as well
+    // (the push writes Tripwire's names there: no note echoing them)
+    foreach ($parents as $sysID => $_) {
+        if (!isset($out['notes'][(string) $sysID], $onMap[$sysID])) continue;
+        $f = wanderer_note_fields(['temporary_name' => null] + $onMap[$sysID]);
+        if ($f) $out['notes'][(string) $sysID]['state']['html'] = wanderer_note_html($f, (string) $mapName);
+        else unset($out['notes'][(string) $sysID]);
+    }
 
     foreach ($usable as $key => $s) {
         if (isset($used[$key]) && !isset($dropWhy[$key])) continue;

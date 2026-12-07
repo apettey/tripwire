@@ -653,6 +653,7 @@ $modelOf = function (array $fx, array $opts = []) { [$a, $b, $c] = snapshot($fx)
 $nk = 'c0000000-0000-4000-8000-000000000001';   // J115405 (home) -> J100376 ('C2 west' in Wanderer)
 $names = function ($m, $k) { return [$m['holes'][$k]['state']['nameA'], $m['holes'][$k]['state']['nameB']]; };
 check('names: the far system\'s temporary name on the near side', $names($m, $nk), ['C2 west', null]);
+check('names: and not in its note as well', strpos($m['notes']['31000376']['state']['html'], 'C2 west'), false);
 $fn = $f;
 $fn['signatures'][3]['temporary_name'] = 'B';            // DEF-456, J115405 -> 31000007
 $fn['signatures'][6]['temporary_name'] = str_repeat('N', 120);   // MNO-345, a lone K162

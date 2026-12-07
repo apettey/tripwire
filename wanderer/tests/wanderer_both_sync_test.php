@@ -695,7 +695,8 @@ try {
     $writes = [];
     $r = $run5('change');
     check('names: renamed in Tripwire: goes out to the system and its signature', [$sysName(J2), wsig($F, HOME, 'ABC-123')['temporary_name'], $twName($abc5)], ['AB', 'AB', 'AB']);
-    check('names: and nothing comes back (only the Wanderer note, which shows the name)', $r['counts']['byKind'], ['note' => ['updated' => 1]]);
+    check('names: and nothing comes back (not even the system note: a chain name is not shown there too)', $r['counts']['byKind'], []);
+    check('names: no system note for a system only named by the push', q($db, 'SELECT COUNT(*) n FROM comments WHERE maskID = ? AND systemID = ?', [$mask5, NEWJ])[0]['n'], 0);
     $writes = [];
     $run5();
     check('names: nor on the next run', $writes, []);
