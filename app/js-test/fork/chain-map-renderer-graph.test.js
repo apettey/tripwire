@@ -203,17 +203,27 @@ describe('Graph chain layout', () => {
 			assert.strictEqual(g.extras.length, 0);
 			assert.strictEqual(g.components[0].cycles.length, 0);
 		});
-		it('a hole back into a home system joins two homes\' chains without a loop', () => {
+		it('a hole into the home of another chain on the map is not merged: drawn as chain.nodes() draws it', () => {
+			// a tab of two systems sharing a hole; the k-space overview Jita -> J123 -> Amarr with Amarr a home too
 			const c = chainOf([
 				[1, null, '31000001'], [2, null, '31000002'],
 				[3, 1, '31000010', 'A'], [4, 2, '31000020', 'A'],
 				[5, 3, '31000002', 'AA']
 			]);
+			const built = chainGraph.build(c.map, c.lines, c.holeSides);
+			assert.deepStrictEqual([built.merged, built.extras.length, built.nodes.length], [0, 0, 5]);
 			const g = layout(c);
-			assert.strictEqual(g.components.length, 1);
-			assert.strictEqual(g.extras.length, 1);
-			assert.strictEqual(g.components[0].cycles.length, 0);
-			assert.strictEqual(g.byId[2].depth, 0);
+			assert.strictEqual(g.components.length, 2);
+			assert.strictEqual(g.byId[5].markup, c.map.rows[4].c[0].f);
+			// a later row of that system on the same chain merges into the node drawn for it, not into the other home
+			const d = chainOf([
+				[1, null, '31000001'], [2, null, '31000002'],
+				[3, 1, '31000010', 'A'], [4, 1, '31000030', 'B'],
+				[5, 3, '31000002', 'AA'], [6, 4, '31000002', 'BA', ['loop']]
+			]);
+			const gd = layout(d);
+			assert.deepStrictEqual(gd.extras.map(e => [e.id, e.from, e.to]), [[6, 4, 5]]);
+			assert.strictEqual(gd.components[0].cycles.length, 1);
 		});
 		it('separate homes are separate maps', () => {
 			const c = chainOf([[1, null, '31000001'], [2, null, '31000002'], [3, 1, '31000010', 'A'], [4, 2, '31000020', 'A']]);

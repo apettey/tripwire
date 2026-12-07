@@ -51,9 +51,11 @@ over the chart from the node divs' places, redrawn after each draw, collapse and
 - lines on the canvas (loop hole, lit way home) are straight between node centres;
 - Google's own collapse is used (not the reachability rule below).
 
-In every tree layout, a hole joining the chains of two home systems in one tab that isn't in the tree stays a round
-copy of its row as before (each home is its own map there), and the Map key's round Loop entry shows while one is on
-the map; the Graph layout draws such chains as one map.
+Rings change nothing on a chain without a loop: every layout then gets chain.nodes' rows exactly. A system that is
+the home of another chain in the tab (a tab of several systems, the k-space overview) is never merged into: it is drawn
+as chain.nodes() draws it. In every tree layout, a hole joining the chains of two home systems that isn't in the tree
+keeps its own row as before (round when chain.nodes() made it a loop row; each home is its own map there), and the Map
+key's round Loop entry shows while a round one is on the map; the Graph layout draws such chains as one map.
 
 ## The Graph layout (first version)
 
@@ -121,7 +123,7 @@ It names the catalog feature `loopRings` (use: `hover`), added with the PR's Wha
   handlers no longer pile up on the legacy chart and its resize repaint waits 150 ms; the setting can be a mask default
   (Mask Admin); the tip fires whenever a ring is drawn, a loop through home included.
 - Review round 3: a system hung from another hole shows that hole's own modifier classes (eol, critical, destab, frig,
-  jm-*) on its box; a hole between two homes' chains is kept as a round copy whatever kind of row it is; the Graph
+  jm-*) on its box; a hole between two homes' chains keeps its own row whatever kind of row it is; the Graph
   layout reads the signatures with their ID and type (loopRings.holeSides); the legacy chart puts the loop hole's
   markers on its layer and hides gate routes under a hidden copy; the Map key keeps the round Loop entry while a round
   copy is drawn.
@@ -132,6 +134,12 @@ It names the catalog feature `loopRings` (use: `hover`), added with the PR's Wha
   tags after them stay). Broken-hole dimming and Restore tags go with their hole (onto the "also" element when that
   hole is drawn as one). The Graph layout falls back to the default drawing on an error, and the rolling calculator's
   tip no longer anchors on a hidden round copy.
+- Review round 5: with no loop to merge, the layouts get chain.nodes' rows exactly (forLayout / forOrgChart return
+  null). Chain modifiers are only upstream's own (eol, critical, destab, frig, jm-*); other features' line classes
+  (life states, watchlist, routes, broken holes) stay on their hole and are never passed down. A collapsed system's
+  direct neighbours stay as rows for the tree layouts to build and hide, as before. A re-hung node leaves a label another
+  feature put in its type link alone, and Wanderer badges go with their hole like Restore tags. No row is merged into
+  another chain's home, and no drawn nodes share an element id.
 
 - `app/js/fork/chain-map-renderer-graph.js` (new): `chainGraph`, the pure logic (tested in
   `app/js-test/fork/chain-map-renderer-graph.test.js`), and `ChainMapRendererGraph`, the renderer.

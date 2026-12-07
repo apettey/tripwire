@@ -56,22 +56,27 @@ const loopRings = {
 	/** The input for a tree layout (chain-map-renderer-base.js) with loops as rings, or null when rings are off.
 	@param map, lines chain.nodes() output; collapsed the collapsed system IDs; opts the user options
 	@param holeSides optional (default: from tripwire.client), see chainGraph.build
+	null too when nothing is merged (no loop): the layout then gets chain.nodes' rows exactly.
+	A collapsed system's direct neighbours stay as rows (the layout builds and hides them, as without rings).
 	@return { graph (chainGraph.analyse), map: { rows }, lines, extras: [{ edge, id, child, parent, line, offset }],
 	layoutId(node) }: rows hold each shown system once, parents before children, re-parented to the tree of hole names;
 	a row's id is the row id of the hole it hangs from (so size tags, preserve mass and rolling find that hole), its markup
 	is chainGraph.nodeMarkup (name and ids of that hole, "also" elements for the others). extras are the holes that close
-	loops, from the child end (the system the hole leads into) to the parent end. A loop row joining the chains of two
-	home systems is kept as its round copy (each home is its own map here, and a hole can't be drawn across maps). Lines
+	loops, from the child end (the system the hole leads into) to the parent end. A hole joining the chains of two
+	home systems that isn't in the tree keeps its own row as chain.nodes() made it (round when that is a loop row; each
+	home is its own map here, and a hole can't be drawn across maps). Lines
 	carry the chain modifiers along the drawn tree (edge.mods). */
 	forLayout: function(map, lines, collapsed, opts, holeSides) {
 		if (!loopRings.enabled(opts) || !map || !Array.isArray(map.rows)) { return null; }
-		const graph = chainGraph.analyse(chainGraph.build(map, lines, holeSides || loopRings.holeSides), collapsed || []);
+		const built = chainGraph.build(map, lines, holeSides || loopRings.holeSides);
+		if (!built.merged) { return null; }	// no loop: the layout draws chain.nodes' rows as they are
+		const graph = chainGraph.analyse(built, collapsed || [], { stubs: true });
 		const layoutId = function(n) { return n.homeEdge ? n.homeEdge.id : n.id; };
 		const modsOf = function(e) { return e.mods || (e.line && e.line[2]) || []; };
 		const rootOf = function(n) { while (n.homeParent) { n = n.homeParent; } return n; };
 		const isTree = function(e) { return graph.byId[e.to].homeEdge === e || graph.byId[e.from].homeEdge === e; };
 		// Holes between two homes' chains that are not in the tree (a loop row, or a system's own row when it hangs from
-		// the other home's chain by another hole): round copies of their row, as with rings off (not an "also")
+		// the other home's chain by another hole): their row as chain.nodes() made it, as with rings off (not an "also")
 		const across = graph.visibleEdges.filter(function(e) {
 			return !isTree(e) && rootOf(graph.byId[e.from]) !== rootOf(graph.byId[e.to]);
 		});
@@ -88,8 +93,7 @@ const loopRings = {
 		});
 		across.forEach(function(e) {
 			const rowParent = graph.byId[e.reversed ? e.to : e.from], rowSystem = graph.byId[e.reversed ? e.from : e.to];
-			const markup = chainGraph.classesOf(e.markup).indexOf("loop") >= 0 ? e.markup : String(e.markup).replace(/class=(['"])node\b/, "class=$1node loop");
-			rows.push({ c: [{ v: e.id, f: markup, systemID: rowSystem.systemID }, { v: layoutId(rowParent) }] });
+			rows.push({ c: [{ v: e.id, f: e.markup, systemID: rowSystem.systemID }, { v: layoutId(rowParent) }] });	// as chain.nodes() made it
 			out.push([e.id, layoutId(rowParent), modsOf(e), e.holeId]);
 		});
 		const offsets = loopRings.offsets(graph);
@@ -108,7 +112,9 @@ const loopRings = {
 	@return { graph, map (rows with new markup), hiddenIds: the loop rows' ids and their children's (gate routes) } */
 	forOrgChart: function(map, lines, opts, holeSides) {
 		if (!loopRings.enabled(opts) || !map || !Array.isArray(map.rows)) { return null; }
-		const graph = chainGraph.analyse(chainGraph.build(map, lines, holeSides || loopRings.holeSides), []);
+		const built = chainGraph.build(map, lines, holeSides || loopRings.holeSides);
+		if (!built.merged) { return null; }	// no loop: Google draws chain.nodes' rows as they are
+		const graph = chainGraph.analyse(built, []);
 		const rows = map.rows.map(function(row) {
 			const n = row && row.c && row.c[0] ? graph.byId[row.c[0].v] : null;
 			if (!n) { return row; }
