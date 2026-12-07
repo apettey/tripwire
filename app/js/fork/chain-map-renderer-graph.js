@@ -181,12 +181,13 @@ const chainGraph = {
 	Ways home: through each of the system's holes, the fewest jumps home not passing the system itself.
 	@param collapsed system IDs whose systems beyond them are hidden
 	@param opts { stubs: keep a collapsed system's direct neighbours (node.stub), with only the hole to it, as the tree
-	layouts build them and hide them (display: none) }
+	layouts build them and hide them (display: none), ownRoot: ways home only within the system's own home's tree and
+	the holes between its systems (the tree layouts draw each home as its own map, without the holes joining two) }
 	@return graph with: visible, visibleEdges, components: [{ roots, nodes, edges, cycles, layers }]; per node hidden,
 	collapsed, depth, homeEdge / homeParent (tree), kids, name (the hole it hangs from), alsoEdges / alsoNames (the other
 	holes into it), cycles, dist (fewest jumps home), waysHome [{ via, jumps }] (shortest first), wayHome [edge] */
 	analyse: function(graph, collapsed, opts) {
-		const keepStubs = !!(opts && opts.stubs);
+		const keepStubs = !!(opts && opts.stubs), ownRoot = !!(opts && opts.ownRoot);
 		const collapsedIds = (collapsed || []).map(function(s) { return String(s); });
 		const byId = graph.byId;
 		const incident = {};
@@ -296,8 +297,10 @@ const chainGraph = {
 			// Neighbours, each system's tree hole first (ties go the way the tree goes)
 			const adj = {};
 			comp.nodes.forEach(function(n) { adj[n.id] = n.homeEdge ? [{ edge: n.homeEdge, other: n.homeParent }] : []; });
+			const rootOf = function(n) { while (n.homeParent) { n = n.homeParent; } return n; };
 			comp.edges.forEach(function(e) {
 				const a = byId[e.from], b = byId[e.to];
+				if (ownRoot && rootOf(a) !== rootOf(b)) { return; }	// a hole between two homes' maps
 				if (a.homeEdge !== e) { adj[a.id].push({ edge: e, other: b }); }
 				if (b.homeEdge !== e) { adj[b.id].push({ edge: e, other: a }); }
 			});
@@ -916,19 +919,25 @@ var ChainMapRendererGraph = function(owner) {
 	if (typeof ChainMapRendererBase === "function") { ChainMapRendererBase.apply(this, arguments); }
 	const _this = this;
 	const baseSwitchTo = this.switchTo;
-	const baseDraw = this.draw;
+	let fallback = null;
 
-	/** Draw the graph; on an error, the base renderer's drawing instead (the chain is never left blank) */
+	/** Draw the graph; on an error, the Org Chart (Top) drawing instead, by a renderer of its own in the same container
+	(this one has no setPosition / gridlines for the base drawing), so the chain is never left blank. Never throws. */
 	function safeRender() {
 		const container = document.getElementById("map-container");
 		try { render(); }
 		catch (e) {
-			if (typeof console !== "undefined") { console.warn("graph layout: drawing the chain the default way", e); }
+			if (typeof console !== "undefined") { console.warn("graph layout: drawing the chain as Org Chart (Top)", e); }
 			if (container) { $(container).children(".graph-staging").remove(); }
 			const data = _this.mapData;
-			if (typeof baseDraw === "function" && data) {
-				try { baseDraw.call(_this, data.map, data.lines, data.collapsed); }
-				finally { _this.mapData = data; }
+			try {
+				if (data && typeof ChainMapRendererOrgchartTop === "function") {
+					if (!fallback) { fallback = new ChainMapRendererOrgchartTop(owner); }
+					fallback.container = container;
+					fallback.draw(data.map, data.lines, data.collapsed);
+				}
+			} catch (e2) {
+				if (typeof console !== "undefined") { console.warn("graph layout: the default drawing failed too", e2); }
 			}
 		} finally {
 			if (container) { $(container).children(".graph-staging").remove(); }

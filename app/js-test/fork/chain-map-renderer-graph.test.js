@@ -431,4 +431,51 @@ describe('Graph chain layout', () => {
 			assert.deepStrictEqual(pts[0], g.byId[cycleStart(g)].pos);
 		});
 	});
+	describe('the renderer', () => {
+		// No DOM under mocha: just enough of document / $ / options, and a stand-in for the Org Chart (Top) renderer
+		const saved = {};
+		const names = ['document', '$', 'options', 'ChainMapRendererOrgchartTop'];
+		let fallbackDraws, fallbackThrows, build;
+		beforeEach(() => {
+			names.forEach(n => { saved[n] = { had: n in global, v: global[n] }; });
+			const container = { children: [], appendChild: () => {} };
+			global.document = { getElementById: id => id === 'map-container' ? container : null };
+			global.$ = () => ({ children: () => ({ remove: () => {} }) });
+			global.options = { chain: { nodeSpacing: { x: 1, y: 1 } } };
+			fallbackDraws = [];
+			fallbackThrows = false;
+			global.ChainMapRendererOrgchartTop = function() {
+				this.draw = function(map, lines, collapsed) {
+					fallbackDraws.push({ map: map, container: this.container, collapsed: collapsed });
+					if (fallbackThrows) { throw new Error('fallback broke too'); }
+				};
+			};
+			build = chainGraph.build;
+			chainGraph.build = () => { throw new Error('graph broke'); };
+		});
+		afterEach(() => {
+			chainGraph.build = build;
+			names.forEach(n => { if (saved[n].had) { global[n] = saved[n].v; } else { delete global[n]; } });
+		});
+		const quiet = fn => { const warn = console.warn; console.warn = () => {}; try { fn(); } finally { console.warn = warn; } };
+		it('draws the chain as Org Chart (Top) when the graph fails, and is ready again after', () => {
+			const r = new ChainMapRendererGraph({ updateCollapsed: () => {} });
+			const map = { rows: [] }, lines = [];
+			quiet(() => r.draw(map, lines, ['31000001']));
+			assert.strictEqual(fallbackDraws.length, 1);
+			assert.strictEqual(fallbackDraws[0].map, map);
+			assert.deepStrictEqual(fallbackDraws[0].collapsed, ['31000001']);
+			assert.strictEqual(fallbackDraws[0].container, global.document.getElementById('map-container'), 'in the same container');
+			assert.strictEqual(r.drawing, false);
+			quiet(() => r.draw(map, lines, []));
+			assert.strictEqual(fallbackDraws.length, 2, 'one fallback renderer, drawn again');
+		});
+		it('never throws out of draw, even when the fallback fails too', () => {
+			const r = new ChainMapRendererGraph({ updateCollapsed: () => {} });
+			fallbackThrows = true;
+			quiet(() => assert.doesNotThrow(() => r.draw({ rows: [] }, [], [])));
+			assert.strictEqual(r.drawing, false);
+			assert.strictEqual(fallbackDraws.length, 1);
+		});
+	});
 });

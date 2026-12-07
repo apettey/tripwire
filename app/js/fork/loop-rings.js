@@ -71,7 +71,7 @@ const loopRings = {
 		if (!loopRings.enabled(opts) || !map || !Array.isArray(map.rows)) { return null; }
 		const built = chainGraph.build(map, lines, holeSides || loopRings.holeSides);
 		if (!built.merged) { return null; }	// no loop: the layout draws chain.nodes' rows as they are
-		const graph = chainGraph.analyse(built, collapsed || [], { stubs: true });
+		const graph = chainGraph.analyse(built, collapsed || [], { stubs: true, ownRoot: true });
 		const layoutId = function(n) { return n.homeEdge ? n.homeEdge.id : n.id; };
 		const modsOf = function(e) { return e.mods || (e.line && e.line[2]) || []; };
 		const rootOf = function(n) { while (n.homeParent) { n = n.homeParent; } return n; };
@@ -126,7 +126,7 @@ const loopRings = {
 		if (!loopRings.enabled(opts) || !map || !Array.isArray(map.rows)) { return null; }
 		const built = chainGraph.build(map, lines, holeSides || loopRings.holeSides);
 		if (!built.merged) { return null; }	// no loop: Google draws chain.nodes' rows as they are
-		const graph = chainGraph.analyse(built, []);
+		const graph = chainGraph.analyse(built, [], { ownRoot: true });
 		const rows = map.rows.map(function(row) {
 			const n = row && row.c && row.c[0] ? graph.byId[row.c[0].v] : null;
 			if (!n) { return row; }

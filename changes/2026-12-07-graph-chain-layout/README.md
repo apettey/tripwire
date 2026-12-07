@@ -145,6 +145,10 @@ It names the catalog feature `loopRings` (use: `hover`), added with the PR's Wha
   chains and the system is drawn in the other chain, that row is drawn as a round copy with its own element id. The
   Graph layout no longer reorders a component's homes, or a system with more than 12 neighbours, and stops reordering
   after 4000 tries or 50 ms per component (a tab of 60 homes took seconds per redraw).
+- Review round 7: when the Graph layout fails, the chain is drawn as Org Chart (Top) by a renderer of its own (the
+  fallback used to throw too and leave the map blank). In the tree layouts a system's way home stays within its own
+  home's map, never over the hole to another home that is drawn there only as a round copy. A seeded test runs 300
+  random chains with 1-3 homes through a copy of chain.nodes() and checks the rows the tree layouts get.
 
 - `app/js/fork/chain-map-renderer-graph.js` (new): `chainGraph`, the pure logic (tested in
   `app/js-test/fork/chain-map-renderer-graph.test.js`), and `ChainMapRendererGraph`, the renderer.

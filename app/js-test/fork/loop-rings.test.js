@@ -199,6 +199,23 @@ describe('Loop rings in the tree layouts', () => {
 		const cls = jita.c[0].f.match(/class='node([^']*)'/)[1].trim().split(/\s+/).sort();
 		assert.deepStrictEqual(cls, ['favourite-route-exit', 'wanderer-node'], 'its favourite class stays; the K162\'s broken / EOL classes do not, the BA hole\'s do');
 	});
+	it('two homes: a system\'s way home stays within its own home\'s map (not over the hole to the other home)', () => {
+		// H1 -> A -> B, A -> C, loop row B -> C (a ring in H1's map); loop row H2 -> C named only on C's side (CH): C hangs
+		// from A, and is one jump from H2, but that hole is drawn as a round copy under H2 and H2's map is not C's
+		const c = chainOf([
+			[1, null, '31000001'], [2, null, '31000002'],
+			[3, 1, '31000010', 'A'], [4, 3, '31000020', 'B'], [5, 3, '31000030', 'C'],
+			[6, 4, '31000030', 'BC', ['loop']], [7, 2, '31000030', '~K162', ['loop']]
+		], null, { 7: 'CH' });
+		const p = prep(c);
+		const cNode = p.graph.byId[5];
+		assert.deepStrictEqual(cNode.waysHome, [{ via: 'C', jumps: 2 }, { via: 'BC', jumps: 3 }]);
+		assert.deepStrictEqual(cNode.wayHome.map(e => e.id), [5, 3], 'lit: C, then A');
+		assert.ok(p.map.rows.some(r => r.c[0].v === 7 && /class='node loop/.test(r.c[0].f)), 'CH drawn as a round copy under H2');
+		// the Graph layout draws both homes in one map with that hole, so there the way over it counts
+		const g = chainGraph.analyse(chainGraph.build(c.map, c.lines, c.holeSides), []);
+		assert.deepStrictEqual(g.byId[5].waysHome[0], { via: 'CH', jumps: 1 });
+	});
 	it('the signatures of a hole from tripwire.client carry their signature ID and type', () => {
 		global.tripwire = { client: {
 			wormholes: { 77: { initialID: 1, secondaryID: 2, parent: 'initial', type: 'H296' } },
