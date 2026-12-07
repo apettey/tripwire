@@ -149,6 +149,20 @@ try {
     check('graph: both maps (import and push) with their holes, by name, in link order', array_map(function ($m) { return [$m['linkID'], $m['name'], $m['direction'], $m['stale'], count($m['holes'])]; }, $g['maps']),
         [[(int) $A['linkID'], 'Alpha Chain', 'pull', false, 3], [(int) $C['linkID'], 'Charlie Chain', 'push', false, 3]]);
     check('graph: holes as kept', pairs($g['maps'][0]['holes']), [HOME . '-' . J2, J2 . '-' . LOW, HOME . '-' . J7]);
+
+    // review round 4: a push run reads the map before it writes; a hole it removes (it created it, and it is gone from
+    // Tripwire: collapsed, deleted by a pilot) is not kept for routes as if still open until the next read
+    $j7 = null;
+    foreach ($maps['route-c']['connections'] as $c) if ($c['solar_system_source'] === HOME && $c['solar_system_target'] === J7) $j7 = (string) $c['id'];
+    // (gone from Tripwire: a pilot deleted the hole on this test mask)
+    $db->prepare('DELETE w FROM wormholes w JOIN signatures s ON s.id IN (w.initialID, w.secondaryID) WHERE w.maskID = ? AND s.maskID = ? AND s.systemID = ?')->execute([$mask, $mask, J7]);
+    wanderer_push_save($db, $C['linkID'], 'conn', min(HOME, J7) . ':' . max(HOME, J7), ['wandererID' => $j7, 'origin' => 'created', 'seen' => 1]);
+    $rd = wanderer_push_mask($db, link_of($db, $mask, 'route-c'), 'requested');
+    $gd = wanderer_routes_graph($db, $mask);
+    $removed = true;
+    foreach ($maps['route-c']['connections'] as $c) if ((string) $c['id'] === $j7) $removed = false;
+    check('push removed a hole gone from Tripwire: not kept for routes', [$rd['ok'], $removed, pairs($gd['maps'][1]['holes'])], [true, true, [HOME . '-' . J2, J2 . '-' . LOW]]);
+    check('pure: the connections a push removed are left out', pairs(wanderer_route_holes($sysJson, $sigJson, [(string) $F['connections'][0]['id'] => true])) !== pairs($holes), true);
     $json = json_encode($g);
     check('graph: never the token, address or slug', [strpos($json, $maps['route-a']['token']), strpos($json, 'wanderer.test'), strpos($json, 'route-a')], [false, false, false]);
     check('graph: another mask\'s links are not in it', in_array((int) $O['linkID'], array_column($g['maps'], 'linkID'), true), false);

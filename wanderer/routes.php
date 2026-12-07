@@ -41,13 +41,15 @@ function wanderer_routes_sig($sid) {
     return is_string($sid) && preg_match('/^([a-z]{3})([0-9]{3})$/', $sid, $m) ? strtoupper($m[1]) . '-' . $m[2] : null;
 }
 
-/** The wormhole connections of a snapshot (answers of /systems and /signatures), as kept for routes. Pure. */
-function wanderer_route_holes(array $systems, array $signatures) {
+/** The wormhole connections of a snapshot (answers of /systems and /signatures), as kept for routes, without the
+ *  connections in $gone ([Wanderer connection id => true]: the ones a push run just removed from the map). Pure. */
+function wanderer_route_holes(array $systems, array $signatures, array $gone = []) {
     $model = wanderer_model($systems, $signatures, null);
     $data = wanderer_data($systems);
     $out = [];
     foreach (is_array($data['connections'] ?? null) ? $data['connections'] : [] as $c) {
         if (!is_array($c) || empty($c['id']) || (int) ($c['type'] ?? 0) !== WANDERER_CONN_WORMHOLE) continue;
+        if (isset($gone[(string) $c['id']])) continue;
         $a = (int) ($c['solar_system_source'] ?? 0);
         $b = (int) ($c['solar_system_target'] ?? 0);
         if ($a < 30000000 || $b < 30000000 || $a >= 32000000 || $b >= 32000000 || $a === $b) continue;
@@ -68,12 +70,13 @@ function wanderer_route_holes(array $systems, array $signatures) {
     return $out;
 }
 
-/** After a successful read of a link's map ($snap: wanderer_fetch_snapshot's answer): keep its holes. Never throws (routes
- *  are extra: a problem here must not fail the sync). */
-function wanderer_routes_save(PDO $db, array $row, array $snap) {
+/** After a successful read of a link's map ($snap: wanderer_fetch_snapshot's answer): keep its holes. $gone: see
+ *  wanderer_route_holes (a push run saves after its writes: the holes it removed, e.g. one deleted in Tripwire, are not
+ *  kept as if still open). Never throws (routes are extra: a problem here must not fail the sync). */
+function wanderer_routes_save(PDO $db, array $row, array $snap, array $gone = []) {
     try {
         if (empty($snap['ok'])) return false;
-        $holes = wanderer_route_holes($snap['systems'], $snap['signatures']);
+        $holes = wanderer_route_holes($snap['systems'], $snap['signatures'], $gone);
         $db->exec(WANDERER_ROUTES_DDL);
         $db->prepare('INSERT INTO fork_wanderer_routes (linkID, mapKey, holes, fetchedAt) VALUES (?, ?, ?, UTC_TIMESTAMP())
                 ON DUPLICATE KEY UPDATE mapKey = VALUES(mapKey), holes = VALUES(holes), fetchedAt = VALUES(fetchedAt)')

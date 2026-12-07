@@ -127,14 +127,18 @@ describe('Route destinations', () => {
 			routeDestinations.scoutRoute = () => ({ status: 'ok', kind: 'scout', total: 2, holeBad: 1 });
 			assert.equal(routeDestinations.evaluate(exits, JITA, 15).scout, null);
 		});
-		it('A clean one is shown over an exit whose way needs a filtered hole, even when longer', () => {
+		// review round 4: not when longer, though (its own way to the chain system it starts from isn't judged: it may need
+		// the same filtered hole)
+		it('A clean one is not shown over an exit whose way needs a filtered hole when it is longer; shown when shorter', () => {
 			const gates = routeDestinations.evaluate(exits, JITA, 15).best.jumps;
 			const holeFilters = routeDestinations.holeFilters;
 			routeDestinations.holeFilters = { 0: { all: [{ key: 'eol' }], avoid: [{ key: 'eol' }] } };
 			const badExits = [Object.assign({}, exits[0], { holes: [0] })];
 			try {
 				routeDestinations.scoutRoute = () => ({ status: 'ok', kind: 'scout', total: gates + 3, holeBad: 0 });
-				assert.equal(routeDestinations.evaluate(badExits, JITA, 15).scout.total, gates + 3);
+				assert.equal(routeDestinations.evaluate(badExits, JITA, 15).scout, null);
+				routeDestinations.scoutRoute = () => ({ status: 'ok', kind: 'scout', total: gates - 1, holeBad: 0 });
+				assert.equal(routeDestinations.evaluate(badExits, JITA, 15).scout.total, gates - 1);
 			} finally { routeDestinations.holeFilters = holeFilters; }
 		});
 		it('Shown when there is no gate route', () => {

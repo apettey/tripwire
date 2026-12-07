@@ -320,7 +320,6 @@ function wanderer_push_run(PDO $db, array $row, array $opts = []) {
     $desired = wanderer_push_desired($sigs, $holes, wanderer_push_hole_types(), time());
     $snap = wanderer_fetch_snapshot($row['baseUrl'], $row['mapSlug'], $token, time());   // (structures: not needed)
     if (!$snap['ok']) return ['ok' => false, 'status' => $snap['status'], 'error' => $snap['error'], 'fingerprint' => $fingerprint];
-    wanderer_routes_save($db, $row, $snap);   // (its holes for Favourites routes, wanderer/routes.php)
     $name = $row['mapName'];
     if ($name === '') $name = wanderer_fetch_name($row['baseUrl'], $row['mapSlug'], $token) ?? $row['mapSlug'];
     $w = wanderer_push_index($snap['systems'], $snap['signatures']);
@@ -337,6 +336,11 @@ function wanderer_push_run(PDO $db, array $row, array $opts = []) {
     $sigsHeld = $actions && $actions[0]['op'] === 'holdsigs' ? (int) $actions[0]['key'] : 0;
     $counts = $held ? ['created' => 0, 'adopted' => 0, 'updated' => 0, 'removed' => 0, 'dismissed' => 0, 'moved' => 0, 'errors' => 0, 'pending' => 0, 'byKind' => [], 'fatal' => null]
         : wanderer_push_apply($db, $link, $row['baseUrl'], $row['mapSlug'], $token, $actions);
+    // the map's holes for Favourites routes (wanderer/routes.php), without the connections this run removed (the snapshot
+    // was read before the writes: a hole deleted in Tripwire would else stay "open" there until the next read)
+    $gone = [];
+    if (!$held) foreach ($actions as $a) if ($a['op'] === 'delete' && $a['kind'] === 'conn' && (string) ($a['wid'] ?? '') !== '') $gone[(string) $a['wid']] = true;
+    wanderer_routes_save($db, $row, $snap, $gone);
     // both ways: what didn't go out, so the import doesn't take Wanderer's value over it (Tripwire wins a tie)
     $unsent = !empty($opts['both']) && !$held ? wanderer_push_unsent($desired, wanderer_push_mapping($db, $link), $w) : [];
     // both ways: the Wanderer ids of the signatures this run took off the map because their system has no connection any

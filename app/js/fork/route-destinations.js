@@ -203,12 +203,13 @@ const routeDestinations = {
 		const best = routes[0] || null;
 		const near = routes.filter(function(r) { return r.jumps <= limit; });
 		// A route through Thera/Turnur or a linked Wanderer map (theraRoute), when it has fewer jumps than the best gate
-		// route; as in Favourites (theraRoute.better), a route that avoids filtered holes beats one that needs them
+		// route, unless it needs a filtered hole and the gate route doesn't. (A clean one doesn't win on cleanliness alone over
+		// an exit behind a filtered hole: it starts from any chain system, and its way there isn't judged.)
 		const alt = typeof routeDestinations.scoutRoute === "function" && !(best && best.jumps === 0) ? routeDestinations.scoutRoute(id) : null;
 		const altBad = !!(alt && alt.holeBad > 0), bestBad = !!(best && best.bad);
 		return {
 			systemID: id,
-			scout: alt && alt.status === "ok" && (!best || (altBad === bestBad ? alt.total < best.jumps : bestBad)) ? alt : null,
+			scout: alt && alt.status === "ok" && (!best || (alt.total < best.jumps && !(altBad && !bestBad))) ? alt : null,
 			best: best,
 			routes: routes,
 			onMap: !best || best.jumps === 0 ? [] : (near.length ? near : [best])

@@ -34,7 +34,7 @@ No tip: the route shows in the Favourites panel and route strip, where the route
 
 - Server (`wanderer/routes.php`): every run of a Wanderer link (import, push or both ways) keeps the map's wormhole
   connections right after its successful snapshot read (`wanderer_routes_save` in `wanderer/sync.php` and
-  `wanderer/push.php`), one row per link in the new table `fork_wanderer_routes` (created on first use; the worker's
+  `wanderer/push.php`; a push run saves after its writes, without the connections it just removed), one row per link in the new table `fork_wanderer_routes` (created on first use; the worker's
   hourly sweep removes rows of deleted links). Per hole: systems, type, size, EOL, mass, the signature IDs and
   `updated_at`. The browser never calls Wanderer; the token never leaves the server.
 - New endpoint `public/route_graph.php` (GET): the session mask's enabled links with their holes. Only the session's
@@ -52,7 +52,7 @@ No tip: the route shows in the Favourites panel and route strip, where the route
   which comes from the copy that can; a hole on the mask's chain stays labelled Tripwire. A hole of unknown size or life is used but its leg says so. Equal length
   prefers the chain's own route; a route that avoids filtered holes beats one that needs them.
 - Destinations: a route through EVE-Scout or a Wanderer map that needs a filtered hole no longer beats a clean chain
-  exit (as Favourites: `theraRoute.better`), and it judges chain holes with a fresher copy's state too
+  exit, and it judges chain holes with a fresher copy's state too
   (`theraRoute.freshenChain`).
 - The Favourites panel line and the route strip name each leg's source: Wanderer legs get a blue ring, "Wormhole
   (Wanderer: <map>)" in the tooltip, and the warp-to signature chip. "Set route in game" sets the gate waypoints as
