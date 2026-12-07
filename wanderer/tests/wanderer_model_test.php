@@ -654,6 +654,12 @@ $nk = 'c0000000-0000-4000-8000-000000000001';   // J115405 (home) -> J100376 ('C
 $names = function ($m, $k) { return [$m['holes'][$k]['state']['nameA'], $m['holes'][$k]['state']['nameB']]; };
 check('names: the far system\'s temporary name on the near side', $names($m, $nk), ['C2 west', null]);
 check('names: and not in its note as well', strpos($m['notes']['31000376']['state']['html'], 'C2 west'), false);
+$nh = $f; $nh['systems'][0]['status'] = 0; $nh['systems'][1]['temporary_name'] = 'A';   // no home: J160941 in the middle
+$nh['signatures'][0]['temporary_name'] = 'A';                                            // ABC-123 leads there, named the same
+$nhm = $modelOf($nh);
+check('names: a middle system with no home: a name a side leading to it has is not in its note either', strpos($nhm['notes']['31000376']['state']['html'], 'Temporary name'), false);
+$nh['systems'][1]['temporary_name'] = 'Typed';
+check('names: ... one of its own (a Wanderer user\'s) still is', strpos($modelOf($nh)['notes']['31000376']['state']['html'], 'Temporary name: Typed') !== false, true);
 $fn = $f;
 $fn['signatures'][3]['temporary_name'] = 'B';            // DEF-456, J115405 -> 31000007
 $fn['signatures'][6]['temporary_name'] = str_repeat('N', 120);   // MNO-345, a lone K162

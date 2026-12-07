@@ -1058,7 +1058,7 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   connection there, e.g. after the push took it off both ways (what the push took off as solo in the same run is let
   go of at once, also when the map's last hole just closed); otherwise an answer without any wormhole connection is taken as before, Wanderer lists `[]` on its
   errors). Structures -> the Structures panel (note "From Wanderer: ...").
-  A system's custom / temporary name (not a temporary name that comes in as a chain name, see "Chain names"), tag,
+  A system's custom / temporary name (not a temporary name that comes in as a chain name or is a hole side's leading to it, see "Chain names"), tag,
   status, labels, lock and description -> one "From Wanderer" system note per
   system (escaped; edited by a user, the sync leaves it alone; also for a system with no connection: it adds nothing to the
   chain and carries what Wanderer users marked on purpose). Not imported: gates and jump bridges, anomalies, system

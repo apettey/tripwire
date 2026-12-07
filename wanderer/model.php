@@ -498,10 +498,20 @@ function wanderer_model(array $systems, array $signatures, ?array $structures, $
         }
     }
     unset($h);
-    // a system whose temporary name is carried as the name of the hole it is reached through: not in its note as well
-    // (the push writes Tripwire's names there: no note echoing them)
-    foreach ($parents as $sysID => $_) {
-        if (!isset($out['notes'][(string) $sysID], $onMap[$sysID])) continue;
+    // a system whose temporary name is carried as the name of the hole it is reached through, or is the name of a hole
+    // side leading to it (a loop, a group with no home: the push writes Tripwire's names there): not in its note as well,
+    // no note echoing them
+    $leading = [];
+    foreach ($out['holes'] as $h) foreach ([[0, 'b'], [1, 'a']] as [$i, $far]) {
+        $sk = $h['sigKeys'][$i];
+        if ($sk !== null && ($n = wanderer_name($usable[$sk]['temporary_name'] ?? '', WANDERER_TW_NAME_MAX)) !== null) $leading[$h[$far]][] = $n;
+    }
+    foreach (array_keys($out['notes']) as $sysID) {
+        $sysID = (int) $sysID;
+        if (!isset($onMap[$sysID], $tnames[$sysID])) continue;
+        $chain = isset($parents[$sysID]);
+        foreach ($leading[$sysID] ?? [] as $n) if (wanderer_name_same($n, $tnames[$sysID])) $chain = true;
+        if (!$chain) continue;
         $f = wanderer_note_fields(['temporary_name' => null] + $onMap[$sysID]);
         if ($f) $out['notes'][(string) $sysID]['state']['html'] = wanderer_note_html($f, (string) $mapName);
         else unset($out['notes'][(string) $sysID]);
