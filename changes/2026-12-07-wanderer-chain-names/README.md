@@ -96,7 +96,8 @@ No tip: nothing new to find; the names simply match on both maps.
   counts as the push's own (`set`) only when the push wrote it; a name the push wrote on a system no connection holds
   any more (its hole closed) is cleared, so it never comes back on another hole there; a record keeps the Wanderer id of
   the connection the system is reached through (`via`): a different one (removed and added back, which clears its
-  temporary name) is a first look, so the name is written again.
+  temporary name) is a first look, so the name is written again, unless the name on the map is still the push's own:
+  then the new hole's name (or none) replaces it.
 - Known limits: a name over 12 characters is clipped in Wanderer (Tripwire keeps it whole; compared clipped, so it
   never goes back); a system's name needs a home or a single connection to tell which hole it belongs to (in a loop,
   or the middle of a group with no home, only the signatures' temporary names are used); a first link keeps differing

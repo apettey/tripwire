@@ -535,6 +535,11 @@ check('names: ... not one a Wanderer user typed, nor while a connection holds it
 $vw = $nsys([HOME => null, J2 => null]); $vw['conns'][HOME . ':' . J2] = ['id' => 'c-new', 'source' => HOME, 'target' => J2, 'have' => []];
 $vrow = [HOME => ['state' => ['name' => null]], J2 => ['state' => ['name' => 'A', 'set' => true, 'via' => 'c-old']]];
 check('names: a system Wanderer re-added (another connection): named again', $acts(wanderer_push_names($d, $vrow, $vw, HOME, [])), [[J2, true, 'A', 'A', false]]);
+$vo = $nsys([HOME => null, J2 => 'AA']); $vo['conns'][HOME . ':' . J2] = ['id' => 'c-new', 'source' => HOME, 'target' => J2, 'have' => []];
+$vrow2 = [HOME => ['state' => ['name' => null]], J2 => ['state' => ['name' => 'AA', 'set' => true, 'via' => 'c-old']]];
+check('names: reached through another hole now, the push\'s own old name on the map: replaced', $acts(wanderer_push_names($d, $vrow2, $vo, HOME, [])), [[J2, true, 'A', 'A', false]]);
+$dz = $d; unset($dz['names'][HOME . ':' . J2]);
+check('names: ... or cleared when the new hole has none', $acts(wanderer_push_names($dz, $vrow2, $vo, HOME, [])), [[J2, true, '', null, false]]);
 $vrow[J2]['state']['via'] = 'c-new';
 check('names: the same connection: a blank there is a Wanderer user\'s clear, kept', $acts(wanderer_push_names($d, $vrow, $vw, HOME, [])), []);
 $um = wanderer_push_names_unmark($nsys([HOME => null, J2 => 'A', J3 => 'Mine', 31000400 => 'Z']),

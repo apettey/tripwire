@@ -698,7 +698,9 @@ function wanderer_push_names(array $desired, array $rows, array $w, $home, array
         $via = isset($parents[$id]) ? (string) ($w['conns'][$parents[$id]]['id'] ?? '') : '';
         $rowVia = (string) ($row['state']['via'] ?? '');
         $old = $row['state']['name'] ?? null;
-        $write = wanderer_name_take($sys['tname'], $name, $old, $row !== null && ($via === '' || $rowVia === '' || $via === $rowVia));
+        // (but a name still the push's own on the map is the push's to change: another hole it is reached through now)
+        $own = $row && !empty($row['state']['set']) && $sys['tname'] !== null && wanderer_name_same($sys['tname'], $old);
+        $write = wanderer_name_take($sys['tname'], $name, $old, $row !== null && ($own || $via === '' || $rowVia === '' || $via === $rowVia));
         $newVia = $via !== '' ? $via : $rowVia;
         if (!$write && $row && $old === $name && $newVia === $rowVia) continue;
         // ('set': the name on the map is one the push wrote, not a Wanderer user's: wanderer_push_names_unmark)

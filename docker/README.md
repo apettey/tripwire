@@ -1161,7 +1161,8 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   such hole takes the name all the named sides leading to it agree on, return bookmarks "!AA" / "<AA" left out; of
   several Home marks, the lowest id, both ways). The push records the system names it set or found, blanks too (`fork_wanderer_pushed` kind
   `tname`, key the system id, `{name, set, via}`: whether the push wrote it, the Wanderer id of the connection it is
-  reached through, a different one (the system removed and added back, which clears its name) being a first look; not
+  reached through, a different one (the system removed and added back, which clears its name) being a first look, unless the
+  name on the map is still the push's own (then the new hole's name, or none, replaces it); not
   part of the push's mapping; forgotten when the system leaves the map); both
   ways, a system name it couldn't write (refused, or over the run's write cap) keeps the import from taking Wanderer's
   name for that side (`unsent` `sys:<id>`; a signature's unsent name holds back only its own side), and a temporary name it wrote itself (not one a Wanderer user typed, even the same) does not count as a
