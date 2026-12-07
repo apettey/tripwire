@@ -22,11 +22,21 @@ var chain = new function() {
 		radial: new ChainMapRendererRadial(this)
 	};
 	
-	this.renderer = renderers[options.chain.renderer];
+	// fork: renderers in fork files (graph, app/js/fork/chain-map-renderer-graph.js) register after this file has run
+	// A saved renderer that registers late (Radial was drawn meanwhile) takes over as soon as it is there.
+	this.registerRenderer = function(name, renderer) {
+		renderers[name] = renderer;
+		if (options.chain.renderer !== name || chain.renderer === renderer) { return; }
+		if (chain.data && chain.data.rawMap) { chain.useRenderer(name); return; }
+		chain.renderer.switchFrom();
+		chain.renderer = renderer;
+		chain.renderer.switchTo();
+	};
+	this.renderer = renderers[options.chain.renderer] || renderers.radial;
 	this.renderer.switchTo();
 	
 	this.useRenderer = function(name) {
-		if(!renderers[name]) { throw 'Unknown renderer ' + name; }
+		if(!renderers[name]) { name = 'radial'; }	// fork: a renderer that never registered (e.g. a failed fork file)
 		if(chain.renderer != renderers[name]) {
 			chain.renderer.switchFrom();
 			chain.renderer = renderers[name];

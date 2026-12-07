@@ -45,10 +45,11 @@ const forkHints = {
 	//   fromName, toName, activeName: a character that isn't the active one jumped a wormhole} (multi-track.js);
 	//   history.recorded {action: add | remove | update | ...: a signature or map edit went on the undo history} (undo-history.js);
 	//   alert.shown {type: an alert source raised an in-app pop-up while Tripwire is on screen} (desktop-notify.js);
-	//   rolling.marked {wormholeID: this user marked a hole as rolling} (rolling.js)
+	//   rolling.marked {wormholeID: this user marked a hole as rolling} (rolling.js);
+	//   chain.loop {}: a chain map with a loop shaded as a ring was drawn, in any layout (loop-rings.js)
 	EVENTS: ["session.start", "idle", "jump.done", "paste.sigs", "paste.dscan", "kill.chain", "system.viewed", "panel.open",
 		"dialog.open", "dialog.close", "maskAdmin.open", "mouse.action", "chain.exit", "tracking.otherJump", "history.recorded", "alert.shown",
-		"rolling.marked"],
+		"rolling.marked", "chain.loop"],
 	DONE: ["acted", "got_it", "section_off"],	// outcomes after which a tip never comes back
 	DEFAULTS: { kind: "callout", placement: "bottom", priority: 50, maxShows: 2, cooldownHours: 72, ttlSeconds: 600, minCount: 1, audience: "all" },
 	CAPS: {

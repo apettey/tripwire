@@ -23,6 +23,7 @@ const ChainMapRendererRadial = function(owner) {
 	}
 	
 	this.drawConnection = function(ctx, node) {
+		if(node.loopCurve) { return loopRings.drawLoopConnection(ctx, node); }	// fork: a hole closing a loop (loop-rings.js)
 		const cp1 = radToCartesian({ r: node.radPosition.r - 0.5, theta: (node.radPosition.theta + 2 * node.parent.radPosition.theta) / 3.0 });
 		const cp2 = radToCartesian({ r: node.radPosition.r - 0.5, theta: (2 * node.radPosition.theta + node.parent.radPosition.theta) / 3.0 });
 		
@@ -31,6 +32,20 @@ const ChainMapRendererRadial = function(owner) {
 		} else {
 			ctx.lineTo(node.parent.position.x, node.parent.position.y);			
 		}
+	}
+	
+	/** fork: a hole closing a loop bows outwards across the rings, the short way round (offset: px sideways) */
+	this.loopCurve = function(node, parent, offset) {
+		const a = node.radPosition, b = parent.radPosition;
+		let d = b.theta - a.theta;
+		while(d > Math.PI) { d -= 2 * Math.PI; }
+		while(d < -Math.PI) { d += 2 * Math.PI; }
+		const r = Math.max(a.r, b.r) + 0.45;
+		const shift = (offset || 0) / Math.max(1, CIRCLE_SIZE.ringX(r));
+		return {
+			c1: radToCartesian({ r: a.r + 0.45 + (r - a.r - 0.45) * 0.5, theta: a.theta + d / 3 + shift }),
+			c2: radToCartesian({ r: b.r + 0.45 + (r - b.r - 0.45) * 0.5, theta: a.theta + 2 * d / 3 + shift })
+		};
 	}
 	
 	this.adjustAlignmentDelta = function(ci, rad_centre) {

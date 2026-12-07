@@ -290,7 +290,7 @@ const rollingGuide = {
 
 	/** The hole whose node was right-clicked (the node's data-sigid is the wormhole id), or null */
 	wormholeOf: function(target) {
-		const id = $(target).closest("[data-nodeid]").attr("data-sigid");
+		const id = $(target).closest(".nodeAlsoHole, [data-nodeid]").attr("data-sigid");	// .nodeAlsoHole: a loop hole (chain-map-renderer-graph.js)
 		return /^\d+$/.test(String(id || "")) && tripwire.client && tripwire.client.wormholes && tripwire.client.wormholes[id] ? Number(id) : null;
 	},
 

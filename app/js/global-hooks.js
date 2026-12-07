@@ -671,7 +671,7 @@ $("#signaturesWidget #sigTable thead").contextmenu({
 
 // Chain Map Context Menu
 $("#chainParent").contextmenu({
-	delegate: ".nodeSystem a",
+	delegate: ".nodeSystem a, .nodeAlsoHole a",	// fork: .nodeAlsoHole = another hole into the system (Graph layout, loop rings)
 	position: function(event, ui) {
         return {my: "left top-1", at: "right top", of: ui.target};
     },
@@ -679,6 +679,7 @@ $("#chainParent").contextmenu({
 	show: {effect: "slideDown", duration: 150},
 	select: function(e, ui) {
 		const nodeElem = $(ui.target[0]).closest("[data-nodeid]");
+		const holeElem = $(ui.target[0]).closest(".nodeAlsoHole, [data-nodeid]");	// fork: the hole right-clicked
 		var id = nodeElem.data("nodeid");
 		var row = nodeElem.attr("id").replace("node", "") -1;
 
@@ -714,10 +715,10 @@ $("#chainParent").contextmenu({
 				flareDetails.openDialog(id);
 				break;
 			case "mass":
-				$("#dialog-mass").data("id", nodeElem.data("sigid")).data("systemID", id).dialog("open");
+				$("#dialog-mass").data("id", holeElem.data("sigid")).data("systemID", id).dialog("open");
 				break;
 			case "ping":
-				$("#dialog-ping").data("id", nodeElem.data("sigid") || null).data("systemID", id).dialog("open");
+				$("#dialog-ping").data("id", holeElem.data("sigid") || null).data("systemID", id).dialog("open");
 				break;
 			case "collapse":
 				var toggle = options.chain.tabs[options.chain.active] ? ($.inArray(id, options.chain.tabs[options.chain.active].collapsed) == -1 ? true : false) : true;
@@ -743,7 +744,7 @@ $("#chainParent").contextmenu({
 		}
 	},
 	beforeOpen: function(e, ui) {
-		var wormholeID = $(ui.target[0]).closest("[data-nodeid]").data("sigid") || null;
+		var wormholeID = $(ui.target[0]).closest(".nodeAlsoHole, [data-nodeid]").data("sigid") || null;
 		var systemID = $(ui.target[0]).closest("[data-nodeid]").data("nodeid");
 		const systemName = tripwire.systems[systemID].name;
 

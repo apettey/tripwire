@@ -22,6 +22,7 @@ const ChainMapRendererOrgchartTop = function(owner) {
 	}
 	
 	this.drawConnection = function(ctx, node) {
+		if(node.loopCurve) { return loopRings.drawLoopConnection(ctx, node); }	// fork: a hole closing a loop (loop-rings.js)
 		const endpoint_y = node.parent.position.y; // + 10 * (3 - Math.abs(node.rad_centre - node.parent.rad_centre));
 		const ave_y = 0.5 * (node.position.y + endpoint_y);
 		const cp1 = { x: node.position.x, y: endpoint_y };
