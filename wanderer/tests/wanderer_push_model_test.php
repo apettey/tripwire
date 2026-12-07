@@ -501,10 +501,10 @@ check('names: Wanderer has it: just recorded', $acts(wanderer_push_names($d, [],
 $nrow = [HOME => ['state' => ['name' => null]], J2 => ['state' => ['name' => 'A']]];
 check('names: recorded and the same: nothing', $acts(wanderer_push_names($d, $nrow, $nsys([HOME => null, J2 => 'A']), HOME, [])), []);
 check('names: renamed in Wanderer: kept (the import brings it)', $acts(wanderer_push_names($d, $nrow, $nsys([HOME => null, J2 => 'Bob']), HOME, [])), []);
-$dr = $d; $dr['sigs'][HOME . ':abc123']['state']['temporary_name'] = 'AB';
+$dr = $d; $dr['names'][HOME . ':' . J2][J2] = 'AB';
 check('names: renamed in Tripwire: written', $acts(wanderer_push_names($dr, $nrow, $nsys([HOME => null, J2 => 'A']), HOME, [])), [[J2, true, 'AB', 'AB', false]]);
 check('names: renamed in Tripwire over a Wanderer rename: Tripwire\'s change goes', $acts(wanderer_push_names($dr, $nrow, $nsys([HOME => null, J2 => 'Bob']), HOME, [])), [[J2, true, 'AB', 'AB', false]]);
-$dc = $d; $dc['sigs'][HOME . ':abc123']['state']['temporary_name'] = null;
+$dc = $d; unset($dc['names'][HOME . ':' . J2]);
 check('names: cleared in Tripwire: the push\'s own cleared, a blank recorded', $acts(wanderer_push_names($dc, $nrow, $nsys([HOME => null, J2 => 'A']), HOME, [])), [[J2, true, '', null, false]]);
 check('names: cleared in Tripwire: one typed in Wanderer kept, a blank recorded', $acts(wanderer_push_names($dc, $nrow, $nsys([HOME => null, J2 => 'Bob']), HOME, [])), [[J2, false, '', null, false]]);
 $blankRow = [HOME => ['state' => ['name' => null]], J2 => ['state' => ['name' => null]]];
@@ -516,6 +516,14 @@ $rev = $nsys([HOME => null, J2 => null, J3 => null]);
 $named = function ($r) { return array_values(array_filter($r['actions'], function ($a) { return $a['save'] !== null; })); };
 check('names: no mask home: Wanderer\'s Home', $acts(['actions' => $named(wanderer_push_names($d, [], $rev, 31009999, []))]), [[J2, true, 'A', 'A', false]]);
 check('names: rooted at J3, J2 is reached from J3 (a nameless side): none', $named(wanderer_push_names($d, [], $rev, J3, [])), []);
+check('names: a connection Wanderer won\'t have (deleted there, gone, a gate) names nothing',
+    $named(wanderer_push_names($d, [], $nsys([HOME => null, J2 => null, J3 => null]), HOME, [], [HOME . ':' . J2 => true])), []);
+$noID = [1 => sigRow(1, '???', HOME, 'wormhole', 'A'), 2 => sigRow(2, null, J2), 3 => sigRow(3, '', J2, 'wormhole', '!A'), 4 => sigRow(4, 'ret111', J3, 'wormhole', '!AA')];
+$dn = wanderer_push_desired($noID, [1 => $hl[1], 2 => ['id' => 2, 'initialID' => 3, 'secondaryID' => 4, 'type' => 'H296', 'parent' => 'initial', 'life' => 'stable', 'mass' => 'stable']], $types, $now);
+check('names: a side with no signature ID yet still names the system it leads to', $acts(['actions' => $named(wanderer_push_names($dn, [], $nsys([HOME => null, J2 => null, J3 => null]), HOME, []))]),
+    [[J2, true, 'A', 'A', false]]);
+check('names: no home: return bookmarks ("!A", "!AA") neither name a system nor stand against a name', $acts(['actions' => $named(wanderer_push_names($dn, [], $nsys([HOME => null, J2 => null, J3 => null]), 0, []))]),
+    [[J2, true, 'A', 'A', false]]);
 $um = wanderer_push_names_unmark($nsys([HOME => null, J2 => 'A', J3 => 'Mine']), [J2 => ['state' => ['name' => 'A']], J3 => ['state' => ['name' => 'A']]]);
 check('names: a name the push set doesn\'t mark a system; one typed in Wanderer does', [$um['systems'][J2]['marked'], $um['systems'][J3]['marked'], $um['systems'][HOME]['marked']], [false, true, true]);
 check('names: a link records no name where Wanderer has none (so it is still sent)', [wanderer_push_link_state(['temporary_name' => 'A'], [])['temporary_name'],

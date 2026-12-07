@@ -148,7 +148,7 @@ function wanderer_push_dest($generic) {
  * obj], 'stats' => [...], 'tw' => ["conn:key" | "sig:key" => ['hole' | 'sig', Tripwire id]]]; an object is ['key', ..., 'state' => the fields written to Wanderer (null: not known, not sent)].
  */
 function wanderer_push_desired(array $sigs, array $holes, array $holeTypes, $now) {
-    $out = ['systems' => [], 'conns' => [], 'sigs' => [], 'stats' => ['holes' => 0, 'signatures' => 0, 'skipped' => 0], 'tw' => []];
+    $out = ['systems' => [], 'conns' => [], 'sigs' => [], 'names' => [], 'stats' => ['holes' => 0, 'signatures' => 0, 'skipped' => 0], 'tw' => []];
     $inHole = [];
     ksort($holes);   // the oldest hole wins where two share a pair of systems or a signature
     foreach ($holes as $h) {
@@ -174,6 +174,12 @@ function wanderer_push_desired(array $sigs, array $holes, array $holeTypes, $now
                 ]];
                 $out['systems'][$a] = $out['systems'][$b] = true;
                 $out['tw']['conn:' . $key] = ['hole', (int) $h['id']];
+            }
+            // the chain names of its sides, by the system each leads to (also a side with no signature ID yet; of two
+            // holes between the same systems, the named one, the older when both are): wanderer_push_names
+            foreach ([[$sa, $b], [$sb, $a]] as [$s, $to]) {
+                $n = wanderer_name($s['name'] ?? '', WANDERER_NAME_MAX);
+                if ($n !== null && !isset($out['names'][$key][$to])) $out['names'][$key][$to] = $n;
             }
         }
         foreach ([[$sa, $b, 'initial'], [$sb, $a, 'secondary']] as [$s, $other, $side]) {
@@ -622,26 +628,26 @@ function wanderer_push_names_unmark(array $w, array $rows) {
  * all the named signatures leading to it agree on, else it is left as it is. $desired: wanderer_push_desired() without
  * solo signatures (wanderer_push_drop_solo); $rows: the push's name records ([system id => ['state' => ['name' => what
  * it last set or found]]], fork_wanderer_pushed kind 'tname'); $w: wanderer_push_index(); $creating: [system id => true]
- * the push adds this run. Returns [['key' => system id, 'write' => bool (PUT /systems/<id> temporary_name 'value'),
+ * the push adds this run; $skip: ["low:high" => true] connections Wanderer won't have (a Wanderer user deleted it while
+ * Tripwire keeps the hole, one the import knows is gone, a gate or jump bridge there: wanderer_push_drop_solo's), left out
+ * as the import's view of the map leaves them out. Returns [['key' => system id, 'write' => bool (PUT /systems/<id> temporary_name 'value'),
  * 'value' => the name sent ('' clears), 'save' => the name to record (null: none), 'forget' => drop the record (the
  * system is off the map)], 'pending' => int
  * (named systems not on the map until this run adds them: named next run)].
  */
-function wanderer_push_names(array $desired, array $rows, array $w, $home, array $creating) {
+function wanderer_push_names(array $desired, array $rows, array $w, $home, array $creating, array $skip = []) {
     $edges = [];
-    foreach ($desired['conns'] as $key => $c) $edges[] = [(int) $c['source'], (int) $c['target'], (string) $key];
+    foreach ($desired['conns'] as $key => $c) if (!isset($skip[$key])) $edges[] = [(int) $c['source'], (int) $c['target'], (string) $key];
     $root = (int) $home;
     $inChain = function ($id) use ($desired) { foreach ($desired['conns'] as $c) if ((int) $c['source'] === $id || (int) $c['target'] === $id) return true; return false; };
     if (!$inChain($root) && !isset($w['systems'][$root])) $root = (int) ($w['home'] ?? 0);
     $parents = wanderer_name_parents($edges, $root);
-    // what each system is named from: [system => [connection key => name of the side in the other system]]
+    // what each system is named from: [system => [connection key => name of the side in the other system]] (the holes'
+    // names, wanderer_push_desired; not a return bookmark, "!AA" / "<AA": hole-naming.js RETURN_PREFIXES)
     $from = [];
-    foreach ($desired['sigs'] as $s) {
-        $to = (int) ($s['state']['linked_system_id'] ?? 0);
-        if (!$to || !array_key_exists('temporary_name', $s['state'])) continue;
-        $key = min($to, (int) $s['systemID']) . ':' . max($to, (int) $s['systemID']);
-        // (several holes between the same two systems: the named one, the first when both are)
-        if (isset($desired['conns'][$key]) && ($from[$to][$key] ?? null) === null) $from[$to][$key] = $s['state']['temporary_name'];
+    foreach ($desired['names'] ?? [] as $key => $ends) {
+        if (!isset($desired['conns'][$key]) || isset($skip[$key])) continue;
+        foreach ($ends as $to => $n) if (strpos('!<', $n[0]) === false) $from[(int) $to][$key] = $n;
     }
     $want = [];   // system => name (null: none); a system left out has no say
     foreach ($desired['systems'] as $id => $_) {

@@ -65,7 +65,9 @@ No tip: nothing new to find; the names simply match on both maps.
   `temporary_name` (clipped to 12): a create sends it, an adopt / link fills only a blank one (a link both ways writes
   just that field, `wanderer_push_link_state`), an update writes it where `wanderer_name_take` says ('' clears the
   push's own) and otherwise sends Wanderer's back. System names (`wanderer_push_names`): the name of the hole each
-  system is reached through from home (a system without one: the name all named signatures leading to it agree on),
+  system is reached through from home, over the connections Wanderer has or gets (not one a Wanderer user deleted, one
+  gone from the map, a gate's pair: as the import sees the map), also from a side with no signature ID yet (a system
+  without one: the name all the named sides leading to it agree on, return bookmarks "!AA" / "<AA" left out),
   written with `PUT /systems/<id> {temporary_name}` and recorded in `fork_wanderer_pushed` as kind `tname` (key the
   system id, `{name}`, a blank too, so a name Tripwire gives later is a change; forgotten when the system leaves the
   map; left out of the push's mapping). A system the push adds is named on the next run (10 s later;

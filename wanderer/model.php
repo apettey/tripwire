@@ -483,7 +483,9 @@ function wanderer_model(array $systems, array $signatures, ?array $structures, $
     $edges = [];
     foreach ($out['holes'] as $ck => $h) $edges[] = [$h['a'], $h['b'], (string) $ck];
     $home = (int) ($opts['home'] ?? 0);
-    $parents = wanderer_name_parents($edges, isset($onMap[$home]) ? $home : (int) $out['stats']['homeSystemID']);
+    // (Wanderer's Home: of several, the lowest id, as the push takes it: wanderer_push_index)
+    $marked = array_keys(array_filter($onMap, function ($s) { return (int) ($s['status'] ?? 0) === 8; }));
+    $parents = wanderer_name_parents($edges, isset($onMap[$home]) ? $home : ($marked ? min($marked) : 0));
     foreach ($out['holes'] as $ck => &$h) {
         foreach ([['A', 0, 'b'], ['B', 1, 'a']] as [$side, $i, $far]) {
             $sk = $h['sigKeys'][$i];

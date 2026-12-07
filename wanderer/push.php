@@ -355,7 +355,12 @@ function wanderer_push_run(PDO $db, array $row, array $opts = []) {
     if (!$held) {
         $creating = [];
         foreach ($actions as $a) if ($a['op'] === 'create' && $a['kind'] === 'sys') $creating[(int) $a['key']] = true;
-        $names = wanderer_push_names($withoutSolo, $nameRows, $w, $opts['home'], $creating);
+        // (connections Wanderer won't have are left out, as the import leaves them out: wanderer_push_drop_solo's)
+        $skip = [];
+        foreach ($withoutSolo['conns'] as $key => $_) {
+            if (!empty($mapping['conn:' . $key]['dismissed']) || isset($opts['gone']['conn:' . $key]) || (isset($w['others'][$key]) && !isset($w['conns'][$key]))) $skip[$key] = true;
+        }
+        $names = wanderer_push_names($withoutSolo, $nameRows, $w, $opts['home'], $creating, $skip);
     }
     $counts = $held ? ['created' => 0, 'adopted' => 0, 'updated' => 0, 'removed' => 0, 'dismissed' => 0, 'moved' => 0, 'errors' => 0, 'pending' => 0, 'byKind' => [], 'fatal' => null]
         : wanderer_push_apply($db, $link, $row['baseUrl'], $row['mapSlug'], $token, $actions, $names['actions']);

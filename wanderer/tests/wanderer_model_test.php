@@ -664,6 +664,8 @@ $fn['systems'][3]['temporary_name'] = 'Bee';
 check('names: the system\'s wins over its signature\'s', $names($modelOf($fn), 'c0000000-0000-4000-8000-000000000003'), ['Bee', null]);
 $fn['systems'][0]['temporary_name'] = 'Z';
 check('names: the mask\'s home is the root when on the map', $names($modelOf($fn, ['home' => 31000376]), $nk), [null, 'Z']);
+$two = $fn; $two['systems'][1]['status'] = 8;   // J160941 marked Home too: the lower id, so the root (listed second)
+check('names: of several Home marks, the lowest id (as the push)', $names($modelOf($two), $nk), [null, 'Z']);
 check('names: a home not on the map: Wanderer\'s Home', $names($modelOf($fn, ['home' => 31000142]), $nk), ['C2 west', 'K']);
 // the plan: written only where wanderer_name_take says, else Wanderer's name recorded (rebase)
 $nmap = ['hole:' . $nk => ['kind' => 'hole', 'key' => $nk, 'ids' => [900, 901, 902], 'origin' => 'created', 'quiet' => false, 'dismissed' => false, 'state' => $m['holes'][$nk]['state']]];

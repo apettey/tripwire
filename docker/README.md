@@ -1154,8 +1154,10 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   with no home, has none; a blank one counts, so clearing it in Wanderer is a change), else its signature's temporary
   name; a lone wormhole signature its own (clipped to Tripwire's 100). **Push:** a hole side's name goes out as its signature's `temporary_name` (clipped to Wanderer's 12, its system
   dialog's limit) and, by `PUT /api/maps/<map>/systems/<solar system id>` `{temporary_name}`, as the temporary name of
-  the system the hole leads to (the same rule from home; a system with no such hole takes the name all the named
-  signatures leading to it agree on). The push records the system names it set or found, blanks too (`fork_wanderer_pushed` kind
+  the system the hole leads to (the same rule from home, over the connections Wanderer has or gets: not one a Wanderer
+  user deleted, one gone from the map or a gate's pair; a side with no signature ID yet counts too; a system with no
+  such hole takes the name all the named sides leading to it agree on, return bookmarks "!AA" / "<AA" left out; of
+  several Home marks, the lowest id, both ways). The push records the system names it set or found, blanks too (`fork_wanderer_pushed` kind
   `tname`, key the system id, `{name}`; not part of the push's mapping; forgotten when the system leaves the map); both
   ways, a system name it couldn't write (refused, or over the run's write cap) keeps the import from taking Wanderer's
   name for that side (`unsent` `sys:<id>`; a signature's unsent name holds back only its own side), and a temporary name it set does not count as a
