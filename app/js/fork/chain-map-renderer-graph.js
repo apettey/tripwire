@@ -46,18 +46,40 @@ const chainGraph = {
 		return chainGraph.decode(m[1].replace(/<[^>]*>/g, "")).replace(/\s+/g, " ").trim();
 	},
 
-	/** The name of the hole into a row's system: the name of its signature on the near side (whichever line the user shows
-	it on, Settings > Chain Map), else the name of the far side's signature (holes are often named on one side only:
-	otherNames are the names of both signatures of the hole), else its type as the node shows it (e.g. K162) */
-	holeName: function(row, markup, otherNames) {
+	/** A hole's two signatures as a row shows it. near: the one in the parent's system (the fork's hole naming puts the
+	name of the hole into a system on the signature in the system before it, so near.name is what the node shows); far:
+	the one in the row's own system. sides (optional, from tripwire.client): [{ systemID, id, name }] of both signatures,
+	for the far side. @return { near: { id, name }, far: { id, name }, type: what the row's type line shows (e.g. K162) } */
+	sidesOf: function(row, markup, parentSystemID, sides) {
 		const path = row && Array.isArray(row.pathHome) ? row.pathHome : null;
 		const child = path && path.length ? path[path.length - 1] : null;
-		if (child && !child.path && child.systemID == row.c[0].systemID) {
-			const name = String(child.name || "").trim();
-			if (name) { return name; }
-		}
-		const other = (otherNames || []).map(function(n) { return String(n || "").trim(); }).filter(function(n) { return !!n; })[0];
-		return other || chainGraph.nameOf(markup);
+		const own = row && row.c && row.c[0] ? row.c[0].systemID : null;
+		const fromRow = !!(child && !child.path && child.systemID == own);
+		const attr = /data-inSigid=['"]([^'"]*)['"]/i.exec(String(markup || ""));
+		const type = chainGraph.nameOf(markup);
+		const near = { id: fromRow && child.sigIndex !== undefined ? child.sigIndex : (attr ? attr[1] : null), name: fromRow ? String(child.name || "").trim() : "" };
+		const far = { id: null, name: "" };
+		const base = function(s) { return String(s === undefined || s === null ? "" : s).split("|")[0]; };
+		(sides || []).forEach(function(s) {
+			if (!s) { return; }
+			const name = String(s.name || "").trim(), id = s.id === undefined ? null : s.id;
+			if (base(s.systemID) === base(own)) { far.name = name; far.id = id; }
+			else if (base(s.systemID) === base(parentSystemID)) { near.name = name; if (id !== null) { near.id = id; } }
+		});
+		return { near: near, far: far, type: type };
+	},
+
+	/** Point a hole the way it was named: from the system whose signature carries the name into the other one (a hole
+	named on the far side only is turned round). A hole named on neither side keeps the way chain.nodes() found it and
+	goes by its type. Sets edge.from/to, name, sig (the signature giving the name), named, reversed. */
+	orient: function(e) {
+		const h = e.hole || { near: { id: null, name: "" }, far: { id: null, name: "" }, type: "" };
+		e.reversed = false;
+		e.named = true;
+		if (h.near.name) { e.name = h.near.name; e.sig = h.near; }
+		else if (h.far.name) { const f = e.from; e.from = e.to; e.to = f; e.reversed = true; e.name = h.far.name; e.sig = h.far; }
+		else { e.name = h.type; e.sig = h.near; e.named = false; }
+		return e;
 	},
 
 	/** Whether a row stands for a real system that may be merged with another row of the same system: a known (numeric)
@@ -71,13 +93,15 @@ const chainGraph = {
 	},
 
 	/** Build the graph from chain.nodes() output: map.rows (c[0] = {v, f, systemID}, c[1] = {v: parent id}) and
-	lines ([childId, parentId, modifiers, holeId]). Rows are in breadth-first order from the root(s), so the first row of a
-	system is the one with the fewest holes from home: later rows of that system are merged into it.
+	lines ([childId, parentId, modifiers, holeId]). Rows are in breadth-first order from the root(s); the first row of a
+	system becomes its node, later rows of that system (chain.nodes' loop rows) are merged into it and their hole becomes
+	an extra edge. Every edge is then pointed the way its hole is named (orient).
 	@return { nodes: [node], byId, edges: [edge], extras: [edge] }
-	node: { id, parent, systemID, markup, classes, name, alsoNames, line, children (tree), index }
-	edge: { id, from, to, kind: "tree" | "extra", line, name } (from = the parent side, to = the child side)
-	@param holeNames optional function(holeId) -> the names of the hole's two signatures */
-	build: function(map, lines, holeNames) {
+	node: { id, parent (row tree), systemID, markup, classes, line, children (row tree), index }
+	edge: { id (the row), from, to, kind: "tree" | "extra" (row tree or merged loop row), line, holeId, markup (the
+	row's), hole (sidesOf), name, sig, named, reversed }
+	@param holeSides optional function(holeId) -> [{ systemID, id, name }] of the hole's two signatures */
+	build: function(map, lines, holeSides) {
 		const rows = (map && map.rows) || [];
 		const lineByChild = {};
 		(lines || []).forEach(function(l) { if (l && lineByChild[l[0]] === undefined) { lineByChild[l[0]] = l; } });
@@ -96,16 +120,17 @@ const chainGraph = {
 			const systemID = cell.systemID;
 			const canMerge = chainGraph.mergeable(id, systemID, classes, markup);
 			const line = lineByChild[id] || [id, parent, [], null];
-			const name = chainGraph.holeName(row, markup, holeNames && line[3] !== null && line[3] !== undefined ? holeNames(line[3]) : null);
+			const holeId = line[3] === undefined ? null : line[3];
+			const hole = parent === null ? null :
+				chainGraph.sidesOf(row, markup, byId[parent].systemID, holeSides && holeId !== null ? holeSides(holeId) : null);
 			if (parent !== null && canMerge && firstBySystem[String(systemID)]) {
-				// A loop: this system is on the map already. Its hole becomes an extra connection to that node.
+				// A loop: this system is on the map already. Its hole becomes an extra edge to that node.
 				const target = firstBySystem[String(systemID)];
 				alias[id] = target.id;
 				if (String(parent) !== String(target.id)) {
-					const extra = { id: id, from: parent, to: target.id, kind: "extra", line: line, name: name };
+					const extra = chainGraph.orient({ id: id, from: parent, to: target.id, kind: "extra", line: line, holeId: holeId, markup: markup, hole: hole });
 					extras.push(extra);
 					edges.push(extra);
-					if (name && target.alsoNames.indexOf(name) < 0) { target.alsoNames.push(name); }
 				}
 				return;
 			}
@@ -114,104 +139,124 @@ const chainGraph = {
 				const twin = byId[parent].children.filter(function(c) { return c.systemID == systemID && c.classes.indexOf("calc") >= 0; })[0];
 				if (twin) { alias[id] = twin.id; return; }
 			}
-			const node = { id: id, parent: parent, systemID: systemID, markup: markup, classes: classes, name: name,
-				alsoNames: [], line: line, children: [], index: nodes.length };
+			const node = { id: id, parent: parent, systemID: systemID, markup: markup, classes: classes, name: "",
+				alsoNames: [], alsoEdges: [], line: line, children: [], index: nodes.length };
 			nodes.push(node);
 			byId[id] = node;
 			if (parent !== null) {
 				byId[parent].children.push(node);
-				edges.push({ id: id, from: parent, to: id, kind: "tree", line: line, name: name });
+				edges.push(chainGraph.orient({ id: id, from: parent, to: id, kind: "tree", line: line, holeId: holeId, markup: markup, hole: hole }));
 			}
 			if (canMerge && !firstBySystem[String(systemID)]) { firstBySystem[String(systemID)] = node; }
 		});
 		return { nodes: nodes, byId: byId, edges: edges, extras: extras };
 	},
 
-	/** Lay the graph out in layers: hide the systems under collapsed ones, find the connected parts (each drawn as its own
-	map), the layer of every system (fewest holes from a root), the tree of shortest ways home and the loops.
-	@param collapsed system IDs whose systems below them are hidden
-	@return graph with: visible nodes (hidden ones get .hidden), components: [{ roots, nodes, edges, cycles, layers }],
-	node.depth, node.homeEdge / node.homeParent (the next hole / system on the shortest way home), node.kids (that tree's
-	children), node.cycles, node.waysHome */
+	/** Which systems are shown, the tree they hang in, the connected parts (each drawn as its own map), the loops and the
+	ways home.
+	Shown: what is reachable from the home system(s) over the holes, without going on past a collapsed system; a hole
+	leaving a collapsed system is not drawn (the holes into it are).
+	Tree: each system hangs from the system before it by the hole names (breadth first from home, following each hole
+	the way it is named), so a system reached by two named holes ("DEA" and "AAABCA") is the one with the "also" name.
+	A system reached only against a hole's name hangs from the first shown system it has a hole to.
+	Layer (node.depth) = holes from home in that tree. Every shown hole that is not in the tree closes a loop.
+	Ways home: through each of the system's holes, the fewest jumps home not passing the system itself.
+	@param collapsed system IDs whose systems beyond them are hidden
+	@return graph with: visible, visibleEdges, components: [{ roots, nodes, edges, cycles, layers }]; per node hidden,
+	collapsed, depth, homeEdge / homeParent (tree), kids, name (the hole it hangs from), alsoEdges / alsoNames (the other
+	holes into it), cycles, dist (fewest jumps home), waysHome [{ via, jumps }] (shortest first), wayHome [edge] */
 	analyse: function(graph, collapsed) {
 		const collapsedIds = (collapsed || []).map(function(s) { return String(s); });
 		const byId = graph.byId;
-		// Hidden: everything under a collapsed system in the original tree
-		const hide = function(node) {
-			node.children.forEach(function(c) { c.hidden = true; hide(c); });
-		};
-		graph.nodes.forEach(function(n) { n.hidden = false; });
+		const incident = {};
 		graph.nodes.forEach(function(n) {
-			if (!n.hidden && collapsedIds.indexOf(String(n.systemID)) >= 0) { n.collapsed = true; hide(n); }
+			n.hidden = true; n.collapsed = collapsedIds.indexOf(String(n.systemID)) >= 0;
+			n.depth = undefined; n.homeEdge = null; n.homeParent = null; n.kids = []; n.cycles = []; n.waysHome = []; n.wayHome = [];
+			n.alsoEdges = []; n.alsoNames = []; n.dist = undefined; n.name = "";
+			incident[n.id] = [];
 		});
-		const visible = graph.nodes.filter(function(n) { return !n.hidden; });
-		const edges = graph.edges.filter(function(e) { return !byId[e.from].hidden && !byId[e.to].hidden; });
-		const adjacency = {};
-		visible.forEach(function(n) { adjacency[n.id] = []; n.depth = undefined; n.homeEdge = null; n.homeParent = null; n.kids = []; n.cycles = []; n.waysHome = []; });
-		edges.forEach(function(e) {
-			adjacency[e.from].push({ edge: e, other: e.to });
-			adjacency[e.to].push({ edge: e, other: e.from });
-		});
-		// Connected parts, in order of their first root
-		const components = [];
-		const componentOf = {};
-		visible.forEach(function(start) {
-			if (start.parent !== null || componentOf[start.id] !== undefined) { return; }
-			const comp = { roots: [], nodes: [], edges: [], cycles: [], layers: [] };
-			const index = components.length;
-			components.push(comp);
-			const stack = [start.id];
-			componentOf[start.id] = index;
-			while (stack.length) {
-				const id = stack.pop();
-				adjacency[id].forEach(function(a) {
-					if (componentOf[a.other] === undefined) { componentOf[a.other] = index; stack.push(a.other); }
+		graph.edges.forEach(function(e) { incident[e.from].push(e); incident[e.to].push(e); });
+		const other = function(e, n) { return byId[String(e.from) === String(n.id) ? e.to : e.from]; };
+		// From a shown system over a hole: not on past a collapsed system, nor into one over a hole leaving it
+		const step = function(u, e) {
+			if (u.collapsed) { return null; }
+			const v = other(e, u);
+			return v.collapsed && String(e.from) === String(v.id) ? null : v;
+		};
+		const reached = [];
+		const reach = function(v, u, e) {
+			v.hidden = false; v.depth = u ? u.depth + 1 : 0; v.homeEdge = e || null; v.homeParent = u || null;
+			if (u) { u.kids.push(v); }
+			reached.push(v);
+		};
+		graph.nodes.forEach(function(n) { if (n.parent === null) { reach(n, null, null); } });
+		let head = 0;
+		const forward = function() {
+			while (head < reached.length) {
+				const u = reached[head++];
+				incident[u.id].forEach(function(e) {
+					if (String(e.from) !== String(u.id)) { return; }
+					const v = step(u, e);
+					if (v && v.hidden) { reach(v, u, e); }
 				});
 			}
+		};
+		forward();
+		for (;;) {	// systems reached only against a hole's name
+			let found = null;
+			for (let i = 0; i < reached.length && !found; i++) {
+				const u = reached[i];
+				for (let j = 0; j < incident[u.id].length; j++) {
+					const e = incident[u.id][j], v = step(u, e);
+					if (v && v.hidden) { found = [v, u, e]; break; }
+				}
+			}
+			if (!found) { break; }
+			reach(found[0], found[1], found[2]);
+			forward();
+		}
+		const visible = graph.nodes.filter(function(n) { return !n.hidden; });
+		visible.forEach(function(n) { n.kids.sort(function(a, b) { return a.index - b.index; }); });
+		const edges = graph.edges.filter(function(e) { return !byId[e.from].hidden && !byId[e.to].hidden && !byId[e.from].collapsed; });
+
+		// Connected parts, in order of their first home
+		const up = {};
+		const find = function(id) { id = String(id); while (up[id] !== id) { up[id] = up[up[id]]; id = up[id]; } return id; };
+		visible.forEach(function(n) { up[String(n.id)] = String(n.id); });
+		edges.forEach(function(e) { const a = find(e.from), b = find(e.to); if (a !== b) { up[b] = a; } });
+		const components = [], compOf = {};
+		visible.forEach(function(n) {
+			if (n.parent !== null) { return; }
+			const k = find(n.id);
+			if (compOf[k] === undefined) { compOf[k] = components.length; components.push({ roots: [], nodes: [], edges: [], cycles: [], layers: [] }); }
 		});
 		visible.forEach(function(n) {
-			const comp = components[componentOf[n.id]];
-			if (!comp) { return; }	// unreachable (cannot happen: every row hangs off a root)
+			const comp = components[compOf[find(n.id)]];
 			comp.nodes.push(n);
 			if (n.parent === null) { comp.roots.push(n); }
 		});
-		edges.forEach(function(e) { const comp = components[componentOf[e.from]]; if (comp) { comp.edges.push(e); } });
+		edges.forEach(function(e) { components[compOf[find(e.from)]].edges.push(e); });
 
 		components.forEach(function(comp) {
-			// Breadth-first from the roots over every hole: the layer of a system is its fewest holes from home
-			let queue = comp.roots.slice();
-			comp.roots.forEach(function(r) { r.depth = 0; });
-			while (queue.length) {
-				const next = [];
-				queue.forEach(function(n) {
-					adjacency[n.id].forEach(function(a) {
-						const o = byId[a.other];
-						if (o.depth === undefined) { o.depth = n.depth + 1; next.push(o); }
-					});
-				});
-				queue = next;
-			}
-			// The way home: the node's own hole when it leads one layer up (always, for chain.nodes' breadth-first rows),
-			// else the first hole that does
-			comp.nodes.forEach(function(n) {
-				if (n.parent === null) { return; }
-				const own = edges.filter(function(e) { return e.kind === "tree" && e.to === n.id; })[0];
-				if (own && byId[own.from].depth === n.depth - 1) { n.homeEdge = own; }
-				else {
-					const up = adjacency[n.id].filter(function(a) { return byId[a.other].depth === n.depth - 1; })[0];
-					n.homeEdge = up ? up.edge : null;
-				}
-				if (n.homeEdge) { n.homeParent = byId[n.homeEdge.from === n.id ? n.homeEdge.to : n.homeEdge.from]; }
-			});
-			comp.nodes.forEach(function(n) { if (n.homeParent) { n.homeParent.kids.push(n); } });	// in row order
 			comp.nodes.forEach(function(n) {
 				while (comp.layers.length <= n.depth) { comp.layers.push([]); }
 				comp.layers[n.depth].push(n);
+				n.name = n.homeEdge ? n.homeEdge.name || "" : "";
 			});
-			// Every hole that is not on a way home closes a loop: the ways home of its two ends up to where they meet
+			// Neighbours, each system's tree hole first (ties go the way the tree goes)
+			const adj = {};
+			comp.nodes.forEach(function(n) { adj[n.id] = n.homeEdge ? [{ edge: n.homeEdge, other: n.homeParent }] : []; });
+			comp.edges.forEach(function(e) {
+				const a = byId[e.from], b = byId[e.to];
+				if (a.homeEdge !== e) { adj[a.id].push({ edge: e, other: b }); }
+				if (b.homeEdge !== e) { adj[b.id].push({ edge: e, other: a }); }
+			});
+			// Every hole not in the tree: an "also" name on the system it leads into, and the loop it closes
 			comp.edges.forEach(function(e) {
 				const a = byId[e.to], b = byId[e.from];
 				if (a.homeEdge === e || b.homeEdge === e) { return; }
+				a.alsoEdges.push(e);
+				if (e.name && a.alsoNames.indexOf(e.name) < 0) { a.alsoNames.push(e.name); }
 				const cycle = chainGraph.cycleFor(e, a, b);
 				if (cycle) {
 					cycle.index = comp.cycles.length;
@@ -219,7 +264,50 @@ const chainGraph = {
 					cycle.nodes.forEach(function(n) { n.cycles.push(cycle); });
 				}
 			});
-			comp.nodes.forEach(function(n) { n.waysHome = chainGraph.waysHome(n); });
+			// Fewest jumps home (optionally not through one system)
+			const distances = function(skip) {
+				const d = {};
+				let queue = comp.roots.filter(function(r) { return r !== skip; });
+				queue.forEach(function(r) { d[r.id] = 0; });
+				while (queue.length) {
+					const next = [];
+					queue.forEach(function(u) {
+						adj[u.id].forEach(function(a) {
+							if (a.other === skip || d[a.other.id] !== undefined) { return; }
+							d[a.other.id] = d[u.id] + 1;
+							next.push(a.other);
+						});
+					});
+					queue = next;
+				}
+				return d;
+			};
+			const dist = distances(null);
+			comp.nodes.forEach(function(n) { n.dist = dist[n.id]; });
+			comp.nodes.forEach(function(n) {
+				if (n.parent === null) { return; }
+				const without = distances(n);
+				const ways = [];
+				adj[n.id].forEach(function(a) {
+					const d = without[a.other.id];
+					if (d === undefined) { return; }
+					const via = a.edge.name || "?", jumps = d + 1;
+					if (!ways.some(function(w) { return w.via === via && w.jumps === jumps; })) { ways.push({ via: via, jumps: jumps, edge: a.edge, next: a.other, i: ways.length }); }
+				});
+				ways.sort(function(x, y) { return x.jumps - y.jumps || x.i - y.i; });
+				if (ways.length) {
+					const path = [ways[0].edge];
+					let m = ways[0].next;
+					for (let guard = 0; m.dist > 0 && guard < 10000; guard++) {
+						const step = adj[m.id].filter(function(a) { return a.other.dist === m.dist - 1; })[0];
+						if (!step) { break; }
+						path.push(step.edge);
+						m = step.other;
+					}
+					n.wayHome = path;
+				}
+				n.waysHome = ways.map(function(w) { return { via: w.via, jumps: w.jumps }; });
+			});
 		});
 		graph.visible = visible;
 		graph.visibleEdges = edges;
@@ -227,8 +315,8 @@ const chainGraph = {
 		return graph;
 	},
 
-	/** The loop a hole closes: from end a up the ways home to where they meet (lca), down to end b, and the hole back to a.
-	null when the two ends have no system in common on their ways home (two home systems' chains meeting). */
+	/** The loop a hole closes: from end a up the tree to where the two ends meet (lca), down to end b, and the hole back
+	to a. null when the two ends have no system in common up the tree (two home systems' chains meeting). */
 	cycleFor: function(edge, a, b) {
 		const up = function(n) { const path = [n]; while (n.homeParent) { n = n.homeParent; path.push(n); } return path; };
 		const pa = up(a), pb = up(b);
@@ -244,27 +332,6 @@ const chainGraph = {
 		for (let i = ib - 1; i >= 0; i--) { ringEdges.push(pb[i].homeEdge); }
 		ringEdges.push(edge);	// b back to a
 		return { edge: edge, nodes: ring, edges: ringEdges, lca: lca, lcaIndex: ia, holes: ringEdges.length };
-	},
-
-	/** The ways home from a node: the shortest one (its way home) and, for a node on a loop, the other way round each loop.
-	[{ via: hole name, jumps }] shortest first */
-	waysHome: function(node) {
-		if (node.depth === undefined || node.parent === null && !node.homeEdge) { return []; }
-		const ways = [];
-		const add = function(via, jumps) {
-			via = via || "?";
-			if (!ways.some(function(w) { return w.via === via && w.jumps === jumps; })) { ways.push({ via: via, jumps: jumps }); }
-		};
-		if (node.homeEdge) { add(node.homeEdge.name, node.depth); }
-		node.cycles.forEach(function(c) {
-			const i = c.nodes.indexOf(node), n = c.holes, k = c.lcaIndex;
-			if (i < 0 || i === k) { return; }
-			// ring[i] -> ring[i+1] is ring edge i; edge n-1 joins the last node back to the first
-			if (i < k) { add(c.edges[(i - 1 + n) % n].name, i + n - k + c.lca.depth); }
-			else { add(c.edges[i].name, n - i + k + c.lca.depth); }
-		});
-		ways.sort(function(x, y) { return x.jumps - y.jumps; });
-		return ways;
 	},
 
 	/** "Home via DEA: 3 jumps · via AAABCA: 6 jumps", or "" when there is only one way */
@@ -536,10 +603,61 @@ const chainGraph = {
 		return graph;
 	},
 
-	/** A system's markup with the other names of the holes into it ("also AAABCA") under its own */
-	withAlso: function(markup, alsoNames) {
-		if (!alsoNames || !alsoNames.length) { return markup; }
-		const line = "<h4 class='nodeAlso'>also " + alsoNames.map(chainGraph.escape).join(", ") + "</h4>";
+	/** The inner HTML of a node's <h4 class='cls'> line, null when it has none */
+	lineOf: function(markup, cls) {
+		const m = new RegExp("<h4 class=['\"]" + cls + "['\"]>([\\s\\S]*?)</h4>").exec(String(markup || ""));
+		return m ? m[1] : null;
+	},
+
+	/** markup with the inner HTML of its <h4 class='cls'> line replaced (unchanged when either is missing) */
+	withLine: function(markup, cls, inner) {
+		if (inner === null || inner === undefined) { return markup; }
+		const re = new RegExp("(<h4 class=['\"]" + cls + "['\"]>)[\\s\\S]*?(</h4>)");
+		return re.test(markup) ? markup.replace(re, function(all, open, close) { return open + inner + close; }) : markup;
+	},
+
+	/** ` name='value'`, or "" when there is no value */
+	attr: function(name, value) {
+		return value === undefined || value === null || value === "" ? "" : " " + name + "='" + chainGraph.escape(value) + "'";
+	},
+
+	/** markup whose node div carries this hole (data-sigid = the wormhole, data-inSigid = its signature on this side) */
+	withIds: function(markup, holeId, sigId) {
+		const end = markup.indexOf(">");
+		if (end < 0) { return markup; }
+		let tag = markup.substring(0, end).replace(/\s+data-sigid=(['"])[^'"]*\1/i, "").replace(/\s+data-inSigid=(['"])[^'"]*\1/i, "");
+		const ids = chainGraph.attr("data-sigid", holeId) + chainGraph.attr("data-inSigid", sigId);
+		tag = /data-nodeid=(['"])[^'"]*\1/.test(tag) ? tag.replace(/(data-nodeid=(['"])[^'"]*\2)/, function(m) { return m + ids; }) : tag + ids;
+		return tag + markup.substring(end);
+	},
+
+	/** A hole name that opens its signature (as the node's type line does), or the plain name */
+	sigLink: function(sigId, name) {
+		const text = chainGraph.escape(name || "?");
+		return /^\d+$/.test(String(sigId)) ? "<a href='#' onclick='sigDialog.openSignatureDialog({data: { signature: " + sigId + ", mode: \"update\" }}); return false;'>" + text + "</a>" : text;
+	},
+
+	/** The markup a system is drawn with (after analyse): the name, link and ids of the hole it hangs from in the tree
+	(from the row of that hole when it is a loop row, so the user's Settings > Chain Map name format is kept), then each
+	other hole into it as an "also NAME" element carrying that hole's ids (data-sigid, data-inSigid) and its signature link,
+	so the chain menu (Mass, Ping, Preserve mass, Rolling) and the Signature dialog work on the hole that closes a loop */
+	nodeMarkup: function(n) {
+		let markup = n.markup;
+		const e = n.homeEdge;
+		if (e && (e.markup !== n.markup || e.reversed || String(e.to) !== String(n.id))) {
+			if (!e.reversed && String(e.to) === String(n.id)) {
+				markup = chainGraph.withLine(markup, "nodeType", chainGraph.lineOf(e.markup, "nodeType"));
+				markup = chainGraph.withLine(markup, "nodeSystem", chainGraph.lineOf(e.markup, "nodeSystem"));
+			} else {
+				markup = chainGraph.withLine(markup, "nodeType", chainGraph.sigLink(e.sig && e.sig.id, e.name));
+			}
+			markup = chainGraph.withIds(markup, e.holeId, e.sig && e.sig.id);
+		}
+		if (!n.alsoEdges || !n.alsoEdges.length) { return markup; }
+		const line = "<h4 class='nodeAlso'>also " + n.alsoEdges.map(function(a) {
+			return "<span class='nodeAlsoHole'" + chainGraph.attr("data-sigid", a.holeId) + chainGraph.attr("data-inSigid", a.sig && a.sig.id) + ">"
+				+ chainGraph.sigLink(a.sig && a.sig.id, a.name) + "</span>";
+		}).join(", ") + "</h4>";
 		const at = markup.search(/<h4 class=['"]nodeType['"]>/);
 		const end = at >= 0 ? markup.indexOf("</h4>", at) : -1;
 		if (end < 0) { return markup; }
@@ -589,14 +707,13 @@ var ChainMapRendererGraph = function(owner) {
 		ctx.bezierCurveTo(c.c1.x, c.c1.y, c.c2.x, c.c2.y, node.parent.position.x, node.parent.position.y);
 	};
 
-	/** The names of a hole's two signatures (tripwire.client), for holes named on one side only */
-	function sigNames(holeId) {
+	/** A hole's two signatures (tripwire.client): which system each is in, its id and name (chainGraph.sidesOf) */
+	function holeSides(holeId) {
 		const client = typeof tripwire !== "undefined" && tripwire.client;
 		const wormhole = client && client.wormholes && client.wormholes[holeId];
 		if (!wormhole || !client.signatures) { return []; }
-		return [client.signatures[wormhole.initialID], client.signatures[wormhole.secondaryID]].map(function(sig) {
-			return sig && sig.name ? sig.name : "";
-		});
+		return [client.signatures[wormhole.initialID], client.signatures[wormhole.secondaryID]].filter(function(sig) { return !!sig; })
+			.map(function(sig) { return { systemID: sig.systemID, id: sig.id, name: sig.name || "" }; });
 	}
 
 	function strokeStyle(ctx, styles, weight) {
@@ -610,8 +727,8 @@ var ChainMapRendererGraph = function(owner) {
 		const container = document.getElementById("map-container");
 		if (!container || !data) { return; }
 		const spacing = (options.chain && options.chain.nodeSpacing) || { x: 1, y: 1 };
-		const markupOf = function(n) { return chainGraph.withAlso(n.markup, n.alsoNames); };
-		const graph = chainGraph.analyse(chainGraph.build(data.map, data.lines, sigNames), data.collapsed);
+		const markupOf = chainGraph.nodeMarkup;
+		const graph = chainGraph.analyse(chainGraph.build(data.map, data.lines, holeSides), data.collapsed);
 		// Make the nodes first and measure them where they will be shown (the map's own CSS, unscaled by the chain zoom)
 		const staging = document.createElement("div");
 		staging.className = "graph-staging";
@@ -810,19 +927,18 @@ var ChainMapRendererGraph = function(owner) {
 		ctx.shadowColor = ctx.strokeStyle;
 		ctx.shadowBlur = 8;
 		ctx.lineCap = "round";
-		let n = node;
-		while (n) {
-			n.domNode.classList.add("graph-home-node");
-			if (!n.homeEdge || !n.homeParent) { break; }
-			const conn = comp.connections.filter(function(c) { return c.graphEdge === n.homeEdge; })[0];
+		// The fewest jumps home (analyse: node.wayHome), which may go round the loop the other way from the tree
+		node.domNode.classList.add("graph-home-node");
+		node.wayHome.forEach(function(edge) {
+			[edge.from, edge.to].forEach(function(id) { const n = comp.nodes.filter(function(x) { return String(x.id) === String(id); })[0]; if (n) { n.domNode.classList.add("graph-home-node"); } });
+			const conn = comp.connections.filter(function(c) { return c.graphEdge === edge; })[0];
 			if (conn) {
 				ctx.beginPath();
 				ctx.moveTo(conn.position.x, conn.position.y);
 				_this.drawConnection(ctx, conn);
 				ctx.stroke();
 			}
-			n = n.homeParent;
-		}
+		});
 	}
 };
 

@@ -2,33 +2,52 @@ const assert = require('assert');
 const { include } = require('../helpers/helpers');
 include('app/js/fork/chain-map-renderer-graph');
 
-// chain.nodes()-like rows: makeSystemNode markup (class list, nodeType line with the hole name) and the parent id.
+// chain.nodes()-like rows: makeSystemNode markup (ids, class list, nodeType line with the hole name), the parent id and
+// pathHome (its last entry is the hole into the row's system as seen from the parent: name = the signature there).
 // Rows must be given in breadth-first order, as chain.nodes() makes them; the loop class is what chain.nodes() adds.
-const markup = (id, systemID, name, classes) => "<div id='node" + id + "' data-nodeid='" + systemID + "' class='node " + (classes || []).join(' ') + "'>"
+// A name "~K162" is a hole not named on the parent's side: the node shows its type. Hole ids are 1000 + row id, the
+// signature on the parent's side 3000 + row id, the one in the row's system 5000 + row id.
+const markup = (id, systemID, name, classes, parent) => "<div id='node" + id + "' data-nodeid='" + systemID + "'"
+	+ (parent ? " data-sigid='" + (1000 + id) + "' data-inSigid='" + (3000 + id) + "'" : '') + " class='node " + (classes || []).join(' ') + "'>"
 	+ "<div class='nodeIcons'></div><h4 class='nodeClass'><span class='wh class-3'>C3</span></h4><h4 class='nodeSystem'>J" + systemID + "</h4>"
-	+ "<h4 class='nodeType'>" + (name === undefined ? '&nbsp;' : "<a href='#'>" + name + "</a>") + "</h4><div class='statics'></div></div>";
-const row = (id, parent, systemID, name, classes) => ({ c: [{ v: id, f: markup(id, systemID, name, classes), systemID: systemID }, { v: parent }] });
-/** Rows from [id, parent, systemID, name, classes?] and their lines (modifiers per id) */
-function chainOf(list, mods) {
+	+ "<h4 class='nodeType'>" + (name === undefined ? '&nbsp;' : "<a href='#' onclick='sig(" + (3000 + id) + ")'>" + String(name).replace(/^~/, '') + "</a>") + "</h4><div class='statics'></div></div>";
+const row = (id, parent, systemID, name, classes) => {
+	const r = { c: [{ v: id, f: markup(id, systemID, name, classes, parent), systemID: systemID }, { v: parent }] };
+	if (parent !== null) { r.pathHome = [{ systemID: systemID, sigIndex: 3000 + id, name: name && name[0] !== '~' ? name : '' }]; }
+	return r;
+};
+/** Rows from [id, parent, systemID, name, classes?], their lines (modifiers per id) and the names of the far sides
+(far: { rowId: name }) as holeSides for build */
+function chainOf(list, mods, far) {
 	const rows = list.map(r => row(r[0], r[1], r[2], r[3], r[4]));
 	const lines = list.filter(r => r[1] !== null).map(r => [r[0], r[1], (mods || {})[r[0]] || [], 1000 + r[0]]);
-	return { map: { rows: rows }, lines: lines };
+	const systemOf = {};
+	list.forEach(r => { systemOf[r[0]] = r[2]; });
+	const holeSides = holeId => {
+		const r = list.filter(x => 1000 + x[0] === holeId)[0];
+		if (!r) { return []; }
+		return [{ systemID: systemOf[r[1]], id: 3000 + r[0], name: r[3] && r[3][0] !== '~' ? r[3] : '' },
+			{ systemID: r[2], id: 5000 + r[0], name: (far || {})[r[0]] || '' }];
+	};
+	return { map: { rows: rows }, lines: lines, holeSides: holeSides };
 }
 const size = () => ({ width: 60, height: 40 });
-const layout = (c, collapsed) => chainGraph.layout(c.map, c.lines, collapsed || [], size, { x: 1, y: 1 });
+const layout = (c, collapsed) => chainGraph.arrange(chainGraph.analyse(chainGraph.build(c.map, c.lines, c.holeSides), collapsed || []), size, { x: 1, y: 1 });
+const cycleStart = g => g.components[0].cycles[0].nodes[0].id;
 const byName = (g, name) => g.nodes.filter(n => n.name === name)[0];
 
-// Home 31000001; A AA AAA AAAB AAABC lead down one branch, D DE the other; DEA and AAABCA both reach 31000099.
-// chain.nodes() is breadth first: DEA reaches 31000099 at 3 holes; from there the hole AAABCA (far side "!AAABCA") reaches
-// AAABC's system at 4 holes, so the A branch's hole AAABC is the loop row.
+// The user's case. Home 31000001; A AA AAA AAAB AAABC down one branch, D DE DEA down the other. The hole AAABCA, named in
+// AAABC's system, leads into the system DEA leads into (31000099): DEA 3 holes from home, AAABCA 6, a ring of 9.
+// chain.nodes() is breadth first over the holes either way: from DEA's system it finds AAABCA from its unnamed side, so
+// AAABC's system (31000014) first comes in at 4 holes showing "K162", and the A branch's hole AAABC is the loop row.
 const userCase = chainOf([
 	[1, null, '31000001'],
 	[2, 1, '31000010', 'A'], [3, 1, '31000020', 'D'],
 	[4, 2, '31000011', 'AA'], [5, 3, '31000021', 'DE'],
 	[6, 4, '31000012', 'AAA'], [7, 5, '31000099', 'DEA'],
-	[8, 6, '31000013', 'AAAB'], [9, 7, '31000014', '!AAABCA'],
+	[8, 6, '31000013', 'AAAB'], [9, 7, '31000014', '~K162'],
 	[10, 8, '31000014', 'AAABC', ['loop']]
-]);
+], null, { 9: 'AAABCA' });
 
 describe('Graph chain layout', () => {
 	describe('reading the rows', () => {
@@ -38,16 +57,23 @@ describe('Graph chain layout', () => {
 			assert.strictEqual(chainGraph.nameOf(m), 'A&B');
 			assert.strictEqual(chainGraph.nameOf(markup(1, 31000001)), '');
 		});
-		it('the hole name is the signature name wherever the node shows it, else what the type line shows', () => {
-			const r = row(4, 2, '31000014', 'A982');
-			r.pathHome = [{ systemID: '31000010', name: 'A' }, { systemID: '31000014', name: 'AAABC', type: 'A982' }];
-			assert.strictEqual(chainGraph.holeName(r, r.c[0].f), 'AAABC');
-			r.pathHome[1].name = '';
-			assert.strictEqual(chainGraph.holeName(r, r.c[0].f), 'A982');
-			assert.strictEqual(chainGraph.holeName(row(5, 2, '31000015', 'K162'), markup(5, '31000015', 'K162')), 'K162');
-			assert.strictEqual(chainGraph.holeName(r, r.c[0].f, ['', 'AAABCA']), 'AAABCA', 'named on the far side only');
-			r.pathHome[1].name = 'AAABC';
-			assert.strictEqual(chainGraph.holeName(r, r.c[0].f, ['', 'AAABCA']), 'AAABC', 'the near side first');
+		it('the two sides of a hole: the name in the parent system, the one in the row\'s own system, the type', () => {
+			const r = row(4, 2, '31000014', 'AAABC');
+			assert.deepStrictEqual(chainGraph.sidesOf(r, r.c[0].f, '31000013'),
+				{ near: { id: 3004, name: 'AAABC' }, far: { id: null, name: '' }, type: 'AAABC' });
+			const k = row(9, 7, '31000014', '~K162');
+			const sides = [{ systemID: '31000099', id: 3009, name: '' }, { systemID: '31000014', id: 5009, name: 'AAABCA' }];
+			assert.deepStrictEqual(chainGraph.sidesOf(k, k.c[0].f, '31000099', sides),
+				{ near: { id: 3009, name: '' }, far: { id: 5009, name: 'AAABCA' }, type: 'K162' });
+			assert.strictEqual(chainGraph.sidesOf(k, k.c[0].f, '31000099', [{ systemID: 31000099, id: 3009, name: 'X' }]).near.name, 'X', 'ids as numbers');
+		});
+		it('a hole points the way it is named', () => {
+			const e = (near, far) => chainGraph.orient({ from: 1, to: 2, hole: { near: { id: 11, name: near }, far: { id: 12, name: far }, type: 'K162' } });
+			assert.deepStrictEqual([e('A', '').from, e('A', '').name, e('A', 'B').name], [1, 'A', 'A'], 'the parent side first');
+			const back = e('', 'AAABCA');
+			assert.deepStrictEqual([back.from, back.to, back.name, back.sig.id, back.reversed], [2, 1, 'AAABCA', 12, true]);
+			const none = e('', '');
+			assert.deepStrictEqual([none.from, none.name, none.named], [1, 'K162', false], 'unnamed: as found, by its type');
 		});
 		it('only real systems are mergeable', () => {
 			assert.ok(chainGraph.mergeable(3, '31000005', [], ''));
@@ -72,24 +98,38 @@ describe('Graph chain layout', () => {
 			assert.strictEqual(e.to, 9);
 			assert.deepStrictEqual(e.line, [10, 8, [], 1010]);
 		});
-		it('a hole named on the far side only goes by that name', () => {
-			const g = chainGraph.analyse(chainGraph.build(userCase.map, userCase.lines, id => id === 1009 ? ['AAABCA', ''] : []), []);
-			assert.strictEqual(g.byId[9].name, 'AAABCA', 'rows without pathHome: the type line is only a fallback');
-			const plain = chainOf([[1, null, '31000001'], [2, 1, '31000010', 'A'], [3, 2, '31000011']]);
-			const h = chainGraph.build(plain.map, plain.lines, id => id === 1003 ? ['', 'AB'] : []);
-			assert.strictEqual(h.byId[3].name, 'AB');
-		});
-		it('the node keeps its own name and lists the other names', () => {
+		it('the system reached by two named holes is the one with the "also" name (DEA also AAABCA)', () => {
 			const g = layout(userCase);
-			const n = g.byId[9];
-			assert.strictEqual(n.name, '!AAABCA');
-			assert.deepStrictEqual(n.alsoNames, ['AAABC']);
-			const html = chainGraph.withAlso(n.markup, n.alsoNames);
-			assert.ok(html.indexOf("</h4><h4 class='nodeAlso'>also AAABC</h4>") > 0, html);
-			assert.ok(html.indexOf("class='node graph-also ") > 0, 'the node grows to fit the line');
-			assert.ok(html.indexOf("class='nodeIcons'") > 0, 'other classes untouched');
-			assert.strictEqual(chainGraph.withAlso(n.markup, []), n.markup);
-			assert.ok(chainGraph.withAlso(n.markup, ['<b>']).indexOf('also &lt;b&gt;') > 0, 'names are escaped');
+			const dea = g.byId[7], aaabc = g.byId[9];
+			assert.strictEqual(dea.name, 'DEA');
+			assert.deepStrictEqual(dea.alsoNames, ['AAABCA']);
+			assert.strictEqual(aaabc.name, 'AAABC', 'hangs from AAAB by its name, not "K162" from DEA\'s side');
+			assert.deepStrictEqual(aaabc.alsoNames, []);
+			assert.strictEqual(aaabc.homeParent.id, 8);
+			assert.strictEqual(byName(g, 'AAABCA'), undefined, 'no system goes by the far side\'s name');
+		});
+		it('a node shows the hole it hangs from, and each "also" hole as its own element with its ids and link', () => {
+			const g = layout(userCase);
+			const aaabc = chainGraph.nodeMarkup(g.byId[9]);
+			assert.ok(aaabc.indexOf("<h4 class='nodeType'><a href='#' onclick='sig(3010)'>AAABC</a></h4>") > 0, aaabc);
+			assert.ok(aaabc.indexOf("data-nodeid='31000014' data-sigid='1010' data-inSigid='3010'") > 0, 'the loop row\'s hole ids: ' + aaabc);
+			assert.ok(aaabc.indexOf('nodeAlso') < 0);
+			const dea = chainGraph.nodeMarkup(g.byId[7]);
+			assert.strictEqual(dea.indexOf(g.byId[7].markup.substring(0, 60)), 0, 'its own row, unchanged up to the also line');
+			assert.ok(dea.indexOf("<h4 class='nodeAlso'>also <span class='nodeAlsoHole' data-sigid='1009' data-inSigid='5009'>"
+				+ "<a href='#' onclick='sigDialog.openSignatureDialog({data: { signature: 5009, mode: \"update\" }}); return false;'>AAABCA</a></span></h4>") > 0, dea);
+			assert.ok(dea.indexOf("class='node graph-also ") > 0, 'the node grows to fit the line');
+			assert.strictEqual(chainGraph.nodeMarkup(g.byId[2]), g.byId[2].markup, 'others untouched');
+			const t = chainOf([[1, null, '31000001'], [2, 1, '31000010', 'A'], [3, 1, '31000020', 'B'], [4, 3, '31000010', '<b>', ['loop']]]);
+			assert.ok(chainGraph.nodeMarkup(layout(t).byId[2]).indexOf('&lt;b&gt;</a></span>') > 0, 'names are escaped');
+		});
+		it('a hole named on the far side only goes by that name, from that side', () => {
+			const plain = chainOf([[1, null, '31000001'], [2, 1, '31000010', 'A'], [3, 2, '31000011', '~K162']], null, { 3: 'AB' });
+			const g = layout(plain);
+			assert.strictEqual(g.byId[3].name, 'AB', 'named in 31000011 (towards A\'s system), but its only hole: shown by that name');
+			assert.strictEqual(g.byId[3].homeParent.id, 2, 'still shown: hangs from the system it has a hole to');
+			assert.deepStrictEqual(g.byId[2].alsoNames, [], 'its tree hole');
+			assert.ok(chainGraph.nodeMarkup(g.byId[3]).indexOf(">AB</a></h4>") > 0, 'the node shows the hole name with its signature link');
 		});
 		it('children of a loop row move to the first node; a duplicate gate route is dropped', () => {
 			const c = chainOf([
@@ -142,17 +182,20 @@ describe('Graph chain layout', () => {
 			assert.strictEqual(cycle.nodes.length, 9);
 			// the system DEA leads to: 3 jumps through DEA, 6 the other way
 			const s = g.byId[7];
-			assert.deepStrictEqual(s.waysHome, [{ via: 'DEA', jumps: 3 }, { via: '!AAABCA', jumps: 6 }]);
-			assert.strictEqual(chainGraph.waysHomeText(s.waysHome), 'Home via DEA: 3 jumps · via !AAABCA: 6 jumps');
-			// AAAB's system: 4 jumps up the A branch, or 1 + 4 through the loop hole
+			assert.deepStrictEqual(s.waysHome, [{ via: 'DEA', jumps: 3 }, { via: 'AAABCA', jumps: 6 }]);
+			assert.strictEqual(chainGraph.waysHomeText(s.waysHome), 'Home via DEA: 3 jumps · via AAABCA: 6 jumps');
+			// AAABC's system: 4 jumps through AAABCA and DEA's system, 5 up the A branch; it lights the 4
+			assert.deepStrictEqual(g.byId[9].waysHome, [{ via: 'AAABCA', jumps: 4 }, { via: 'AAABC', jumps: 5 }]);
+			assert.deepStrictEqual(g.byId[9].wayHome.map(e => e.name), ['AAABCA', 'DEA', 'DE', 'D']);
+			assert.strictEqual(g.byId[9].dist, 4);
 			assert.deepStrictEqual(g.byId[8].waysHome, [{ via: 'AAAB', jumps: 4 }, { via: 'AAABC', jumps: 5 }]);
 			// home has no way home; nodes off the loop have one way, so no tooltip
 			assert.deepStrictEqual(g.byId[1].waysHome, []);
 			assert.strictEqual(chainGraph.waysHomeText([{ via: 'A', jumps: 1 }]), '');
 		});
-		it('layers are the fewest holes from home', () => {
+		it('layers are the holes from home in the tree of hole names', () => {
 			const g = layout(userCase);
-			assert.deepStrictEqual([1, 2, 3, 4, 5, 6, 7, 8, 9].map(id => g.byId[id].depth), [0, 1, 1, 2, 2, 3, 3, 4, 4]);
+			assert.deepStrictEqual([1, 2, 3, 4, 5, 6, 7, 8, 9].map(id => g.byId[id].depth), [0, 1, 1, 2, 2, 3, 3, 4, 5]);
 			const ys = g.components[0].layerY;
 			[1, 2, 3, 4, 5, 6, 7, 8, 9].forEach(id => assert.strictEqual(g.byId[id].pos.y, ys[g.byId[id].depth]));
 		});
@@ -258,12 +301,27 @@ describe('Graph chain layout', () => {
 			assert.deepStrictEqual(a.nodes.map(n => [n.id, n.pos.x, n.pos.y]), b.nodes.map(n => [n.id, n.pos.x, n.pos.y]));
 			assert.strictEqual(a.components[0].cycles.length, 2);
 		});
-		it('collapsed systems hide what is under them, and the loops through it', () => {
-			const g = layout(userCase, [31000010]);
-			assert.ok(g.byId[4].hidden && g.byId[6].hidden && g.byId[8].hidden);
-			assert.ok(!g.byId[2].hidden);
-			assert.strictEqual(g.components[0].cycles.length, 0);
-			assert.strictEqual(g.components[0].nodes.length, 6);
+		it('collapse hides what is only reachable through the collapsed system, and the holes leaving it', () => {
+			// home → A → B, home → C, and C's hole CB also into B
+			const c = chainOf([[1, null, '31000001'], [2, 1, '31000010', 'A'], [3, 1, '31000020', 'C'],
+				[4, 2, '31000011', 'AB'], [5, 2, '31000012', 'AC'], [6, 3, '31000011', 'CB', ['loop']]]);
+			const a = layout(c, [31000010]);
+			assert.ok(!a.byId[4].hidden, 'B stays: C\'s hole reaches it');
+			assert.ok(a.byId[5].hidden, 'AC only through A');
+			assert.strictEqual(a.byId[4].homeParent.id, 3);
+			assert.deepStrictEqual(a.visibleEdges.map(e => e.id).sort(), [2, 3, 6], 'A\'s hole into B is not drawn');
+			assert.strictEqual(a.components[0].cycles.length, 0);
+			const cc = layout(c, [31000020]);
+			assert.deepStrictEqual(cc.visibleEdges.map(e => e.id).sort(), [2, 3, 4, 5], 'C\'s loop hole is not drawn');
+			assert.deepStrictEqual(cc.byId[4].alsoNames, []);
+			assert.strictEqual(cc.components[0].cycles.length, 0);
+			const home = layout(c, [31000001]);
+			assert.deepStrictEqual(home.visible.map(n => n.id), [1]);
+			// the user's case with A collapsed: the A branch is still reached through DEA's system and AAABCA
+			const u = layout(userCase, [31000010]);
+			assert.strictEqual(u.visible.length, 9);
+			assert.strictEqual(u.byId[9].homeParent.id, 7);
+			assert.strictEqual(u.components[0].cycles.length, 0);
 		});
 		it('curves: an S between layers, an arc under a layer, parallel holes apart', () => {
 			const s = chainGraph.curve({ x: 0, y: 100 }, { x: 50, y: 0 }, 0);
@@ -286,7 +344,7 @@ describe('Graph chain layout', () => {
 			const g = layout(userCase);
 			const pts = chainGraph.ringPoints(g.components[0].cycles[0], 4);
 			assert.strictEqual(pts.length, 9 * 4);
-			assert.deepStrictEqual(pts[0], g.byId[9].pos);
+			assert.deepStrictEqual(pts[0], g.byId[cycleStart(g)].pos);
 		});
 		it('knows when a chain has a loop', () => {
 			assert.ok(chainGraph.hasLoop(userCase.map));
