@@ -348,6 +348,30 @@ describe('Graph chain layout', () => {
 			comp.order.forEach(layer => layer.forEach((n, i) => { if (i) { assert.ok(n.x - layer[i - 1].x >= 60 + chainGraph.H_GAP - 1e-9); } }));
 			assert.ok(x(1) >= Math.min(x(2), x(5)) && x(1) <= Math.max(x(2), x(5)), 'home above its children');
 		});
+		it('lays out a tab of many homes quickly (60 homes, 300+ systems in one map)', () => {
+			// k-space overview style: each home has a short chain; neighbouring chains share a system (loop rows), so all of
+			// it is one map with a loop between each pair of neighbours
+			const list = [];
+			for (let h = 1; h <= 60; h++) { list.push([h, null, String(31000000 + h)]); }
+			let id = 100;
+			const tip = {};
+			for (let h = 1; h <= 60; h++) {
+				let parent = h;
+				for (let d = 0; d < 5; d++) { id++; list.push([id, parent, String(31100000 + h * 10 + d), 'H' + h + 'D' + d]); parent = id; }
+				tip[h] = parent;
+			}
+			for (let h = 1; h < 60; h++) { id++; list.push([id, tip[h], String(31100000 + (h + 1) * 10 + 3), 'X' + h, ['loop']]); }
+			// rows in breadth-first order by depth, as chain.nodes() gives them
+			const depth = {};
+			list.forEach(r => { depth[r[0]] = r[1] === null ? 0 : depth[r[1]] + 1; });
+			const c = chainOf(list.slice().sort((a, b) => depth[a[0]] - depth[b[0]] || a[0] - b[0]));
+			const started = Date.now();
+			const g = layout(c);
+			const took = Date.now() - started;
+			assert.strictEqual(g.components.length, 1);
+			assert.ok(g.visible.length > 300);
+			assert.ok(took < 200, 'took ' + took + ' ms');
+		});
 		it('is deterministic: the same rows give the same positions', () => {
 			const big = [[1, null, '31000001']];
 			let id = 2;

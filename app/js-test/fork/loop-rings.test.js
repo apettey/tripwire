@@ -154,7 +154,7 @@ describe('Loop rings in the tree layouts', () => {
 		const plain = prep(userCase);
 		assert.strictEqual(plain.map.rows.filter(r => r.c[0].v === 2)[0].c[0].f.split('>')[0], userCase.map.rows[1].c[0].f.split('>')[0], 'a node on its own row keeps its classes as they were');
 	});
-	it("two homes: a system's own row named towards the other home stays as it is, under that home", () => {
+	it("two homes: a system's own row named towards the other home is a round copy under that home", () => {
 		// H1 -> A named A; H2 -> B named only on B's side ("BH", so it points B -> H2); loop row A -> B named AB
 		const c = chainOf([
 			[1, null, '31000001'], [2, null, '31000002'],
@@ -164,12 +164,40 @@ describe('Loop rings in the tree layouts', () => {
 		const p = prep(c);
 		assert.deepStrictEqual(p.map.rows.map(r => [r.c[0].v, r.c[1].v, r.c[0].systemID]),
 			[[1, null, '31000001'], [2, null, '31000002'], [3, 1, '31000010'], [5, 3, '31000020'], [4, 2, '31000020']], 'B under A, its copy under H2');
-		assert.strictEqual(p.map.rows[4].c[0].f, c.map.rows[3].c[0].f, 'its row exactly as chain.nodes() made it (not round)');
+		assert.strictEqual(p.map.rows[4].c[0].f, c.map.rows[3].c[0].f.replace("class='node ", "class='node loop "), 'its row, round: B is drawn under A');
 		const ids = p.map.rows.map(r => /^<div id='([^']*)'/.exec(r.c[0].f)[1]);
 		assert.strictEqual(new Set(ids).size, ids.length, 'no two drawn nodes share an element id: ' + ids);
 		assert.deepStrictEqual(p.lines.filter(l => l[0] === 4)[0], [4, 2, [], 1004], 'the hole BH is drawn, under H2');
 		assert.strictEqual(p.extras.length, 0);
 		assert.ok(p.map.rows.every(r => r.c[0].f.indexOf('nodeAlso') < 0), 'no "also BH" on H2');
+	});
+	it('two homes: a re-hung system\'s own row between the chains is a round copy with an element id of its own', () => {
+		// H1 -> A; S under A over a hole named only on S's side (S -> A); X under S named only on X's side (X -> S);
+		// H2 -> B -> Y and a loop row Y -> X named YX. By the names S hangs from X (H2's chain), its own row joins H1's.
+		const c = chainOf([
+			[1, null, '31000001'], [2, null, '31000002'],
+			[3, 1, '31000010', 'A'], [6, 2, '31000020', 'B'],
+			[4, 3, '31000030', '~K162'], [7, 6, '31000040', 'Y'],
+			[5, 4, '31000050', '~K162'], [8, 7, '31000050', 'YX', ['loop']]
+		], null, { 4: 'SA', 5: 'XS' });
+		const p = prep(c);
+		const rows = p.map.rows.filter(r => r.c[0].systemID === '31000030');
+		assert.deepStrictEqual(rows.map(r => [r.c[0].v, r.c[1].v]), [[5, 8], [4, 3]], 'S under X, its own row a copy under A');
+		assert.ok(!/class='node loop/.test(rows[0].c[0].f) && /class='node loop/.test(rows[1].c[0].f), 'the copy is the round one');
+		const ids = p.map.rows.map(r => /^<div id='([^']*)'/.exec(r.c[0].f)[1]);
+		assert.strictEqual(new Set(ids).size, ids.length, 'no two drawn nodes share an element id: ' + ids);
+		assert.ok(ids.indexOf('node4-copy') >= 0, ids);
+	});
+	it('a system drawn over a loop row keeps its own system classes (favourites) and takes that hole\'s classes', () => {
+		// Jita under A over a hole named only on Jita's side; loop row under B named BA: Jita hangs from B over it
+		const c = chainOf([[1, null, '31000001'], [2, 1, '31000010', 'A'], [3, 1, '31000020', 'B'],
+			[4, 2, '30000142', '~K162', ['favourite-route-exit', 'broken-hole-far', 'eol']], [5, 3, '30000142', 'BA', ['loop', 'wanderer-node']]],
+			{ 4: ['eol'] }, { 4: 'JA' });
+		const p = prep(c);
+		const jita = p.map.rows.filter(r => r.c[0].systemID === '30000142')[0];
+		assert.strictEqual(jita.c[0].v, 5);
+		const cls = jita.c[0].f.match(/class='node([^']*)'/)[1].trim().split(/\s+/).sort();
+		assert.deepStrictEqual(cls, ['favourite-route-exit', 'wanderer-node'], 'its favourite class stays; the K162\'s broken / EOL classes do not, the BA hole\'s do');
 	});
 	it('the signatures of a hole from tripwire.client carry their signature ID and type', () => {
 		global.tripwire = { client: {

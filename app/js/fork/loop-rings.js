@@ -63,8 +63,9 @@ const loopRings = {
 	a row's id is the row id of the hole it hangs from (so size tags, preserve mass and rolling find that hole), its markup
 	is chainGraph.nodeMarkup (name and ids of that hole, "also" elements for the others). extras are the holes that close
 	loops, from the child end (the system the hole leads into) to the parent end. A hole joining the chains of two
-	home systems that isn't in the tree keeps its own row as chain.nodes() made it (round when that is a loop row; each
-	home is its own map here, and a hole can't be drawn across maps). Lines
+	home systems that isn't in the tree is drawn as its row, a round copy (a loop row as chain.nodes() made it, or a
+	system's own row while the system is drawn in the other chain, with an element id of its own; each home is its own
+	map here, and a hole can't be drawn across maps). Lines
 	carry the chain modifiers along the drawn tree (edge.mods). */
 	forLayout: function(map, lines, collapsed, opts, holeSides) {
 		if (!loopRings.enabled(opts) || !map || !Array.isArray(map.rows)) { return null; }
@@ -76,7 +77,7 @@ const loopRings = {
 		const rootOf = function(n) { while (n.homeParent) { n = n.homeParent; } return n; };
 		const isTree = function(e) { return graph.byId[e.to].homeEdge === e || graph.byId[e.from].homeEdge === e; };
 		// Holes between two homes' chains that are not in the tree (a loop row, or a system's own row when it hangs from
-		// the other home's chain by another hole): their row as chain.nodes() made it, as with rings off (not an "also")
+		// the other home's chain by another hole): drawn as their row, a round copy, as with rings off (not an "also")
 		const across = graph.visibleEdges.filter(function(e) {
 			return !isTree(e) && rootOf(graph.byId[e.from]) !== rootOf(graph.byId[e.to]);
 		});
@@ -91,9 +92,20 @@ const loopRings = {
 			rows.push({ c: [{ v: id, f: chainGraph.nodeMarkup(n), systemID: n.systemID }, { v: n.homeParent ? layoutId(n.homeParent) : null }] });
 			if (n.homeEdge) { out.push([id, layoutId(n.homeParent), modsOf(n.homeEdge), n.homeEdge.holeId]); }
 		});
+		const elementIds = {};
+		rows.forEach(function(r) { const m = /^<div id=(['"])([^'"]*)\1/.exec(r.c[0].f); if (m) { elementIds[m[2]] = true; } });
 		across.forEach(function(e) {
 			const rowParent = graph.byId[e.reversed ? e.to : e.from], rowSystem = graph.byId[e.reversed ? e.from : e.to];
-			rows.push({ c: [{ v: e.id, f: e.markup, systemID: rowSystem.systemID }, { v: layoutId(rowParent) }] });	// as chain.nodes() made it
+			// A loop row as chain.nodes() made it (round). A system's own row whose system is drawn elsewhere (re-hung in
+			// the other home's chain): the same rule, a round copy, with an element id of its own
+			let markup = e.markup;
+			if (e.kind === "tree" && chainGraph.classesOf(markup).indexOf("loop") < 0) {
+				markup = String(markup).replace(/class=(['"])node\b/, "class=$1node loop");
+			}
+			const m = /^<div id=(['"])([^'"]*)\1/.exec(markup);
+			if (m && elementIds[m[2]]) { markup = markup.replace(/^<div id=(['"])[^'"]*\1/, "<div id=$1" + m[2] + "-copy$1"); }
+			if (m) { elementIds[m[2]] = true; }
+			rows.push({ c: [{ v: e.id, f: markup, systemID: rowSystem.systemID }, { v: layoutId(rowParent) }] });
 			out.push([e.id, layoutId(rowParent), modsOf(e), e.holeId]);
 		});
 		const offsets = loopRings.offsets(graph);

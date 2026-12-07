@@ -17,6 +17,9 @@ const chainGraph = {
 	ARC_ROOM: 26,			// extra px under a layer that has a connection within the layer (drawn as an arc below it)
 	PARALLEL_OFFSET: 28,	// px between parallel holes joining the same two systems
 	SWEEPS: 4,				// ordering passes
+	ORDER_MAX_KIDS: 12,		// systems with more kids than this are not sifted (nor the homes of a component)
+	ORDER_MAX_COSTS: 4000,	// at most this many layouts tried per component while ordering ...
+	ORDER_MAX_MS: 50,		// ... and for at most this long
 	HUES: [200, 35, 130, 285, 0, 170, 55, 320],	// loop tints, in order of the loops
 	HOME_PATH_CLASS: "graph-home-path",			// CSS class giving the colour and width of the lit way home (canvas reads it)
 
@@ -400,7 +403,12 @@ const chainGraph = {
 		const extras = comp.edges.filter(function(e) { return home[e.to] !== e && home[e.from] !== e; });
 		const byId = {};
 		comp.nodes.forEach(function(n) { byId[n.id] = n; });
+		// A budget: past it the order found so far is kept (big tabs of many homes, e.g. the k-space overview)
+		const started = Date.now();
+		let calls = 0;
+		const spent = function() { return calls >= chainGraph.ORDER_MAX_COSTS || Date.now() - started > chainGraph.ORDER_MAX_MS; };
 		const cost = function() {
+			calls++;
 			chainGraph.place(virtual, widthOf, gap);
 			const length = extras.reduce(function(s, e) { return s + Math.abs(byId[e.from].x - byId[e.to].x); }, 0);
 			const crossings = chainGraph.crossings(comp);
@@ -412,21 +420,31 @@ const chainGraph = {
 			const ends = {};
 			extras.forEach(function(e) { ends[e.from] = true; ends[e.to] = true; });
 			const subtree = function(n, into) { into.push(n.id); n.kids.forEach(function(k) { subtree(k, into); }); return into; };
-			const movable = function(k) {
-				const ids = subtree(k, []);
-				return extras.some(function(e) { return (ids.indexOf(e.from) >= 0) !== (ids.indexOf(e.to) >= 0); });
-			};
+			// Which kids hold one end of a loop hole whose other end is outside their subtree (worked out once: moving
+			// kids around does not change what is under them)
+			const movableKids = new Set();
+			// The homes themselves (the virtual root's kids) are not sifted, nor a system with many kids
 			const groups = [];
-			const collect = function(n) { if (n.kids.length > 1) { groups.push(n); } n.kids.forEach(collect); };
+			const collect = function(n) {
+				if (n !== virtual && n.kids.length > 1 && n.kids.length <= chainGraph.ORDER_MAX_KIDS) { groups.push(n); }
+				n.kids.forEach(collect);
+			};
 			collect(virtual);
+			groups.forEach(function(g) {
+				g.kids.forEach(function(k) {
+					const ids = new Set(subtree(k, []).map(String));
+					if (extras.some(function(e) { return ids.has(String(e.from)) !== ids.has(String(e.to)); })) { movableKids.add(k); }
+				});
+			});
+			const movable = function(k) { return movableKids.has(k); };
 			for (let sweep = 0; sweep < (sweeps === undefined ? chainGraph.SWEEPS : sweeps); sweep++) {
 				let improved = false;
 				groups.forEach(function(g) {
 					g.kids.slice().forEach(function(k) {
-						if (!movable(k)) { return; }
+						if (!movable(k) || spent()) { return; }
 						const from = g.kids.indexOf(k);
 						let bestAt = from;
-						for (let at = 0; at < g.kids.length; at++) {
+						for (let at = 0; at < g.kids.length && !spent(); at++) {
 							if (at === from) { continue; }
 							const rest = g.kids.filter(function(x) { return x !== k; });
 							const saved = g.kids;
@@ -442,7 +460,7 @@ const chainGraph = {
 						}
 					});
 				});
-				if (!improved) { break; }
+				if (!improved || spent()) { break; }
 			}
 		}
 		comp.roots = virtual.kids.slice();
@@ -771,11 +789,18 @@ const chainGraph = {
 	},
 
 	/** A system drawn over a hole whose own row describes it (a loop row, or its row followed against its name): that
-	row's hole classes, type and system lines, ids and element id on the system's markup; the round "loop" class stays off */
+	row's hole classes, type and system lines, ids and element id on the system's markup (its own system classes stay); the
+	round "loop" class stays off */
 	fromRowOf: function(markup, rowMarkup) {
-		const rowClasses = chainGraph.classAttr(rowMarkup);
-		if (rowClasses !== null) {
-			markup = chainGraph.withClassAttr(markup, rowClasses.split(/\s+/).filter(function(c) { return c !== "loop"; }).join(" ") + " ");
+		// The system's own classes stay (e.g. favourites-panel's, which only the first row of a system gets); the hole's
+		// classes and the type line's room (high-sec label) come from the row; withModClasses sets the modifiers after
+		const holeOwned = function(c) { return chainGraph.isHoleClass(c) || c === "highsec-region-tall"; };
+		const isMod = function(c) { return chainGraph.isOwnMod(c) || /-chain$/.test(c); };
+		const own = chainGraph.classAttr(markup), rowClasses = chainGraph.classAttr(rowMarkup);
+		if (own !== null && rowClasses !== null) {
+			const kept = own.split(/\s+/).filter(function(c) { return c && c !== "loop" && !holeOwned(c) && !isMod(c); });
+			const theirs = rowClasses.split(/\s+/).filter(function(c) { return c && c !== "loop" && c !== "node" && (holeOwned(c) || isMod(c)); });
+			markup = chainGraph.withClassAttr(markup, kept.concat(theirs).join(" ") + " ");
 		}
 		markup = chainGraph.withLine(markup, "nodeType", chainGraph.lineOf(rowMarkup, "nodeType"));
 		markup = chainGraph.withLine(markup, "nodeSystem", chainGraph.lineOf(rowMarkup, "nodeSystem"));

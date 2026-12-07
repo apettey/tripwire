@@ -140,6 +140,11 @@ It names the catalog feature `loopRings` (use: `hover`), added with the PR's Wha
   direct neighbours stay as rows for the tree layouts to build and hide, as before. A re-hung node leaves a label another
   feature put in its type link alone, and Wanderer badges go with their hole like Restore tags. No row is merged into
   another chain's home, and no drawn nodes share an element id.
+- Review round 6: a system drawn over a loop row keeps its own system classes (e.g. the favourites panel's, which only
+  its first row has) and takes only the hole's classes from that row. When a system's own row lies between two homes'
+  chains and the system is drawn in the other chain, that row is drawn as a round copy with its own element id. The
+  Graph layout no longer reorders a component's homes, or a system with more than 12 neighbours, and stops reordering
+  after 4000 tries or 50 ms per component (a tab of 60 homes took seconds per redraw).
 
 - `app/js/fork/chain-map-renderer-graph.js` (new): `chainGraph`, the pure logic (tested in
   `app/js-test/fork/chain-map-renderer-graph.test.js`), and `ChainMapRendererGraph`, the renderer.
