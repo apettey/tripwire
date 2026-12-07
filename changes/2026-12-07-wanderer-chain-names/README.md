@@ -70,7 +70,7 @@ No tip: nothing new to find; the names simply match on both maps.
   just that field, `wanderer_push_link_state`), an update writes it where `wanderer_name_take` says ('' clears the
   push's own) and otherwise sends Wanderer's back. System names (`wanderer_push_names`): the name of the hole each
   system is reached through from home, over the connections Wanderer has or gets (not one a Wanderer user deleted, one
-  gone from the map, a gate's pair: as the import sees the map), also from a side with no signature ID yet (a system
+  gone from the map, a gate's pair: as the import sees the map), also from a side with no signature ID yet (of two holes between the same systems, only the connection's own, the older) (a system
   without one: the name all the named sides leading to it agree on, return bookmarks "!AA" / "<AA" left out),
   written with `PUT /systems/<id> {temporary_name}` and recorded in `fork_wanderer_pushed` as kind `tname` (key the
   system id, `{name}`, a blank too, so a name Tripwire gives later is a change; forgotten when the system leaves the

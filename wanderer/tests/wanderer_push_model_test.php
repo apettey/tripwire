@@ -542,6 +542,9 @@ $dz = $d; unset($dz['names'][HOME . ':' . J2]);
 check('names: ... or cleared when the new hole has none', $acts(wanderer_push_names($dz, $vrow2, $vo, HOME, [])), [[J2, true, '', null, false]]);
 $vrow[J2]['state']['via'] = 'c-new';
 check('names: the same connection: a blank there is a Wanderer user\'s clear, kept', $acts(wanderer_push_names($d, $vrow, $vw, HOME, [])), []);
+$two = [1 => sigRow(1, 'aaa111', HOME), 2 => sigRow(2, 'bbb222', J2), 3 => sigRow(3, 'ccc333', HOME, 'wormhole', 'AA'), 4 => sigRow(4, 'ddd444', J2)];
+$dtwo = wanderer_push_desired($two, [1 => $hl[1], 2 => ['id' => 2, 'initialID' => 3, 'secondaryID' => 4, 'type' => 'E004', 'parent' => 'initial', 'life' => 'stable', 'mass' => 'stable']], $types, $now);
+check('names: two holes between the same systems: the connection\'s own (the older) names the system, not the other', $dtwo['names'], []);
 $um = wanderer_push_names_unmark($nsys([HOME => null, J2 => 'A', J3 => 'Mine', 31000400 => 'Z']),
     [J2 => ['state' => ['name' => 'A', 'set' => true]], J3 => ['state' => ['name' => 'A', 'set' => true]], 31000400 => ['state' => ['name' => 'Z', 'set' => false]]]);
 check('names: a name the push wrote doesn\'t mark a system; one typed in Wanderer does (also when Tripwire has the same)',

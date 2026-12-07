@@ -174,12 +174,12 @@ function wanderer_push_desired(array $sigs, array $holes, array $holeTypes, $now
                 ]];
                 $out['systems'][$a] = $out['systems'][$b] = true;
                 $out['tw']['conn:' . $key] = ['hole', (int) $h['id']];
-            }
-            // the chain names of its sides, by the system each leads to (also a side with no signature ID yet; of two
-            // holes between the same systems, the named one, the older when both are): wanderer_push_names
-            foreach ([[$sa, $b], [$sb, $a]] as [$s, $to]) {
-                $n = wanderer_name($s['name'] ?? '', WANDERER_NAME_MAX);
-                if ($n !== null && !isset($out['names'][$key][$to])) $out['names'][$key][$to] = $n;
+                // the chain names of its sides, by the system each leads to (also a side with no signature ID yet; of
+                // two holes between the same systems, the connection's own, the older: wanderer_push_names)
+                foreach ([[$sa, $b], [$sb, $a]] as [$s, $to]) {
+                    $n = wanderer_name($s['name'] ?? '', WANDERER_NAME_MAX);
+                    if ($n !== null) $out['names'][$key][$to] = $n;
+                }
             }
         }
         foreach ([[$sa, $b, 'initial'], [$sb, $a, 'secondary']] as [$s, $other, $side]) {
