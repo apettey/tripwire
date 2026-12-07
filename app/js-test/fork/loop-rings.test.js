@@ -230,7 +230,8 @@ describe('Loop rings in the tree layouts', () => {
 		};
 		let saved;
 		beforeEach(() => {
-			saved = { $: global.$, document: global.document, propertyFromCssClass: global.propertyFromCssClass, forkUsage: global.forkUsage, light: loopRings.light };
+			saved = { light: loopRings.light };
+			['$', 'document', 'propertyFromCssClass', 'forkUsage'].forEach(k => { saved[k] = { had: k in global, v: global[k] }; });
 			global.$ = d => {
 				const api = { off: () => api, on: (ev, fn) => { if (d && d.handlers) { d.handlers[ev.split('.')[0]] = fn; } return api; },
 					children: () => ({ remove: () => {} }) };
@@ -242,7 +243,7 @@ describe('Loop rings in the tree layouts', () => {
 		});
 		afterEach(() => {
 			loopRings.light = saved.light;
-			['$', 'document', 'propertyFromCssClass', 'forkUsage'].forEach(k => { if (saved[k] === undefined) { delete global[k]; } else { global[k] = saved[k]; } });
+			['$', 'document', 'propertyFromCssClass', 'forkUsage'].forEach(k => { if (saved[k].had) { global[k] = saved[k].v; } else { delete global[k]; } });
 		});
 		// One view per home's tree, as finishMap makes them: layout nodes of its own, every hole of its tree drawn
 		const viewsOf = graph => {
@@ -295,6 +296,7 @@ describe('Loop rings in the tree layouts', () => {
 		});
 	});
 	it('the signatures of a hole from tripwire.client carry their signature ID and type', () => {
+		const had = 'tripwire' in global, savedTripwire = global.tripwire;	// other test files set it at load
 		global.tripwire = { client: {
 			wormholes: { 77: { initialID: 1, secondaryID: 2, parent: 'initial', type: 'H296' } },
 			signatures: { 1: { id: 1, systemID: '31000001', name: 'A', signatureID: 'abc123' }, 2: { id: 2, systemID: '31000002', name: '', signatureID: 'xyz789' } }
@@ -306,7 +308,7 @@ describe('Loop rings in the tree layouts', () => {
 			global.tripwire.client.wormholes[77].parent = 'secondary';
 			assert.deepStrictEqual(loopRings.holeSides(77).map(s => s.type), ['K162', 'H296']);
 			assert.deepStrictEqual(loopRings.holeSides(78), []);
-		} finally { delete global.tripwire; }
+		} finally { if (had) { global.tripwire = savedTripwire; } else { delete global.tripwire; } }
 		const src = require('fs').readFileSync(require('path').join(__dirname, '../../js/fork/chain-map-renderer-graph.js'), 'utf8');
 		assert.ok(src.indexOf('function holeSides') < 0 && src.indexOf('loopRings.holeSides') > 0, 'the Graph layout uses the same signatures');
 	});
@@ -360,10 +362,14 @@ describe('Loop rings in the tree layouts', () => {
 	});
 	it('a drawn loop raises the tip trigger', () => {
 		const emitted = [];
+		const had = 'forkHints' in global, savedHints = global.forkHints;
 		global.forkHints = { emit: (name, data) => emitted.push(name) };
-		try { loopRings.drawnLoop(); } finally { delete global.forkHints; }
+		try { loopRings.drawnLoop(); } finally { if (had) { global.forkHints = savedHints; } else { delete global.forkHints; } }
 		assert.deepStrictEqual(emitted, ['chain.loop']);
-		assert.doesNotThrow(() => loopRings.drawnLoop(), 'no tips loaded');
+		const had2 = 'forkHints' in global, saved2 = global.forkHints;
+		delete global.forkHints;
+		try { assert.doesNotThrow(() => loopRings.drawnLoop(), 'no tips loaded'); }
+		finally { if (had2) { global.forkHints = saved2; } }
 	});
 	it('the legacy org chart keeps every row and marks the loop rows to hide', () => {
 		const p = loopRings.forOrgChart(userCase.map, userCase.lines, {}, userCase.holeSides);
