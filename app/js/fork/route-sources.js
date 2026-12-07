@@ -59,6 +59,13 @@ const routeSources = {
 		return !(at > 0) || now - at > (staleMs || routeSources.STALE_MS);
 	},
 
+	/** The server's time now (ms), from the graph's `now` (route_graph.php) and how long ago it came (receivedAt, now: the
+	browser's ms): a map's age is then measured on the server's clock, whatever the browser's says. No `now`: the browser's */
+	serverNow: function(graph, receivedAt, now) {
+		const at = routeSources.timeMs(graph && graph.now);
+		return at > 0 && receivedAt > 0 ? at + (now - receivedAt) : now;
+	},
+
 	/** Unix seconds or an ISO / "Y-m-d H:i:s" (UTC) time as ms, or 0 */
 	timeMs: function(value) {
 		if (typeof value === "number" && isFinite(value)) { return value < 1e11 ? value * 1000 : value; }
@@ -134,7 +141,7 @@ const routeSources = {
 	  mass, rolling...)
 	- else the freshest copy stays (equally fresh: SOURCE_ORDER, then the first); a hole state it can't tell (unknowns)
 	  comes from the freshest copy that can
-	A copy's state never wipes a reason it doesn't know (overlay, unknowns).
+	A copy's state never wipes a reason it doesn't know (cascade, unknowns).
 	Every kept edge lists the others in alsoOn: [label]. Returns a new list; the edges are copied, not changed. */
 	merge: function(edges) {
 		const rs = routeSources;
@@ -153,37 +160,28 @@ const routeSources = {
 			const list = groups[k];
 			const chain = list.filter(function(e) { return e.kind === "chain"; });
 			const others = list.filter(function(e) { return e.kind !== "chain"; });
+			const sorted = others.slice().sort(function(x, y) { return fresher(x, y) ? -1 : fresher(y, x) ? 1 : 0; });
 			if (!chain.length) {
-				const sorted = others.slice().sort(function(x, y) { return fresher(x, y) ? -1 : fresher(y, x) ? 1 : 0; });
+				// the freshest copy; what it can't tell (EVE-Scout: mass; a map: no size or life set) from the freshest that can
 				const best = sorted[0];
-				const labels = sorted.slice(1).map(rs.label);
-				const kept = Object.assign({}, best, { alsoOn: labels });
-				// what the freshest copy can't tell (EVE-Scout: mass; a map: no size or life set) comes from the freshest
-				// copy that does
-				let unknown = rs.unknowns(best);
-				sorted.slice(1).forEach(function(e) {
-					const theirs = rs.unknowns(e);
-					const take = {};
-					Object.keys(unknown).forEach(function(k) { if (unknown[k] && !theirs[k]) { take[k] = true; unknown[k] = false; } });
-					if (Object.keys(take).length && kept.judged) {
-						const from = function(list) { return (list || []).filter(function(r) { return take[r.key]; }); };
-						kept.judged = { all: kept.judged.all.concat(from(e.judged && e.judged.all)), avoid: kept.judged.avoid.concat(from(e.judged && e.judged.avoid)) };
-					}
-				});
+				const kept = Object.assign({}, best, { alsoOn: sorted.slice(1).map(rs.label) });
+				const res = rs.cascade(best, sorted);
+				if (best.judged) { kept.judged = res.judged; }
+				if (res.hole) { kept.hole = res.hole; }
 				out.push(kept);
 				return;
 			}
 			const labels = others.map(rs.label).filter(function(l, i, all) { return all.indexOf(l) === i; });
-			let newest = null;
-			others.forEach(function(e) { if (!newest || fresher(e, newest)) { newest = e; } });
 			const newestChain = Math.max.apply(null, chain.map(function(e) { return e.updated || 0; }));
+			const newer = sorted.filter(function(e) { return (e.updated || 0) > newestChain; });
 			chain.forEach(function(e) {
 				const copy = Object.assign({}, e, { alsoOn: labels });
 				// (several chain holes between the two systems: which one the copy is can't be told, each keeps its own state)
-				if (chain.length === 1 && newest && (newest.updated || 0) > newestChain) {
-					copy.hole = newest.hole;
-					copy.stateFrom = rs.label(newest);
-					copy.judged = rs.overlay(e.judged, newest.judged, rs.unknowns(newest));
+				if (chain.length === 1 && newer.length) {
+					const res = rs.cascade(e, newer);
+					copy.hole = Object.assign({}, newer[0].hole || {}, res.hole || {});
+					copy.stateFrom = rs.label(newer[0]);
+					copy.judged = res.judged;
 				}
 				out.push(copy);
 			});
@@ -198,18 +196,38 @@ const routeSources = {
 		return { eol: !!h.unknownLife, crit: !!(edge && edge.kind === "scout") || !!h.unknownMass, small: !!h.unknownSize };
 	},
 
-	/** A chain hole's reasons with a fresher copy's state: Tripwire's own flags (preserve mass, rolling...) stay, the
-	hole-state ones (EOL, critical, too small) come from the copy, except those the copy doesn't know (unknown: from
-	unknowns), which stay Tripwire's: a copy that can't tell isn't news that the hole is fine */
-	overlay: function(own, copy, unknown) {
-		const STATE = ["eol", "crit", "small"];
-		unknown = unknown || {};
-		const known = function(r) { return STATE.indexOf(r.key) >= 0 && !unknown[r.key]; };
-		const keep = function(list) { return (list || []).filter(function(r) { return !known(r); }); };
-		const state = function(list) { return (list || []).filter(known); };
-		own = own || { all: [], avoid: [] };
-		copy = copy || { all: [], avoid: [] };
-		return { all: keep(own.all).concat(state(copy.all)), avoid: keep(own.avoid).concat(state(copy.avoid)) };
+	/** The fields of a hole that tell each state */
+	STATE_FIELDS: { eol: ["eol", "unknownLife"], crit: ["crit", "mass", "unknownMass"], small: ["size", "unknownSize"] },
+
+	/** One hole's state from several copies: for each state (EOL, critical, too small), the reasons and hole fields of the
+	first of `copies` (freshest first) that can tell it (unknowns); a state none of them can tell stays `base`'s. Reasons
+	that aren't hole state (Tripwire's preserve mass, rolling...) stay base's. -> {judged: {all, avoid}, hole: the fields
+	taken (null: none)} */
+	cascade: function(base, copies) {
+		const rs = routeSources, STATE = Object.keys(rs.STATE_FIELDS);
+		const take = {};
+		STATE.forEach(function(k) {
+			for (let i = 0; i < (copies || []).length; i++) {
+				if (!rs.unknowns(copies[i])[k]) { take[k] = copies[i]; return; }
+			}
+		});
+		const own = (base && base.judged) || { all: [], avoid: [] };
+		const mine = function(list) { return (list || []).filter(function(r) { return STATE.indexOf(r.key) < 0 || !take[r.key]; }); };
+		const theirs = function(which) {
+			let out = [];
+			STATE.forEach(function(k) {
+				if (take[k] && take[k] !== base) { out = out.concat(((take[k].judged || {})[which] || []).filter(function(r) { return r.key === k; })); }
+				else if (take[k]) { out = out.concat((own[which] || []).filter(function(r) { return r.key === k; })); }
+			});
+			return out;
+		};
+		let hole = null;
+		STATE.forEach(function(k) {
+			if (!take[k] || take[k] === base) { return; }
+			hole = hole || Object.assign({}, (base && base.hole) || {});
+			rs.STATE_FIELDS[k].forEach(function(f) { hole[f] = (take[k].hole || {})[f]; });
+		});
+		return { judged: { all: mine(own.all).concat(theirs("all")), avoid: mine(own.avoid).concat(theirs("avoid")) }, hole: hole };
 	},
 
 	/** What the route filters (routeHoleFilters) say about a hole from another source: {all, avoid} (avoid: without the
@@ -291,10 +309,11 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 			lastFetch = Date.now();
 			$.ajax({ url: "route_graph.php", type: "GET", dataType: "JSON" }).done(function(data) {
 				if (!data || !Array.isArray(data.maps)) { return; }
-				const changed = !_.isEqual(data.maps, graph.maps);
+				const changed = !_.isEqual(data.maps, graph.maps), first = !graphAt;
 				graph = data;
 				graphAt = Date.now();
 				if (changed) { redrawChain(); }
+				if (changed || first) { renderMaps(); }	// Settings open: the list as it is now
 			}).fail(function(xhr, status) {
 				console.warn("Favourite routes: could not load the Wanderer maps' holes: " + status);
 			}).always(function() { fetching = false; });
@@ -312,7 +331,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 			const settings = current();
 			const key = graphAt + "|" + JSON.stringify(settings) + "|" + Math.floor(now / 30000);
 			if (!memo || memo.key !== key) {
-				const edges = rs.wandererEdges(graph, settings, sizeOfType, now);
+				const edges = rs.wandererEdges(graph, settings, sizeOfType, rs.serverNow(graph, graphAt, now));
 				memo = { key: key, edges: edges, holesKey: key + "|" + edges.length };
 			}
 			return memo.edges;
@@ -337,6 +356,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 		}
 
 		function mapsHtml(settings) {
+			if (!graphAt) { return "<div class='routeSources-none'>Loading the linked Wanderer maps...</div>"; }
 			const maps = rs.maps();
 			if (!maps.length) { return "<div class='routeSources-none'>No Wanderer maps are linked to this mask</div>"; }
 			return maps.map(function(m) {
@@ -344,6 +364,18 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 				return "<div><label title='" + rs.escape(title) + "'><input type='checkbox' class='routeSources-map' data-link='" + Number(m.linkID) + "'"
 					+ (rs.wandererOn(settings, m.linkID) ? " checked" : "") + " /> Wanderer: " + rs.escape(m.name) + (m.stale ? " <span class='routeSources-stale'>(out of date)</span>" : "") + "</label></div>";
 			}).join("");
+		}
+
+		/** The Settings row's map boxes, again (an answer came while Settings is open), keeping what was ticked there */
+		function renderMaps() {
+			const $box = $("#routeSources-row .routeSources-maps");
+			if (!$box.length) { return; }
+			const s = current();
+			$box.find(".routeSources-map").each(function() {
+				const id = String($(this).attr("data-link"));
+				if ($(this).prop("checked")) { delete s.wanderer[id]; } else { s.wanderer[id] = false; }
+			});
+			$box.html(mapsHtml(s));
 		}
 
 		$(function() {
@@ -355,7 +387,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 					$("#routeSources-tripwire").prop("checked", s.tripwire);
 					$("#routeSources-eveScout").prop("checked", s.eveScout);
 					$("#routeSources-row .routeSources-maps").html(mapsHtml(s));
-					refresh(true);	// the list of maps as it is now (shown the next time Settings opens)
+					refresh(true);	// the list of maps as it is now (renderMaps when it answers)
 				},
 				save: function(o) {
 					const before = JSON.stringify(current());

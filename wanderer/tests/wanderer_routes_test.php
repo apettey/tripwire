@@ -138,6 +138,8 @@ try {
     check('graph: links not read yet are listed, stale, without holes', array_map(function ($m) { return [$m['name'], $m['stale'], $m['holes'], $m['fetchedAt']]; }, $g['maps']),
         [['Map ' . (int) $A['linkID'], true, [], null], ['Map ' . (int) $C['linkID'], true, [], null]]);   // (no name read yet: never the slug)
     check('graph: staleAfter is 15 minutes', $g['staleAfter'], 900);
+    check('graph: the server clock (review round 3)', abs(strtotime($g['now']) - time()) <= 5, true);
+    check('graph: the server clock for a given now', wanderer_routes_graph($db, $mask, 2000000000)['now'], gmdate('Y-m-d\TH:i:s\Z', 2000000000));
 
     $ra = wanderer_sync_mask($db, $A, 'requested');
     check('import run worked', $ra['ok'], true);

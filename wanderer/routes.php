@@ -131,5 +131,6 @@ function wanderer_routes_graph(PDO $db, $maskID, $now = null) {
             'stale' => $stale, 'holes' => is_array($holes) ? $holes : [],
         ];
     }
-    return ['maps' => $maps, 'staleAfter' => WANDERER_ROUTES_STALE];
+    // now: the server's clock, so the browser measures a map's age without its own clock (which may be off)
+    return ['maps' => $maps, 'staleAfter' => WANDERER_ROUTES_STALE, 'now' => gmdate('Y-m-d\TH:i:s\Z', $now)];
 }

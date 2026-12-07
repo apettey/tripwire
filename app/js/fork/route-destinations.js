@@ -267,6 +267,10 @@ const routeDestinations = {
 				// Each exit is judged by the holes from where you are (as Fight here / Favourites: tracked, else viewing, else
 				// the chain root) to it; with no way from there, by its way to the chain's root
 				const connections = rally.systemConnections(result.map.rows, result.lines);
+				// a chain hole's state from a fresher copy on another source (EVE-Scout, a Wanderer map), as in Favourites
+				if (typeof theraRoute !== "undefined" && typeof theraRoute.freshenChain === "function") {
+					theraRoute.freshenChain({ holeFilters: hf, connections: connections, lines: result.lines });
+				}
 				const here = typeof rally.currentLocations === "function" ? rally.currentLocations() : {};
 				const start = rally.pickStart(rally.systemsOnMap(result.map.rows), here.tracked, here.viewing, rally.rootSystem(result.map.rows));
 				exits.forEach(function(e) {

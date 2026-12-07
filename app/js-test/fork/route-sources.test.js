@@ -80,6 +80,18 @@ describe('Route sources (#209)', () => {
 		it('a map the server says is stale gives no holes', () => assert.deepEqual(rs.wandererEdges(graph([hole(J1, H)], { stale: true }), rs.settings({})), []));
 	});
 
+	describe("the server's clock (review round 3)", () => {
+		const g = { now: '2026-12-07T12:00:00Z', maps: [] };
+		it("a browser clock 20 minutes fast: the server's time, plus the time since the answer", () =>
+			assert.equal(rs.serverNow(g, NOW + 20 * 60000, NOW + 20 * 60000 + 30000), NOW + 30000));
+		it("no server time: the browser's", () => assert.equal(rs.serverNow({ maps: [] }, NOW, NOW + 5), NOW + 5));
+		it('a map read 5 minutes ago stays in with the browser 20 minutes fast', () => {
+			const graph5 = Object.assign(graph([hole(J1, H)], { fetchedAt: iso(5 * 60000) }), { staleAfter: 900, now: new Date(NOW).toISOString() });
+			const browser = NOW + 20 * 60000;
+			assert.equal(rs.wandererEdges(graph5, rs.settings({}), null, rs.serverNow(graph5, browser, browser)).length, 1);
+		});
+	});
+
 	describe('Wanderer holes', () => {
 		const sizeOf = type => ({ H296: 'XL', D382: 'M' })[type] || null;
 		it('as route edges', () => {
@@ -157,6 +169,23 @@ describe('Route sources (#209)', () => {
 			const w = rs.wandererEdges(graph([hole(J1, H, { updated: Math.floor(NOW / 1000) })]), rs.settings({}))[0];
 			const out = rs.merge([{ kind: 'chain', a: J1, b: H, line: 3, updated: 100, judged: crit }, Object.assign({}, w, { judged: clean })]);
 			assert.deepEqual(out[0].judged.avoid.map(r => r.key), ['crit']);
+		});
+		// review round 3: each state from the freshest copy that can tell it, for chain holes too; the hole's fields follow
+		it('chain (stable), a map (critical, fresher), EVE-Scout (newest, no mass): critical, from the map', () => {
+			const out = rs.merge([
+				{ kind: 'chain', a: J1, b: THERA, line: 3, updated: 100, judged: clean },
+				{ kind: 'wanderer', a: J1, b: THERA, linkID: 7, mapName: 'M', updated: 200, hole: { size: 'L', crit: true, mass: 'critical', unknownMass: false }, judged: crit },
+				{ kind: 'scout', a: J1, b: THERA, updated: 300, hole: rs.scoutHole('L', 10), judged: clean }
+			]);
+			assert.deepEqual([out[0].kind, out[0].judged.avoid.map(r => r.key), out[0].stateFrom], ['chain', ['crit'], 'EVE-Scout']);
+		});
+		it('a map with no size set and an older EVE-Scout copy that knows it: the kept hole says the size too', () => {
+			const out = rs.merge([
+				{ kind: 'wanderer', a: J1, b: THERA, linkID: 7, mapName: 'M', updated: 300, hole: { size: null, unknownSize: true, unknownLife: false }, judged: clean },
+				{ kind: 'scout', a: J1, b: THERA, updated: 200, hole: rs.scoutHole('M', 10), judged: small }
+			]);
+			assert.deepEqual([out[0].kind, out[0].judged.avoid.map(r => r.key), out[0].hole.size, out[0].hole.unknownSize, rs.flags(out[0].hole)],
+				['wanderer', ['small'], 'M', false, '']);
 		});
 		// A fresher copy that can't tell a state (EVE-Scout: mass; a map: no size or life set) doesn't wipe it (review round 1)
 		it('chain critical, EVE-Scout fresher (no mass): still critical', () => {

@@ -43,7 +43,8 @@ No tip: the route shows in the Favourites panel and route strip, where the route
   through (and see the holes of) every map the mask links. A link moved to
   another map serves nothing until it is read again.
 - Stale data is not used: a map last read over 15 minutes ago (plus 2 minutes, the length of a run) comes without
-  holes, live links too (the worker re-reads a live map every 15 minutes); EVE-Scout data is not used when this
+  holes, live links too (the worker re-reads a live map every 15 minutes); the browser measures a map's age on the
+  server's clock (`now` in the answer), so a wrong browser clock doesn't drop or keep maps; EVE-Scout data is not used when this
   browser's last good fetch is over 15 minutes old.
 - Routing (`app/js/fork/thera-route.js`, new `app/js/fork/route-sources.js`): one search over gates, the chain's holes,
   EVE-Scout's and the Wanderer maps'. The same hole on two sources is one edge, the freshest copy's state wins (also
@@ -51,7 +52,8 @@ No tip: the route shows in the Favourites panel and route strip, where the route
   which comes from the copy that can; a hole on the mask's chain stays labelled Tripwire. A hole of unknown size or life is used but its leg says so. Equal length
   prefers the chain's own route; a route that avoids filtered holes beats one that needs them.
 - Destinations: a route through EVE-Scout or a Wanderer map that needs a filtered hole no longer beats a clean chain
-  exit (as Favourites: `theraRoute.better`).
+  exit (as Favourites: `theraRoute.better`), and it judges chain holes with a fresher copy's state too
+  (`theraRoute.freshenChain`).
 - The Favourites panel line and the route strip name each leg's source: Wanderer legs get a blue ring, "Wormhole
   (Wanderer: <map>)" in the tooltip, and the warp-to signature chip. "Set route in game" sets the gate waypoints as
   before; hole jumps are legs the pilot takes.

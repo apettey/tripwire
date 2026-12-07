@@ -10,7 +10,7 @@
 //				never sends a map's token, address or slug.
 //
 //				GET -> {maps: [{linkID, name, direction, fetchedAt, stale, holes: [{a, b, type, size, eol, life, mass,
-//				       sigA, sigB, updated}]}], staleAfter}
+//				       sigA, sigB, updated}]}], staleAfter, now (the server's clock)}
 //***********************************************************
 
 if (!session_id()) session_start();

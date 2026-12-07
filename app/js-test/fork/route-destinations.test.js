@@ -3,6 +3,7 @@ const { include } = require('../helpers/helpers');
 include('public/js/combine');
 include('app/js/guidance');
 include('app/js/systemAnalysis');
+include('app/js/fork/rally');
 include('app/js/fork/route-hole-filters');
 include('app/js/fork/route-destinations');
 
@@ -199,6 +200,27 @@ describe('Route destinations', () => {
 			assert.equal(result.map.rows[2].c[0].v, 'dest-2-' + JITA);
 			assert.deepEqual(result.lines.map(l => l[0]), ['dest-2-' + JITA, 2]);
 			assert.deepEqual(routeDestinations.lastExits, [{ systemID: PERIMETER, nodeID: 2, holeName: 'P' }]);
+		});
+		// #209 review round 3: Destinations judges chain holes with a fresher copy's state, as Favourites
+		it('Decorate has the chain holes freshened (theraRoute.freshenChain) before the exits are judged', () => {
+			const result = { map: { rows: [root(1, '' + J152820), link(2, 1, '' + PERIMETER, 'P')] }, lines: [[2, 1, [], 99]] };
+			const hf = { settings: { eol: true }, holeOf: () => ({}) };
+			const had = global.theraRoute, ctxFor = routeHoleFilters.contextFor, locs = rally.currentLocations;
+			rally.currentLocations = () => ({});
+			let seen = null;
+			global.theraRoute = { freshenChain: ctx => { seen = ctx; } };
+			routeHoleFilters.contextFor = () => hf;
+			try {
+				routeDestinations.decorate(result, [{ systemID: JITA, show: true }], 15);
+				assert.ok(seen, 'freshenChain called');
+				assert.strictEqual(seen.holeFilters, hf);
+				assert.deepEqual(seen.connections.map(c => c[3]), [0]);
+			} finally {
+				if (had === undefined) { delete global.theraRoute; } else { global.theraRoute = had; }
+				if (ctxFor === undefined) { delete routeHoleFilters.contextFor; } else { routeHoleFilters.contextFor = ctxFor; }
+				routeDestinations.holeFilters = null;
+				rally.currentLocations = locs;
+			}
 		});
 		it('Decorate with nothing shown leaves the map alone', () => {
 			const result = { map: { rows: [root(1, '' + PERIMETER)] }, lines: [] };
