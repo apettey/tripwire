@@ -3,6 +3,7 @@ const { include } = require('../helpers/helpers');
 include('public/js/combine');
 include('app/js/guidance');
 include('app/js/systemAnalysis');
+include('app/js/fork/route-hole-filters');
 include('app/js/fork/route-destinations');
 
 const sid = name => Number(Object.keys(appData.systems).find(k => appData.systems[k].name === name));
@@ -119,6 +120,21 @@ describe('Route destinations', () => {
 		it('Not asked when the destination is on the chain', () => {
 			routeDestinations.scoutRoute = () => { throw new Error('asked'); };
 			assert.equal(routeDestinations.evaluate(exits, RENS, 15).scout, null);
+		});
+		// #209 review round 2: the route filters also decide between a chain exit and a route through other sources
+		it('Not when it needs a filtered hole and the gate route is clean', () => {
+			routeDestinations.scoutRoute = () => ({ status: 'ok', kind: 'scout', total: 2, holeBad: 1 });
+			assert.equal(routeDestinations.evaluate(exits, JITA, 15).scout, null);
+		});
+		it('A clean one is shown over an exit whose way needs a filtered hole, even when longer', () => {
+			const gates = routeDestinations.evaluate(exits, JITA, 15).best.jumps;
+			const holeFilters = routeDestinations.holeFilters;
+			routeDestinations.holeFilters = { 0: { all: [{ key: 'eol' }], avoid: [{ key: 'eol' }] } };
+			const badExits = [Object.assign({}, exits[0], { holes: [0] })];
+			try {
+				routeDestinations.scoutRoute = () => ({ status: 'ok', kind: 'scout', total: gates + 3, holeBad: 0 });
+				assert.equal(routeDestinations.evaluate(badExits, JITA, 15).scout.total, gates + 3);
+			} finally { routeDestinations.holeFilters = holeFilters; }
 		});
 		it('Shown when there is no gate route', () => {
 			routeDestinations.scoutRoute = () => ({ status: 'ok', kind: 'scout', total: 9 });

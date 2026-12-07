@@ -634,20 +634,26 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 				judge: typeof routeSources !== "undefined" ? function(hole) { return routeSources.judge(hole, filterSettings, oneWay); } : null };
 		}
 
-		function cachedSearch(sources, safe, connections, holeFilters, lines) {
-			const inp = inputs(holeFilters, lines);
-			if (!inp) { return null; }
-			const now = inp.now, usable = inp.usable, extra = inp.extra, filterSettings = inp.filterSettings, oneWay = inp.oneWay,
-				chainJudge = inp.chainJudge, updated = inp.updated;
-			const avoid = avoidList();
-			const key = JSON.stringify([sources.slice().sort(), safe || false, avoid ? Object.keys(avoid).sort() : 0,
+		/** A cache key for a search (or chainStates) over these inputs */
+		function inputsKey(inp, sources, safe, avoid, connections) {
+			const chainJudge = inp.chainJudge, updated = inp.updated, now = inp.now;
+			return JSON.stringify([sources.slice().sort(), safe || false, avoid ? Object.keys(avoid).sort() : 0,
 				(connections || []).map(function(c) {
 					const j = chainJudge ? chainJudge(c) : null;
 					return c[0] + "-" + c[1] + "-" + c[3] + (j ? ":" + j.all.map(function(r) { return r.key; }).join(",") + "/" + j.avoid.length : "") + "@" + updated(c);
 				}),
-				usable.map(function(l) { return l.id + ":" + l.in_system_id + ":" + l.out_system_id + ":" + l.updated_at + ":" + Math.floor((tr.hoursLeft(l, now) || 0)); }),
-				extra.map(function(e) { return e.linkID + ":" + e.a + "-" + e.b + ":" + e.updated + ":" + JSON.stringify(e.hole); }),
-				filterSettings, oneWay]);
+				inp.usable.map(function(l) { return l.id + ":" + l.in_system_id + ":" + l.out_system_id + ":" + l.updated_at + ":" + Math.floor((tr.hoursLeft(l, now) || 0)); }),
+				typeof routeSources !== "undefined" && routeSources.edgesKey ? routeSources.edgesKey()
+					: inp.extra.map(function(e) { return e.linkID + ":" + e.a + "-" + e.b + ":" + e.updated + ":" + JSON.stringify(e.hole); }),
+				inp.filterSettings, inp.oneWay]);
+		}
+
+		function cachedSearch(sources, safe, connections, holeFilters, lines) {
+			const inp = inputs(holeFilters, lines);
+			if (!inp) { return null; }
+			const now = inp.now, usable = inp.usable, extra = inp.extra, chainJudge = inp.chainJudge, updated = inp.updated;
+			const avoid = avoidList();
+			const key = inputsKey(inp, sources, safe, avoid, connections);
 			const hit = cache.filter(function(c) { return c.key === key; })[0];
 			if (hit) { return hit.result; }
 			const result = tr.search({ sources: sources, gateMap: gateMap(), systems: appData.systems, safe: safe || false, ignore: avoid,
@@ -659,13 +665,20 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 
 		/** Favourites panel: the chain's holes judged with a fresher copy's state from another source (chainStates), before
 		the panel plans its chain-only routes with ctx.holeFilters (favouritesPanel.context calls this) */
+		const freshCache = [];
 		tr.freshenChain = function(ctx) {
 			if (!ctx || !ctx.holeFilters || !(ctx.connections || []).length) { return; }
 			const inp = inputs(ctx.holeFilters, ctx.lines);
 			if (!inp) { return; }
-			const states = tr.chainStates({ connections: ctx.connections, links: inp.usable, extra: inp.extra, chainJudge: inp.chainJudge,
-				chainUpdated: inp.updated, now: inp.now, judge: inp.judge });
-			tr.applyChainStates(ctx.holeFilters, states);
+			const key = inputsKey(inp, [], "chainStates", null, ctx.connections);
+			let hit = freshCache.filter(function(c) { return c.key === key; })[0];
+			if (!hit) {
+				hit = { key: key, states: tr.chainStates({ connections: ctx.connections, links: inp.usable, extra: inp.extra, chainJudge: inp.chainJudge,
+					chainUpdated: inp.updated, now: inp.now, judge: inp.judge }) };
+				freshCache.unshift(hit);
+				freshCache.length = Math.min(freshCache.length, 4);
+			}
+			tr.applyChainStates(ctx.holeFilters, hit.states);
 		};
 
 		// Favourites panel: a route through Thera/Turnur from the panel's origin (the selected system, else the tracked character), for one favourite and mode

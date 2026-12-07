@@ -136,7 +136,7 @@ try {
 
     $g = wanderer_routes_graph($db, $mask);
     check('graph: links not read yet are listed, stale, without holes', array_map(function ($m) { return [$m['name'], $m['stale'], $m['holes'], $m['fetchedAt']]; }, $g['maps']),
-        [['route-a', true, [], null], ['route-c', true, [], null]]);
+        [['Map ' . (int) $A['linkID'], true, [], null], ['Map ' . (int) $C['linkID'], true, [], null]]);   // (no name read yet: never the slug)
     check('graph: staleAfter is 15 minutes', $g['staleAfter'], 900);
 
     $ra = wanderer_sync_mask($db, $A, 'requested');
@@ -150,6 +150,11 @@ try {
     $json = json_encode($g);
     check('graph: never the token, address or slug', [strpos($json, $maps['route-a']['token']), strpos($json, 'wanderer.test'), strpos($json, 'route-a')], [false, false, false]);
     check('graph: another mask\'s links are not in it', in_array((int) $O['linkID'], array_column($g['maps'], 'linkID'), true), false);
+    // review round 2: a link whose map name was never read is named by its link, never by its slug
+    $db->prepare("UPDATE fork_wanderer_maps SET mapName = '' WHERE linkID = ?")->execute([$A['linkID']]);
+    $g = wanderer_routes_graph($db, $mask);
+    check('graph: no map name: "Map <linkID>", not the slug', [$g['maps'][0]['name'], strpos(json_encode($g), 'route-a')], ['Map ' . (int) $A['linkID'], false]);
+    $db->prepare("UPDATE fork_wanderer_maps SET mapName = 'Alpha Chain' WHERE linkID = ?")->execute([$A['linkID']]);
 
     // a Wanderer user marks a hole EOL: the next run keeps the new state
     foreach ($maps['route-a']['connections'] as &$c) if ($c['solar_system_source'] === HOME && $c['solar_system_target'] === J2) { $c['time_status'] = 1; $c['updated_at'] = gmdate('Y-m-d\TH:i:s') . '.000000Z'; }

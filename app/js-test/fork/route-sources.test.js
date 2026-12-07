@@ -85,7 +85,7 @@ describe('Route sources (#209)', () => {
 		it('as route edges', () => {
 			const e = rs.wandererEdges(graph([hole(J1, H)]), rs.settings({}), sizeOf);
 			assert.deepEqual(e.map(x => [x.kind, x.a, x.b, x.linkID, x.mapName, x.updated]), [['wanderer', J1, H, 7, 'Otherworld Chain', NOW - 600000]]);
-			assert.deepEqual(e[0].hole, { type: null, size: 'L', eol: false, crit: false, mass: 'stable', sigA: 'ABC-123', sigB: 'XYZ-789', unknownSize: false, unknownLife: false });
+			assert.deepEqual(e[0].hole, { type: null, size: 'L', eol: false, crit: false, mass: 'stable', sigA: 'ABC-123', sigB: 'XYZ-789', unknownSize: false, unknownLife: false, unknownMass: true });
 		});
 		it('a known type gives the size (over Wanderer\'s ship size)', () => assert.equal(rs.wandererEdges(graph([hole(J1, H, { type: 'H296', size: 'M' })]), rs.settings({}), sizeOf)[0].hole.size, 'XL'));
 		it('size and life not known: flagged', () => {
@@ -95,6 +95,14 @@ describe('Route sources (#209)', () => {
 		});
 		it('EOL is known life', () => assert.equal(rs.wandererEdges(graph([hole(J1, H, { eol: true, life: true })]), rs.settings({}))[0].hole.unknownLife, false));
 		it('critical mass', () => assert.equal(rs.wandererEdges(graph([hole(J1, H, { mass: 'critical' })]), rs.settings({}))[0].hole.crit, true));
+		// review round 2: Wanderer's mass status starts "normal", so stable is no news; destab / critical are
+		it('mass: stable unknown, destab and critical known', () => assert.deepEqual(['stable', 'destab', 'critical'].map(m =>
+			rs.wandererEdges(graph([hole(J1, H, { mass: m })]), rs.settings({}))[0].hole.unknownMass), [true, false, false]));
+		it("a map read longer ago than the server's limit (+2 min) is left out, also from an answer that said fresh", () => {
+			const g = t => Object.assign(graph([hole(J1, H)], { fetchedAt: iso(t) }), { staleAfter: 900 });
+			assert.deepEqual([rs.wandererEdges(g(16 * 60000), rs.settings({}), null, NOW).length, rs.wandererEdges(g(18 * 60000), rs.settings({}), null, NOW).length,
+				rs.wandererEdges(g(18 * 60000), rs.settings({})).length], [1, 0, 1]);
+		});
 		it('a map switched off in Settings: none', () => assert.deepEqual(rs.wandererEdges(graph([hole(J1, H)]), rs.settings({ routeSources: { wanderer: { 7: false } } })), []));
 		it('junk left out', () => assert.equal(rs.wandererEdges(graph([hole(J1, J1), hole(null, H), null, hole(J1, 40000000)]), rs.settings({})).length, 0));
 		it('no graph', () => assert.deepEqual(rs.wandererEdges(null, rs.settings({})), []));
@@ -105,6 +113,7 @@ describe('Route sources (#209)', () => {
 	describe('same hole on two sources: one edge, freshest data wins', () => {
 		const eol = { all: [{ key: 'eol' }], avoid: [{ key: 'eol' }] }, clean = { all: [], avoid: [] };
 		const preserve = { all: [{ key: 'preserve' }], avoid: [{ key: 'preserve' }] };
+		const crit = { all: [{ key: 'crit' }], avoid: [{ key: 'crit' }] }, small = { all: [{ key: 'small' }], avoid: [{ key: 'small' }] };
 		it('on the chain and on a map, the map fresher: the chain edge stays, with the map\'s state', () => {
 			const out = rs.merge([
 				{ kind: 'chain', a: J1, b: H, line: 3, updated: 100, judged: preserve },
@@ -136,8 +145,20 @@ describe('Route sources (#209)', () => {
 			assert.deepEqual(out.map(e => e.kind), ['wanderer']);
 		});
 		it('different pairs are kept apart', () => assert.equal(rs.merge([{ kind: 'wanderer', a: J1, b: H }, { kind: 'wanderer', a: J1, b: J2 }]).length, 2));
+		it('two chain holes between the same systems: a fresher map copy changes neither (review round 2)', () => {
+			const out = rs.merge([
+				{ kind: 'chain', a: J1, b: J2, line: 0, updated: 1000, judged: eol },
+				{ kind: 'chain', a: J1, b: J2, line: 1, updated: 1000, judged: clean },
+				{ kind: 'wanderer', a: J1, b: J2, linkID: 7, mapName: 'M', updated: 5000, hole: { size: 'L' }, judged: clean }
+			]);
+			assert.deepEqual(out.map(e => [e.line, e.judged.avoid.length, e.stateFrom]), [[0, 1, undefined], [1, 0, undefined]]);
+		});
+		it("chain critical, a fresher map copy with mass 'stable' (Wanderer's default): still critical (review round 2)", () => {
+			const w = rs.wandererEdges(graph([hole(J1, H, { updated: Math.floor(NOW / 1000) })]), rs.settings({}))[0];
+			const out = rs.merge([{ kind: 'chain', a: J1, b: H, line: 3, updated: 100, judged: crit }, Object.assign({}, w, { judged: clean })]);
+			assert.deepEqual(out[0].judged.avoid.map(r => r.key), ['crit']);
+		});
 		// A fresher copy that can't tell a state (EVE-Scout: mass; a map: no size or life set) doesn't wipe it (review round 1)
-		const crit = { all: [{ key: 'crit' }], avoid: [{ key: 'crit' }] }, small = { all: [{ key: 'small' }], avoid: [{ key: 'small' }] };
 		it('chain critical, EVE-Scout fresher (no mass): still critical', () => {
 			const out = rs.merge([
 				{ kind: 'chain', a: J1, b: THERA, line: 3, updated: 100, judged: crit },

@@ -126,7 +126,7 @@ function wanderer_routes_graph(PDO $db, $maskID, $now = null) {
         $stale = wanderer_routes_stale($r, $fetched, $now);
         $holes = !$stale ? json_decode((string) $r['holes'], true) : null;
         $maps[] = [
-            'linkID' => (int) $r['linkID'], 'name' => (string) ($r['mapName'] !== '' ? $r['mapName'] : $r['mapSlug']),
+            'linkID' => (int) $r['linkID'], 'name' => (string) ($r['mapName'] !== null && $r['mapName'] !== '' ? $r['mapName'] : 'Map ' . (int) $r['linkID']),   // (never the slug)
             'direction' => wanderer_direction($r), 'fetchedAt' => $fetched ? gmdate('Y-m-d\TH:i:s\Z', $fetched) : null,
             'stale' => $stale, 'holes' => is_array($holes) ? $holes : [],
         ];

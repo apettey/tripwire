@@ -18,6 +18,7 @@ const routeSources = {
 	//                   chain route beats an equally long one that uses another source (theraRoute.search / better)
 	STALE_MS: 15 * 60 * 1000,
 	REFRESH_MS: 60000,
+	GRACE_MS: 120000,	// a map is read every 15 minutes, and a run takes a while (WANDERER_ROUTES_GRACE)
 	SOURCE_ORDER: { chain: 0, wanderer: 1, scout: 2 },	// equally fresh copies of one hole: this order wins
 	SHIP_SIZES: ["S", "M", "L", "VL", "XL"],
 
@@ -70,12 +71,16 @@ const routeSources = {
 	/** The holes of the linked Wanderer maps (route_graph.php's answer) as route edges, without the maps switched off or
 	stale: [{kind: "wanderer", a, b, linkID, mapName, updated (ms), hole: {type, size, eol, crit, mass, sigA, sigB,
 	unknownSize, unknownLife}}].
-	@param sizeOf optional function(typeCode) -> the size class a known hole type has ('S'...'XL'), or null */
-	wandererEdges: function(graph, settings, sizeOf) {
+	@param sizeOf optional function(typeCode) -> the size class a known hole type has ('S'...'XL'), or null
+	@param now optional ms: a map read longer ago than the server's limit (graph.staleAfter, plus GRACE_MS) is left out
+		too, also when the server said it was fresh when this browser asked (the answer may be minutes old) */
+	wandererEdges: function(graph, settings, sizeOf, now) {
 		const rs = routeSources;
 		const out = [];
+		const limit = ((graph && graph.staleAfter > 0 ? graph.staleAfter : rs.STALE_MS / 1000) * 1000) + rs.GRACE_MS;
 		((graph && Array.isArray(graph.maps)) ? graph.maps : []).forEach(function(map) {
 			if (!map || map.stale || !rs.wandererOn(settings, map.linkID) || !Array.isArray(map.holes)) { return; }
+			if (now && rs.stale(rs.timeMs(map.fetchedAt), now, limit)) { return; }
 			map.holes.forEach(function(h) {
 				const a = rs.toID(h && h.a), b = rs.toID(h && h.b);
 				if (!a || !b || a === b) { return; }
@@ -87,7 +92,9 @@ const routeSources = {
 					hole: {
 						type: h.type ? String(h.type) : null, size: size, eol: !!h.eol, crit: h.mass === "critical", mass: h.mass || "stable",
 						sigA: h.sigA ? String(h.sigA) : null, sigB: h.sigB ? String(h.sigB) : null,
-						unknownSize: !size, unknownLife: h.life === false && !h.eol
+						unknownSize: !size, unknownLife: h.life === false && !h.eol,
+						// Wanderer's mass status starts "normal": stable says nothing (as time_status 0 and ship size "large")
+						unknownMass: h.mass !== "destab" && h.mass !== "critical"
 					}
 				});
 			});
@@ -123,7 +130,7 @@ const routeSources = {
 	/** One edge per hole when sources share it. Edges: [{kind: "chain" | "scout" | "wanderer", a, b, updated (ms), hole,
 	judged: {all, avoid}}] (undirected). Per pair of systems:
 	- on the mask's chain: its chain edges stay (they are drawn on the map), the others go; a fresher copy elsewhere
-	  gives the chain edges its state (judged, hole, `stateFrom`: its label), keeping what only Tripwire flags (preserve
+	  gives the chain edge its state (only when the pair has one chain hole) (judged, hole, `stateFrom`: its label), keeping what only Tripwire flags (preserve
 	  mass, rolling...)
 	- else the freshest copy stays (equally fresh: SOURCE_ORDER, then the first); a hole state it can't tell (unknowns)
 	  comes from the freshest copy that can
@@ -172,7 +179,8 @@ const routeSources = {
 			const newestChain = Math.max.apply(null, chain.map(function(e) { return e.updated || 0; }));
 			chain.forEach(function(e) {
 				const copy = Object.assign({}, e, { alsoOn: labels });
-				if (newest && (newest.updated || 0) > newestChain) {
+				// (several chain holes between the two systems: which one the copy is can't be told, each keeps its own state)
+				if (chain.length === 1 && newest && (newest.updated || 0) > newestChain) {
 					copy.hole = newest.hole;
 					copy.stateFrom = rs.label(newest);
 					copy.judged = rs.overlay(e.judged, newest.judged, rs.unknowns(newest));
@@ -297,10 +305,20 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 		rs.maps = function() { return (graph.maps || []).map(function(m) { return { linkID: m.linkID, name: m.name, stale: !!m.stale, direction: m.direction }; }); };
 
 		/** Route edges from the Wanderer maps switched on, or [] when this browser's copy is too old */
+		let memo = null;	// edges() per answer, settings and half minute: every route and redraw asks
 		rs.edges = function() {
-			if (rs.stale(graphAt, Date.now())) { return []; }
-			return rs.wandererEdges(graph, current(), sizeOfType);
+			const now = Date.now();
+			if (rs.stale(graphAt, now)) { return []; }
+			const settings = current();
+			const key = graphAt + "|" + JSON.stringify(settings) + "|" + Math.floor(now / 30000);
+			if (!memo || memo.key !== key) {
+				const edges = rs.wandererEdges(graph, settings, sizeOfType, now);
+				memo = { key: key, edges: edges, holesKey: key + "|" + edges.length };
+			}
+			return memo.edges;
 		};
+		/** A key for what edges() returns now (the search cache's, instead of every hole's state) */
+		rs.edgesKey = function() { rs.edges(); return memo ? memo.holesKey : ""; };
 		rs.current = current;
 		/** The mask's own chain may be used */
 		rs.useChain = function() { return current().tripwire; };

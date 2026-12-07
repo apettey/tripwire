@@ -38,7 +38,9 @@ No tip: the route shows in the Favourites panel and route strip, where the route
   hourly sweep removes rows of deleted links). Per hole: systems, type, size, EOL, mass, the signature IDs and
   `updated_at`. The browser never calls Wanderer; the token never leaves the server.
 - New endpoint `public/route_graph.php` (GET): the session mask's enabled links with their holes. Only the session's
-  mask (checked by the mask guard), no request value names one; never the map's token, address or slug. A link moved to
+  mask (checked by the mask guard), no request value names one; never the map's token, address or slug (a map whose
+  name wasn't read yet is "Map <link>"). Push-only maps are included, as #209 asks: everyone on the mask can route
+  through (and see the holes of) every map the mask links. A link moved to
   another map serves nothing until it is read again.
 - Stale data is not used: a map last read over 15 minutes ago (plus 2 minutes, the length of a run) comes without
   holes, live links too (the worker re-reads a live map every 15 minutes); EVE-Scout data is not used when this
@@ -48,6 +50,8 @@ No tip: the route shows in the Favourites panel and route strip, where the route
   for routes over the chain alone), except what that copy can't tell (EVE-Scout: mass; a map: no size or life set),
   which comes from the copy that can; a hole on the mask's chain stays labelled Tripwire. A hole of unknown size or life is used but its leg says so. Equal length
   prefers the chain's own route; a route that avoids filtered holes beats one that needs them.
+- Destinations: a route through EVE-Scout or a Wanderer map that needs a filtered hole no longer beats a clean chain
+  exit (as Favourites: `theraRoute.better`).
 - The Favourites panel line and the route strip name each leg's source: Wanderer legs get a blue ring, "Wormhole
   (Wanderer: <map>)" in the tooltip, and the warp-to signature chip. "Set route in game" sets the gate waypoints as
   before; hole jumps are legs the pilot takes.
