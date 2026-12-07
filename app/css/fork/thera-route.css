@@ -109,3 +109,32 @@
 	font-size: 0.9em;
 	margin-top: 2px;
 }
+
+/* Favourite routes through linked Wanderer maps (app/js/fork/route-sources.js) */
+.fav-mk.fav-mk-src-wanderer {
+	box-shadow: 0 0 0 1px #6FC3FF;
+}
+
+.fav-sig-wanderer {
+	border-color: #6FC3FF;
+}
+
+#favouritesWidget .fav-scout-line.fav-src-wanderer {
+	color: #9FD6FF;
+}
+
+#routeSources-row label {
+	margin-left: 6px;
+	white-space: nowrap;
+}
+
+#routeSources-row td > div {
+	margin: 1px 0;
+}
+
+#routeSources-row .theraRoute-hint,
+#routeSources-row .routeSources-none,
+#routeSources-row .routeSources-stale {
+	color: #888;
+	font-size: 0.9em;
+}

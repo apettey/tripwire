@@ -4,6 +4,7 @@
 require_once(__DIR__ . '/wanderer.inc.php');
 require_once(__DIR__ . '/apply.php');
 require_once(__DIR__ . '/history.php');
+require_once(__DIR__ . '/routes.php');
 
 /** The map's name from Wanderer's export (map.name), or null (older Wanderer, or refused) */
 function wanderer_fetch_name($base, $slug, $token) {
@@ -93,6 +94,7 @@ function wanderer_sync_mask(PDO $db, array $row, $reason = 'interval', ?array $p
         }
         $snap = wanderer_fetch_snapshot($row['baseUrl'], $row['mapSlug'], $token, time() + WANDERER_RUN_BUDGET);
         if (!$snap['ok']) return wanderer_record_failure($db, $row, $snap['status'], $snap['error']);
+        wanderer_routes_save($db, $row, $snap);   // (its holes for Favourites routes, wanderer/routes.php)
         $name = $row['mapName'];
         if ($name === '') $name = wanderer_fetch_name($row['baseUrl'], $row['mapSlug'], $token) ?? $row['mapSlug'];
         $model = wanderer_model($snap['systems'], $snap['signatures'], $snap['structures'], $name);

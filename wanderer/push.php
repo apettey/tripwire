@@ -320,6 +320,7 @@ function wanderer_push_run(PDO $db, array $row, array $opts = []) {
     $desired = wanderer_push_desired($sigs, $holes, wanderer_push_hole_types(), time());
     $snap = wanderer_fetch_snapshot($row['baseUrl'], $row['mapSlug'], $token, time());   // (structures: not needed)
     if (!$snap['ok']) return ['ok' => false, 'status' => $snap['status'], 'error' => $snap['error'], 'fingerprint' => $fingerprint];
+    wanderer_routes_save($db, $row, $snap);   // (its holes for Favourites routes, wanderer/routes.php)
     $name = $row['mapName'];
     if ($name === '') $name = wanderer_fetch_name($row['baseUrl'], $row['mapSlug'], $token) ?? $row['mapSlug'];
     $w = wanderer_push_index($snap['systems'], $snap['signatures']);

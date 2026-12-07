@@ -133,6 +133,7 @@ function ws_run() {
                 if ($now - $lastSweep >= 3600) {
                     $lastSweep = $now;
                     try { wanderer_history_sweep($db); } catch (Throwable $e) { ws_log('could not sweep the link history: ' . $e->getMessage()); }
+                    try { wanderer_routes_sweep($db); } catch (Throwable $e) { ws_log('could not sweep the kept route holes: ' . $e->getMessage()); }
                 }
                 $rows = [];
                 $pushRows = [];

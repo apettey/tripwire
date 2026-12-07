@@ -137,38 +137,62 @@ const theraRoute = {
 		return typeof id === "string" && id.indexOf("ES-") === 0;
 	},
 
-	/** Shortest routes from the sources to everywhere, over k-space gates, the chain's wormholes and EVE-Scout's
-	Thera/Turnur connections. Every jump counts 1; ties go to fewer wormhole jumps. Gate rule (as the Favourites panel):
-	a system you gate into or out of is passable (safe: high-sec), unless it is a source or the destination; wormhole
-	jumps are always allowed. Each state remembers whether an EVE-Scout connection was used, so pathTo can ask for
-	the best route that does use one.
+	/** Shortest routes from the sources to everywhere, over k-space gates and the wormholes of every source: the chain's,
+	EVE-Scout's Thera/Turnur connections and the linked Wanderer maps' (#209). A hole on two sources is one edge
+	(routeSources.merge). Every jump counts 1; a hole the route filters avoid (routeHoleFilters) counts as worse than any
+	number of clean jumps (never a dead end: with no clean route, the one with the fewest such holes). Ties go to fewer
+	holes from other sources than the chain, then to fewer wormhole jumps. Gate rule (as the Favourites panel): a system
+	you gate into or out of is passable (safe: high-sec), unless it is a source or the destination; wormhole jumps are
+	always allowed. Each state remembers whether a hole from another source was used, so pathTo can ask for the best
+	route that does use one.
 	@param o {sources: [systemID], gateMap (appData.map.shortest), systems, safe (see passable), ignore, connections: [[a, b, modifiers,
-		lineIndex]] chain wormholes (rally.systemConnections), links: usable EVE-Scout links}
+		lineIndex]] chain wormholes (rally.systemConnections), links: usable EVE-Scout links, extra: [routeSources.wandererEdges
+		edge] holes of the Wanderer maps, chainJudge: function(connection) -> {all, avoid} (routeHoleFilters reasons; none
+		when absent), chainUpdated: function(connection) -> ms, judge: function(hole) -> {all, avoid} for other sources' holes,
+		now: ms}
 	@return {labels, sources} for pathTo */
 	search: function(o) {
 		const systems = o.systems || {}, map = o.gateMap || {};
 		const sources = {};
 		(o.sources || []).forEach(function(s) { const id = theraRoute.toID(s); if (id) { sources[id] = true; } });
-		const adjacency = {};
-		const addEdge = function(a, b, edge) {
-			(adjacency[a] = adjacency[a] || []).push(Object.assign({ from: a, to: b }, edge));
-		};
+		const none = { all: [], avoid: [] };
+		const now = o.now || Date.now();
+		const holes = [];
 		(o.connections || []).forEach(function(c) {
 			const a = theraRoute.toID(c && c[0]), b = theraRoute.toID(c && c[1]);
 			if (!a || !b || a === b) { return; }
-			addEdge(a, b, { kind: "chain", line: c[3] });
-			addEdge(b, a, { kind: "chain", line: c[3] });
+			holes.push({ kind: "chain", a: a, b: b, line: c[3], judged: (o.chainJudge && o.chainJudge(c)) || none, updated: (o.chainUpdated && o.chainUpdated(c)) || 0 });
 		});
 		(o.links || []).forEach(function(link) {
 			const hub = theraRoute.hubOf(link), other = theraRoute.toID(link.in_system_id);
 			if (!hub || !other || hub === other) { return; }
-			addEdge(other, hub, { kind: "scout", link: link, hub: hub });
-			addEdge(hub, other, { kind: "scout", link: link, hub: hub });
+			const hole = typeof routeSources !== "undefined" ? routeSources.scoutHole(theraRoute.linkSize(link), theraRoute.hoursLeft(link, now)) : {};
+			holes.push({ kind: "scout", a: other, b: hub, link: link, hub: hub, hole: hole, judged: (o.judge && o.judge(hole)) || none,
+				updated: typeof routeSources !== "undefined" ? routeSources.timeMs(link.updated_at || link.created_at) : 0 });
+		});
+		(o.extra || []).forEach(function(e) {
+			const a = theraRoute.toID(e && e.a), b = theraRoute.toID(e && e.b);
+			if (!a || !b || a === b) { return; }
+			holes.push(Object.assign({}, e, { a: a, b: b, judged: (o.judge && o.judge(e.hole)) || none }));
+		});
+		const merged = typeof routeSources !== "undefined" ? routeSources.merge(holes) : holes;
+		const adjacency = {};
+		merged.forEach(function(h) {
+			const base = { kind: h.kind, ref: h, bad: h.judged && h.judged.avoid && h.judged.avoid.length ? 1 : 0, foreign: h.kind === "chain" ? 0 : 1 };
+			if (h.kind === "chain") { base.line = h.line; }
+			if (h.kind === "scout") { base.link = h.link; base.hub = h.hub; }
+			if (h.kind === "wanderer") { base.linkID = h.linkID; base.mapName = h.mapName; }
+			if (h.hole) { base.hole = h.hole; }
+			(adjacency[h.a] = adjacency[h.a] || []).push(Object.assign({ from: h.a, to: h.b }, base));
+			(adjacency[h.b] = adjacency[h.b] || []).push(Object.assign({ from: h.b, to: h.a }, base));
 		});
 
 		const labels = {};
 		const heap = [];
-		const less = function(a, b) { return a.total < b.total || (a.total === b.total && a.holes < b.holes); };
+		const less = function(a, b) {
+			return a.bad < b.bad || (a.bad === b.bad && (a.total < b.total || (a.total === b.total && (a.foreign < b.foreign
+				|| (a.foreign === b.foreign && a.holes < b.holes)))));
+		};
 		const push = function(item) {
 			heap.push(item);
 			for (let i = heap.length - 1; i > 0;) {
@@ -192,16 +216,16 @@ const theraRoute = {
 			}
 			return top;
 		};
-		// State key: system | terminal (arrived by gate at a system you may not pass through) | EVE-Scout used
-		const relax = function(id, terminal, scout, total, holes, prev, edge) {
+		// State key: system | terminal (arrived by gate at a system you may not pass through) | another source's hole used
+		const relax = function(id, terminal, scout, cost, prev, edge) {
 			const key = id + "|" + (terminal ? 1 : 0) + "|" + (scout ? 1 : 0);
 			const old = labels[key];
-			const label = { key: key, id: id, terminal: terminal, scout: scout, total: total, holes: holes, prev: prev, edge: edge };
+			const label = { key: key, id: id, terminal: terminal, scout: scout, bad: cost.bad, total: cost.total, foreign: cost.foreign, holes: cost.holes, prev: prev, edge: edge };
 			if (old && !less(label, old)) { return; }
 			labels[key] = label;
 			push(label);
 		};
-		Object.keys(sources).forEach(function(id) { relax(Number(id), false, false, 0, 0, null, null); });
+		Object.keys(sources).forEach(function(id) { relax(Number(id), false, false, { bad: 0, total: 0, foreign: 0, holes: 0 }, null, null); });
 
 		while (heap.length) {
 			const current = pop();
@@ -212,26 +236,31 @@ const theraRoute = {
 				for (const k in next) {
 					const to = 30000000 + Number(k);
 					const terminal = !sources[to] && !theraRoute.passable(systems[to], o.safe, o.ignore);
-					relax(to, terminal, current.scout, current.total + 1, current.holes, current.key, { kind: "gate", from: id, to: to });
+					relax(to, terminal, current.scout, { bad: current.bad, total: current.total + 1, foreign: current.foreign, holes: current.holes }, current.key, { kind: "gate", from: id, to: to });
 				}
 			}
 			(adjacency[id] || []).forEach(function(edge) {
 				// Straight back through the hole you just came out of is never useful (pathTo would offer it as "a route
 				// that uses Thera" when no real one exists)
-				if (edge.kind === "scout" && current.edge && current.edge.kind === "scout" && current.edge.link === edge.link) { return; }
-				relax(edge.to, false, current.scout || edge.kind === "scout", current.total + 1, current.holes + 1, current.key, edge);
+				if (current.edge && current.edge.ref && current.edge.ref === edge.ref) { return; }
+				relax(edge.to, false, current.scout || edge.kind !== "chain",
+					{ bad: current.bad + edge.bad, total: current.total + 1, foreign: current.foreign + edge.foreign, holes: current.holes + 1 }, current.key, edge);
 			});
 		}
 		return { labels: labels, sources: sources };
 	},
 
-	/** The best route found by search to a system that uses at least one EVE-Scout connection, as a list of edges
-	({kind: "gate" | "chain" | "scout", from, to, line (chain), link and hub (scout)}), or null */
+	/** The best route found by search to a system that uses at least one hole from another source than the chain
+	(EVE-Scout, a Wanderer map), as a list of edges ({kind: "gate" | "chain" | "scout" | "wanderer", from, to, line
+	(chain), link and hub (scout), linkID and mapName (wanderer), hole, ref (the hole: judged, alsoOn, stateFrom)}), or null */
 	pathTo: function(result, systemID) {
 		const id = theraRoute.toID(systemID);
 		if (!result || !id) { return null; }
 		const a = result.labels[id + "|0|1"], b = result.labels[id + "|1|1"];
-		let best = a && b ? (b.total < a.total || (b.total === a.total && b.holes < a.holes) ? b : a) : a || b;
+		const worse = function(x, y) {	// (search's order)
+			return x.bad > y.bad || (x.bad === y.bad && (x.total > y.total || (x.total === y.total && (x.foreign > y.foreign || (x.foreign === y.foreign && x.holes > y.holes)))));
+		};
+		let best = a && b ? (worse(a, b) ? b : a) : a || b;
 		if (!best) { return null; }
 		const edges = [];
 		for (let l = best; l && l.edge; l = result.labels[l.prev]) { edges.unshift(l.edge); }
@@ -240,11 +269,13 @@ const theraRoute = {
 
 	/** A route (pathTo's edges) as a plan the panels can show.
 	@return {status: "ok", kind: "scout", mode, total, holes, gates, edges, legs: [{from, to, path}] (the gate stretches,
-		in order), lineIndexes (chain wormholes used), scoutLineIDs ('ES-<id>' of the EVE-Scout links used), tokens} */
+		in order), lineIndexes (chain wormholes used), scoutLineIDs ('ES-<id>' of the EVE-Scout links used), tokens,
+		holeMarks ({lineIndex: [reason]} of the chain's holes the filters flag), holeBad (holes used that a filter avoids),
+		holeNote (routeHoleFilters.noteText), wanderer (Wanderer holes used)} */
 	plan: function(edges, mode) {
 		if (!edges || !edges.length) { return null; }
-		const legs = [], lineIndexes = [], scoutLineIDs = [];
-		let gates = 0, holes = 0, leg = null;
+		const legs = [], lineIndexes = [], scoutLineIDs = [], used = [], holeMarks = {};
+		let gates = 0, holes = 0, leg = null, bad = 0, wanderer = 0;
 		edges.forEach(function(e) {
 			if (e.kind === "gate") {
 				gates++;
@@ -257,10 +288,16 @@ const theraRoute = {
 			holes++;
 			if (e.kind === "chain" && e.line !== undefined && e.line !== null) { lineIndexes.push(e.line); }
 			if (e.kind === "scout" && e.link) { scoutLineIDs.push("ES-" + e.link.id); }
+			if (e.kind === "wanderer") { wanderer++; }
+			const judged = e.ref && e.ref.judged;
+			if (judged && judged.avoid && judged.avoid.length) { bad++; used.push.apply(used, judged.avoid); }
+			if (e.kind === "chain" && judged && judged.all && judged.all.length) { holeMarks[e.line] = judged.all; }
 		});
+		const note = bad && typeof routeHoleFilters !== "undefined" ? routeHoleFilters.noteText(used) : "";
 		return {
 			status: "ok", kind: "scout", mode: mode, total: edges.length, gates: gates, holes: holes, edges: edges, legs: legs,
-			lineIndexes: lineIndexes, scoutLineIDs: scoutLineIDs, tokens: theraRoute.tokens(edges)
+			lineIndexes: lineIndexes, scoutLineIDs: scoutLineIDs, tokens: theraRoute.tokens(edges),
+			holeMarks: holeMarks, holeBad: bad, holeNote: note, wanderer: wanderer
 		};
 	},
 
@@ -270,6 +307,11 @@ const theraRoute = {
 		const tokens = [];
 		(edges || []).forEach(function(e) {
 			const last = tokens[tokens.length - 1];
+			if (e.kind === "wanderer") {	// holes from a Wanderer map: "wh" steps of their own, one per map
+				if (last && last.type === "wh" && last.linkID === e.linkID) { last.n++; last.to = e.to; return; }
+				tokens.push({ type: "wh", n: 1, from: e.from, to: e.to, linkID: e.linkID, mapName: e.mapName });
+				return;
+			}
 			if (e.kind === "scout") {
 				if (e.from === e.hub) {
 					if (last && last.type === "hub" && last.hub === e.hub && !last.out) { last.out = e; return; }
@@ -280,17 +322,17 @@ const theraRoute = {
 				return;
 			}
 			const type = e.kind === "gate" ? "g" : "wh";
-			if (last && last.type === type) { last.n++; last.to = e.to; return; }
+			if (last && last.type === type && last.linkID === undefined) { last.n++; last.to = e.to; return; }
 			tokens.push({ type: type, n: 1, from: e.from, to: e.to });
 		});
 		return tokens;
 	},
 
-	/** Short breakdown, e.g. "2wh → 3g → Thera → 5g" */
+	/** Short breakdown, e.g. "2wh → 3g → Thera → 5g"; a Wanderer map's holes are "1wh(W)" */
 	planText: function(plan) {
 		if (!plan || !plan.tokens) { return ""; }
 		return plan.tokens.map(function(t) {
-			return t.type === "hub" ? theraRoute.HUBS[t.hub] : t.n + t.type;
+			return t.type === "hub" ? theraRoute.HUBS[t.hub] : t.n + t.type + (t.linkID !== undefined ? "(W)" : "");
 		}).join(" → ");
 	},
 
@@ -323,7 +365,7 @@ const theraRoute = {
 		const steps = [];
 		plan.tokens.forEach(function(t) {
 			if (t.type === "g") { steps.push(plural(t.n, "gate jump") + " to " + name(t.to)); return; }
-			if (t.type === "wh") { steps.push(plural(t.n, "wormhole jump") + " to " + name(t.to)); return; }
+			if (t.type === "wh") { steps.push(plural(t.n, "wormhole jump") + " to " + name(t.to) + (t.linkID !== undefined ? " (Wanderer" + (t.mapName ? ": " + t.mapName : "") + ")" : "")); return; }
 			const hub = theraRoute.HUBS[t.hub];
 			if (t.in) {
 				steps.push("in " + name(t.in.from) + " warp to " + theraRoute.sigIn(t.in.link, t.in.from) + " into " + hub
@@ -334,7 +376,9 @@ const theraRoute = {
 					+ " (" + theraRoute.holeText(t.out.link, now) + ")");
 			}
 		});
-		return theraRoute.planText(plan) + " (" + steps.join(", ") + ")";
+		// (where each hole comes from, once a route mixes sources or uses a Wanderer map: routeSources.viaText)
+		const via = typeof routeSources !== "undefined" && routeSources.mixed(plan) ? routeSources.viaText(plan, name) : "";
+		return theraRoute.planText(plan) + " (" + steps.join(", ") + ")" + (via ? " · " + via : "") + (plan.holeNote ? " · " + plan.holeNote : "");
 	},
 
 	/** The hub visits as one line with the signatures to warp to, e.g. "Rens SCG-400 → Thera KAN-600 → Perimeter".
@@ -357,8 +401,17 @@ const theraRoute = {
 	stripSteps: function(plan, now) {
 		if (!plan || plan.kind !== "scout" || !Array.isArray(plan.edges)) { return null; }
 		return plan.edges.map(function(e) {
-			const step = { from: String(e.from), to: String(e.to), kind: e.kind === "gate" ? "gate" : e.kind === "chain" ? "wormhole" : "scout" };
+			const step = { from: String(e.from), to: String(e.to), kind: e.kind === "gate" ? "gate" : e.kind === "scout" ? "scout" : "wormhole" };
 			if (e.kind === "chain") { step.lineIndex = e.line; }
+			if (e.kind !== "gate" && typeof routeSources !== "undefined") { step.source = routeSources.label(e); }
+			if (e.kind === "wanderer") {
+				const h = e.hole || {};
+				step.sig = theraRoute.wandererSig(e);
+				step.sigSystemID = String(e.from);
+				step.hole = theraRoute.wandererHoleText(h);
+				const judged = e.ref && e.ref.judged;
+				if (judged && judged.all && judged.all.length && typeof routeHoleFilters !== "undefined") { step.warn = routeHoleFilters.marksText(judged.all); }
+			}
 			if (e.kind === "scout") {
 				step.hubName = theraRoute.HUBS[e.hub];
 				step.sig = theraRoute.sigIn(e.link, e.from);
@@ -370,21 +423,52 @@ const theraRoute = {
 	},
 
 	/** The signatures to warp to on a plan, in order: [{sig, where (system you warp in), to, hubName, into (true: into
-	the hub), hole}]. name: function(systemID) -> system name */
+	the hub), hole}], and for a Wanderer map's hole whose signature is known {sig, where, to, source ("Wanderer: ..."),
+	hole}. name: function(systemID) -> system name */
 	warpSigs: function(plan, name, now) {
 		if (!plan || plan.kind !== "scout" || !Array.isArray(plan.edges)) { return []; }
-		return plan.edges.filter(function(e) { return e.kind === "scout"; }).map(function(e) {
-			return {
-				sig: theraRoute.sigIn(e.link, e.from), where: name(e.from), to: name(e.to), hubName: theraRoute.HUBS[e.hub],
-				into: e.to === e.hub, hole: theraRoute.holeText(e.link, now)
-			};
+		const out = [];
+		plan.edges.forEach(function(e) {
+			if (e.kind === "scout") {
+				out.push({
+					sig: theraRoute.sigIn(e.link, e.from), where: name(e.from), to: name(e.to), hubName: theraRoute.HUBS[e.hub],
+					into: e.to === e.hub, hole: theraRoute.holeText(e.link, now)
+				});
+			} else if (e.kind === "wanderer") {
+				const sig = theraRoute.wandererSig(e);
+				if (sig) { out.push({ sig: sig, where: name(e.from), to: name(e.to), source: "Wanderer" + (e.mapName ? ": " + e.mapName : ""), hole: theraRoute.wandererHoleText(e.hole) }); }
+			}
 		});
+		return out;
 	},
 
-	/** Whether a route through Thera/Turnur beats another plan: the other has no route, or this one has fewer jumps */
+	/** The signature to warp to for a Wanderer map's hole, on the side you jump from ("ABC-123"), or null */
+	wandererSig: function(e) {
+		const h = (e && e.hole) || {};
+		const fromA = !e.ref || String(e.from) === String(e.ref.a);
+		const sig = fromA ? h.sigA : h.sigB;
+		return sig ? String(sig) : null;
+	},
+
+	/** A Wanderer map's hole for a tooltip: "H296, max L, EOL, critical mass" or "size unknown, life unknown" */
+	wandererHoleText: function(hole) {
+		const h = hole || {};
+		const parts = [];
+		if (h.type) { parts.push(String(h.type)); }
+		parts.push(h.size ? "max " + h.size : "size unknown");
+		if (h.eol) { parts.push("EOL"); } else if (h.unknownLife) { parts.push("life unknown"); }
+		if (h.crit) { parts.push("critical mass"); } else if (h.mass === "destab") { parts.push("mass reduced"); }
+		return parts.join(", ");
+	},
+
+	/** Whether a route through another source's holes beats another plan (the chain's own): the other has no route; or
+	only this one avoids the holes the route filters flag; or, both alike, this one has fewer jumps (a tie keeps the
+	chain's route) */
 	better: function(other, scout) {
 		if (!scout || scout.status !== "ok") { return false; }
 		if (!other || other.status !== "ok") { return !other || other.status !== "here"; }
+		const otherBad = (other.holeBad || 0) > 0, scoutBad = (scout.holeBad || 0) > 0;
+		if (otherBad !== scoutBad) { return otherBad; }
 		return scout.total < other.total;
 	},
 
@@ -430,8 +514,9 @@ const theraRoute = {
 if (typeof window !== "undefined" && typeof document !== "undefined" && typeof jQuery !== "undefined") {
 	(function() {
 		const tr = theraRoute;
-		let ownLinks = [];          // fetched here when the chain tab doesn't show EVE-Scout (so eveScout.links stays empty)
+		let ownLinks = [];          // EVE-Scout's list as routes use it (also when the chain tab shows EVE-Scout: its age is known)
 		let lastFetch = 0, fetching = false;
+		let ownOkAt = 0;            // when it last loaded (ms): an older list is not used (routeSources.STALE_MS)
 		const cache = [];           // last searches: [{key, result}]
 
 		function current() { return tr.settings(typeof options !== "undefined" ? options : null); }
@@ -445,18 +530,19 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 			r.systems.forEach(function(n) { if (n) { list[String(n).trim().toLowerCase()] = true; } });
 			return list;
 		}
-		function scoutActive() { return typeof eveScout !== "undefined" && eveScout && eveScout.active && eveScout.active(); }
 
-		/** EVE-Scout's list: the map supplier's copy when the chain tab shows EVE-Scout, else our own */
+		/** EVE-Scout's list as last loaded here (the server caches it for 5 minutes), or [] when that is too old or
+		Settings > Routes use has EVE-Scout off */
 		function links() {
-			return scoutActive() && Array.isArray(eveScout.links) && eveScout.links.length ? eveScout.links : ownLinks;
+			if (typeof routeSources !== "undefined" && (!routeSources.useScout() || routeSources.stale(ownOkAt, Date.now()))) { return []; }
+			return ownLinks;
 		}
 		tr.links = links;
 
 		/** Whether any route would use the data: Favourites with a route (every favourite on compact rows, else those
 		with Route on), or saved destinations */
 		function needed() {
-			if (!tr.anyHub(current())) { return false; }
+			if (!tr.anyHub(current()) || (typeof routeSources !== "undefined" && !routeSources.useScout())) { return false; }
 			// Compact Favourites rows route every favourite, so any favourite needs it then
 			const favRoutes = typeof favouritesPanel !== "undefined" && favouritesPanel.enabled(options)
 				&& favouritesPanel.routeTargets(options.favorites, favouritesPanel.settings(options), favouritesPanel.compact(options)).length;
@@ -465,12 +551,13 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 		}
 
 		/** Fetch the same cached list upstream's supplier reads (cached_third_party.php, cached 5 minutes on the
-		server), only while routes need it and the chain tab isn't already fetching it */
+		server), only while routes need it (also when the chain tab fetches it too: here its age is known) */
 		function refresh() {
-			if (fetching || scoutActive() || !needed() || Date.now() - lastFetch < tr.REFRESH_MS) { return; }
+			if (fetching || !needed() || Date.now() - lastFetch < tr.REFRESH_MS) { return; }
 			fetching = true;
 			$.ajax({ url: "cached_third_party.php?key=eve-scout-signatures", type: "GET", dataType: "JSON" }).done(function(data) {
 				lastFetch = Date.now();
+				if (Array.isArray(data)) { ownOkAt = Date.now(); }
 				if (Array.isArray(data) && !_.isEqual(data, ownLinks)) { ownLinks = data; redrawChain(); }
 			}).fail(function(xhr, status) {
 				lastFetch = Date.now() - tr.REFRESH_MS + 60000;	// try again in a minute
@@ -479,21 +566,49 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 		}
 		tr.refresh = refresh;
 
-		/** search() with a small cache: the chain map is redrawn often, the inputs rarely change */
-		function cachedSearch(sources, safe, connections) {
+		/** Whether routes may use EVE-Scout: a hub ticked under Routes through, and EVE-Scout on under Routes use */
+		function scoutOn() { return tr.anyHub(current()) && (typeof routeSources === "undefined" || routeSources.useScout()); }
+
+		/** The Tripwire time a chain connection's hole last changed (its signatures' modifiedTime), ms; 0 when unknown */
+		function chainUpdated(lines) {
+			return function(c) {
+				const line = (lines || [])[c[3]];
+				const wh = line && tripwire.client && tripwire.client.wormholes ? tripwire.client.wormholes[line[3]] : null;
+				const sigs = (tripwire.client && tripwire.client.signatures) || {};
+				if (!wh || typeof routeSources === "undefined") { return 0; }
+				return Math.max(routeSources.timeMs((sigs[wh.initialID] || {}).modifiedTime), routeSources.timeMs((sigs[wh.secondaryID] || {}).modifiedTime));
+			};
+		}
+
+		/** search() with a small cache: the chain map is redrawn often, the inputs rarely change.
+		@param holeFilters routeHoleFilters context of the chain's lines (null: the filters are off, or no chain holes)
+		@param lines the chain lines (for when a chain hole last changed) */
+		function cachedSearch(sources, safe, connections, holeFilters, lines) {
 			const settings = current();
-			if (!tr.anyHub(settings)) { return null; }
-			if (!scoutActive() && !lastFetch) { setTimeout(refresh, 0); }	// first route asked for: load the list now
-			const usable = tr.usableLinks(links(), settings, Date.now());
-			if (!usable.length) { return null; }
+			const useScout = scoutOn();
+			if (useScout && !lastFetch) { setTimeout(refresh, 0); }	// first route asked for: load the list now
+			const now = Date.now();
+			const usable = useScout ? tr.usableLinks(links(), settings, now) : [];
+			const extra = typeof routeSources !== "undefined" && routeSources.edges ? routeSources.edges() : [];
+			if (!usable.length && !extra.length) { return null; }
 			const avoid = avoidList();
+			const filterSettings = typeof routeHoleFilters !== "undefined" ? routeHoleFilters.settings(options) : null;
+			const oneWay = typeof routeHoleFilters !== "undefined" && routeHoleFilters.oneWay();
+			const chainJudge = holeFilters ? function(c) { return routeHoleFilters.entryFor(holeFilters, c); } : null;
+			const updated = chainUpdated(lines);
 			const key = JSON.stringify([sources.slice().sort(), safe || false, avoid ? Object.keys(avoid).sort() : 0,
-				(connections || []).map(function(c) { return c[0] + "-" + c[1] + "-" + c[3]; }),
-				usable.map(function(l) { return l.id + ":" + l.in_system_id + ":" + l.out_system_id; })]);
+				(connections || []).map(function(c) {
+					const j = chainJudge ? chainJudge(c) : null;
+					return c[0] + "-" + c[1] + "-" + c[3] + (j ? ":" + j.all.map(function(r) { return r.key; }).join(",") + "/" + j.avoid.length : "") + "@" + updated(c);
+				}),
+				usable.map(function(l) { return l.id + ":" + l.in_system_id + ":" + l.out_system_id + ":" + l.updated_at + ":" + Math.floor((tr.hoursLeft(l, now) || 0)); }),
+				extra.map(function(e) { return e.linkID + ":" + e.a + "-" + e.b + ":" + e.updated + ":" + JSON.stringify(e.hole); }),
+				filterSettings, oneWay]);
 			const hit = cache.filter(function(c) { return c.key === key; })[0];
 			if (hit) { return hit.result; }
 			const result = tr.search({ sources: sources, gateMap: gateMap(), systems: appData.systems, safe: safe || false, ignore: avoid,
-				connections: connections, links: usable });
+				connections: connections, links: usable, extra: extra, chainJudge: chainJudge, chainUpdated: updated, now: now,
+				judge: typeof routeSources !== "undefined" ? function(hole) { return routeSources.judge(hole, filterSettings, oneWay); } : null });
 			cache.unshift({ key: key, result: result });
 			cache.length = Math.min(cache.length, 6);
 			return result;
@@ -502,7 +617,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 		// Favourites panel: a route through Thera/Turnur from the panel's origin (the selected system, else the tracked character), for one favourite and mode
 		tr.favouriteScout = function(ctx, favID, mode) {
 			if (!ctx || !ctx.start) { return null; }
-			const result = cachedSearch([ctx.start], mode === "safe", ctx.connections);
+			const result = cachedSearch([ctx.start], mode === "safe", ctx.connections, ctx.holeFilters, ctx.lines);
 			return tr.plan(tr.pathTo(result, favID), mode);
 		};
 
@@ -515,11 +630,19 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 				const rule = tr.destinationRule(options.chain && options.chain.routeSecurity);
 				return tr.plan(tr.pathTo(cachedSearch(sources, rule, []), destinationID), rule || "shortest");
 			};
-			// EVE-Scout links drawn on the chain are left out of the exits only while theraRoute routes them itself
-			routeDestinations.scoutEnabled = function() { return tr.anyHub(current()); };
+			// EVE-Scout links drawn on the chain are left out of the exits while theraRoute routes them itself (or EVE-Scout is off)
+			routeDestinations.scoutEnabled = function() { return tr.dropsScoutLines(); };
 		}
-		/** Whether Thera/Turnur routes are on (a hub is ticked in Settings) */
-		tr.enabled = function() { return tr.anyHub(current()); };
+		/** Whether routes through other sources than the chain are on: EVE-Scout (a hub ticked in Settings) or a linked
+		Wanderer map with holes */
+		tr.enabled = function() {
+			return scoutOn() || (typeof routeSources !== "undefined" && routeSources.edges && routeSources.edges().length > 0);
+		};
+		/** Whether the EVE-Scout links drawn on the chain are left out of the chain's wormholes: theraRoute routes them
+		(with its filters), or Settings > Routes use has EVE-Scout off */
+		tr.dropsScoutLines = function() {
+			return tr.anyHub(current()) || (typeof routeSources !== "undefined" && !routeSources.useScout());
+		};
 
 		tr.name = systemName;
 

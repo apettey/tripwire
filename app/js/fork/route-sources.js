@@ -1,0 +1,332 @@
+const routeSources = {
+	// Where Favourites and Destinations routes may find their wormholes (fork-owned file, #209): the mask's own chain
+	// (Tripwire), EVE-Scout's Thera/Turnur connections (theraRoute) and the mask's linked Wanderer maps. The Wanderer
+	// maps' holes come from public/route_graph.php, which serves what the sync worker kept at its last read of each map
+	// (wanderer/routes.php): the browser never calls Wanderer. theraRoute.search routes over all of them together.
+	// Settings are saved per user in options.routeSources = {tripwire, eveScout, wanderer: {<linkID>: false}}; a missing
+	// key means on (every source on by default). Keep `const routeSources` on the first line: the test helper strips it
+	// to define a global.
+	//
+	// The defaults for the open decisions of #209, each in one place here so it is easy to change:
+	//   STALE_MS        data older than this is not used: EVE-Scout's list since Tripwire last loaded it (theraRoute),
+	//                   and this browser's copy of the Wanderer maps; the server applies the same 15 minutes to each map's
+	//                   last read (WANDERER_ROUTES_STALE in wanderer/routes.php)
+	//   unknown holes   a hole of unknown size or life on another source is used, and flagged on its leg (flags)
+	//   same hole       a hole on two sources is one edge, with the freshest copy's state; a hole on the mask's chain stays
+	//                   the chain's (labelled Tripwire, drawn on the map) and takes a fresher copy's state (merge)
+	//   ties            routes of the same length: the one with fewer holes from other sources wins, and the mask's own
+	//                   chain route beats an equally long one that uses another source (theraRoute.search / better)
+	STALE_MS: 15 * 60 * 1000,
+	REFRESH_MS: 60000,
+	SOURCE_ORDER: { chain: 0, wanderer: 1, scout: 2 },	// equally fresh copies of one hole: this order wins
+	SHIP_SIZES: ["S", "M", "L", "VL", "XL"],
+
+	escape: function(text) {
+		return String(text === undefined || text === null ? "" : text)
+			.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+	},
+
+	toID: function(systemID) {
+		if (systemID === null || systemID === undefined || systemID === "" || typeof systemID === "boolean") { return null; }
+		if (typeof systemID === "string" && !/^\s*\d+\s*$/.test(systemID)) { return null; }
+		const n = Number(systemID);
+		return Number.isInteger(n) && n >= 30000000 && n < 32000000 ? n : null;
+	},
+
+	// ---- Settings (pure) ----
+
+	/** Sources from user options, defaults filled in: {tripwire, eveScout, wanderer: {<linkID>: false} (only the ones
+	switched off)}. Never mutates opts. */
+	settings: function(opts) {
+		const raw = opts && opts.routeSources && typeof opts.routeSources === "object" ? opts.routeSources : {};
+		const off = {};
+		if (raw.wanderer && typeof raw.wanderer === "object") {
+			Object.keys(raw.wanderer).forEach(function(k) { if (raw.wanderer[k] === false && /^\d+$/.test(k)) { off[k] = false; } });
+		}
+		return { tripwire: raw.tripwire !== false, eveScout: raw.eveScout !== false, wanderer: off };
+	},
+
+	/** Whether a Wanderer map (by linkID) may be used */
+	wandererOn: function(settings, linkID) {
+		return !(settings && settings.wanderer && settings.wanderer[String(linkID)] === false);
+	},
+
+	// ---- Holes from the sources (pure) ----
+
+	/** Whether data fetched at `at` (ms) is too old at `now` (ms). Never fetched: too old. */
+	stale: function(at, now, staleMs) {
+		return !(at > 0) || now - at > (staleMs || routeSources.STALE_MS);
+	},
+
+	/** Unix seconds or an ISO / "Y-m-d H:i:s" (UTC) time as ms, or 0 */
+	timeMs: function(value) {
+		if (typeof value === "number" && isFinite(value)) { return value < 1e11 ? value * 1000 : value; }
+		if (typeof value !== "string" || !value) { return 0; }
+		const iso = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(value) ? value.replace(" ", "T") + "Z" : value;
+		const t = Date.parse(iso);
+		return isFinite(t) ? t : 0;
+	},
+
+	/** The holes of the linked Wanderer maps (route_graph.php's answer) as route edges, without the maps switched off or
+	stale: [{kind: "wanderer", a, b, linkID, mapName, updated (ms), hole: {type, size, eol, crit, mass, sigA, sigB,
+	unknownSize, unknownLife}}].
+	@param sizeOf optional function(typeCode) -> the size class a known hole type has ('S'...'XL'), or null */
+	wandererEdges: function(graph, settings, sizeOf) {
+		const rs = routeSources;
+		const out = [];
+		((graph && Array.isArray(graph.maps)) ? graph.maps : []).forEach(function(map) {
+			if (!map || map.stale || !rs.wandererOn(settings, map.linkID) || !Array.isArray(map.holes)) { return; }
+			map.holes.forEach(function(h) {
+				const a = rs.toID(h && h.a), b = rs.toID(h && h.b);
+				if (!a || !b || a === b) { return; }
+				let size = null;
+				try { size = h.type && sizeOf ? sizeOf(String(h.type)) : null; } catch (e) { size = null; }
+				if (!size && rs.SHIP_SIZES.indexOf(h.size) >= 0) { size = h.size; }
+				out.push({
+					kind: "wanderer", a: a, b: b, linkID: Number(map.linkID), mapName: String(map.name || ""), updated: rs.timeMs(h.updated),
+					hole: {
+						type: h.type ? String(h.type) : null, size: size, eol: !!h.eol, crit: h.mass === "critical", mass: h.mass || "stable",
+						sigA: h.sigA ? String(h.sigA) : null, sigB: h.sigB ? String(h.sigB) : null,
+						unknownSize: !size, unknownLife: h.life === false && !h.eol
+					}
+				});
+			});
+		});
+		return out;
+	},
+
+	/** An EVE-Scout link's hole as the route filters judge it: {size, eol (under 4h left), crit (never: EVE-Scout doesn't
+	track mass), unknownSize, unknownLife}. hours: theraRoute.hoursLeft; size: theraRoute.linkSize */
+	scoutHole: function(size, hours) {
+		return { size: size || null, eol: hours !== null && hours !== undefined && hours < 4, crit: false,
+			unknownSize: !size, unknownLife: hours === null || hours === undefined };
+	},
+
+	/** Words for what isn't known about a hole: "size unknown, life unknown", or "" */
+	flags: function(hole) {
+		const out = [];
+		if (hole && hole.unknownSize) { out.push("size unknown"); }
+		if (hole && hole.unknownLife) { out.push("life unknown"); }
+		return out.join(", ");
+	},
+
+	/** Where a route edge's hole comes from: "Tripwire", "EVE-Scout" or "Wanderer: <map>" */
+	label: function(edge) {
+		if (!edge) { return ""; }
+		if (edge.kind === "scout") { return "EVE-Scout"; }
+		if (edge.kind === "wanderer") { return "Wanderer" + (edge.mapName ? ": " + edge.mapName : ""); }
+		return "Tripwire";
+	},
+
+	pairKey: function(a, b) { return a < b ? a + "-" + b : b + "-" + a; },
+
+	/** One edge per hole when sources share it. Edges: [{kind: "chain" | "scout" | "wanderer", a, b, updated (ms), hole,
+	judged: {all, avoid}}] (undirected). Per pair of systems:
+	- on the mask's chain: its chain edges stay (they are drawn on the map), the others go; a fresher copy elsewhere
+	  gives the chain edges its state (judged, hole, `stateFrom`: its label), keeping what only Tripwire flags (preserve
+	  mass, rolling...)
+	- else the freshest copy stays (equally fresh: SOURCE_ORDER, then the first)
+	Every kept edge lists the others in alsoOn: [label]. Returns a new list; the edges are copied, not changed. */
+	merge: function(edges) {
+		const rs = routeSources;
+		const groups = {}, order = [];
+		(edges || []).forEach(function(e) {
+			if (!e) { return; }
+			const k = rs.pairKey(e.a, e.b);
+			if (!groups[k]) { groups[k] = []; order.push(k); }
+			groups[k].push(e);
+		});
+		const out = [];
+		const fresher = function(x, y) {
+			return (x.updated || 0) > (y.updated || 0) || ((x.updated || 0) === (y.updated || 0) && rs.SOURCE_ORDER[x.kind] < rs.SOURCE_ORDER[y.kind]);
+		};
+		order.forEach(function(k) {
+			const list = groups[k];
+			const chain = list.filter(function(e) { return e.kind === "chain"; });
+			const others = list.filter(function(e) { return e.kind !== "chain"; });
+			if (!chain.length) {
+				let best = others[0];
+				others.forEach(function(e) { if (fresher(e, best)) { best = e; } });
+				const labels = others.filter(function(e) { return e !== best; }).map(rs.label);
+				out.push(Object.assign({}, best, { alsoOn: labels }));
+				return;
+			}
+			const labels = others.map(rs.label).filter(function(l, i, all) { return all.indexOf(l) === i; });
+			let newest = null;
+			others.forEach(function(e) { if (!newest || fresher(e, newest)) { newest = e; } });
+			const newestChain = Math.max.apply(null, chain.map(function(e) { return e.updated || 0; }));
+			chain.forEach(function(e) {
+				const copy = Object.assign({}, e, { alsoOn: labels });
+				if (newest && (newest.updated || 0) > newestChain) {
+					copy.hole = newest.hole;
+					copy.stateFrom = rs.label(newest);
+					copy.judged = rs.overlay(e.judged, newest.judged);
+				}
+				out.push(copy);
+			});
+		});
+		return out;
+	},
+
+	/** A chain hole's reasons with a fresher copy's state: Tripwire's own flags (preserve mass, rolling...) stay, the
+	hole-state ones (EOL, critical, too small) come from the copy */
+	overlay: function(own, copy) {
+		const STATE = ["eol", "crit", "small"];
+		const keep = function(list) { return (list || []).filter(function(r) { return STATE.indexOf(r.key) < 0; }); };
+		const state = function(list) { return (list || []).filter(function(r) { return STATE.indexOf(r.key) >= 0; }); };
+		own = own || { all: [], avoid: [] };
+		copy = copy || { all: [], avoid: [] };
+		return { all: keep(own.all).concat(state(copy.all)), avoid: keep(own.avoid).concat(state(copy.avoid)) };
+	},
+
+	/** What the route filters (routeHoleFilters) say about a hole from another source: {all, avoid} (avoid: without the
+	EOL / critical ones while One-way is on) */
+	judge: function(hole, filterSettings, oneWay) {
+		if (typeof routeHoleFilters === "undefined" || !filterSettings || !routeHoleFilters.anyOn(filterSettings)) { return { all: [], avoid: [] }; }
+		const h = Object.assign({ wormholeID: null, lineIndex: null, mods: [] }, hole || {});
+		const avoidSettings = oneWay ? Object.assign({}, filterSettings, { eol: false, crit: false }) : filterSettings;
+		return { all: routeHoleFilters.reasons(h, filterSettings), avoid: routeHoleFilters.reasons(h, avoidSettings) };
+	},
+
+	// ---- Words (pure) ----
+
+	/** The route with where each hole comes from, e.g. "via J123456 (Tripwire) → Thera (EVE-Scout) → J654321
+	(Wanderer: Otherworld Chain) → Jita (5g)". Gate stretches are one step ("Jita (5g)"); a hole whose size or life isn't
+	known says so. Plain text: escape it for HTML. plan: theraRoute.plan(); name: function(systemID) -> name */
+	viaText: function(plan, name) {
+		if (!plan || !Array.isArray(plan.edges) || !plan.edges.length) { return ""; }
+		const steps = [];
+		let gates = 0, gateTo = null;
+		const flush = function() {
+			if (gates) { steps.push(name(gateTo) + " (" + gates + "g)"); }
+			gates = 0;
+		};
+		plan.edges.forEach(function(e) {
+			if (e.kind === "gate") { gates++; gateTo = e.to; return; }
+			flush();
+			const flags = e.kind === "chain" ? "" : routeSources.flags(e.hole);
+			steps.push(name(e.to) + " (" + routeSources.label(e) + (flags ? ", " + flags : "") + ")");
+		});
+		flush();
+		return "via " + steps.join(" → ");
+	},
+
+	/** Whether a plan's holes come from more than one source, or from a Wanderer map (then its legs name their sources) */
+	mixed: function(plan) {
+		if (!plan || !Array.isArray(plan.edges)) { return false; }
+		const kinds = {};
+		plan.edges.forEach(function(e) { if (e.kind !== "gate") { kinds[e.kind] = true; } });
+		return !!kinds.wanderer || Object.keys(kinds).length > 1;
+	},
+
+	/** Whether a plan uses a hole from a linked Wanderer map */
+	usesWanderer: function(plan) {
+		return !!plan && Array.isArray(plan.edges) && plan.edges.some(function(e) { return e.kind === "wanderer"; });
+	}
+};
+
+if (typeof window !== "undefined" && typeof document !== "undefined" && typeof jQuery !== "undefined") {
+	(function() {
+		const rs = routeSources;
+		let graph = { maps: [] };
+		let graphAt = 0;		// when the last answer came (ms)
+		let lastFetch = 0, fetching = false;
+
+		function current() { return rs.settings(typeof options !== "undefined" ? options : null); }
+		function redrawChain() { if (typeof chain !== "undefined" && chain && chain.data && chain.data.rawMap) { chain.redraw(); } }
+
+		/** The size class a hole type has, only when the type is known (sizeTags) */
+		function sizeOfType(type) {
+			if (typeof sizeTags === "undefined" || !type) { return null; }
+			const tag = sizeTags.tagFor(type, "K162", null, null);
+			return tag && tag.certain ? tag.size : null;
+		}
+
+		/** Whether routes need the Wanderer maps: Favourites with a route, or saved destinations */
+		function needed() {
+			const fp = typeof favouritesPanel !== "undefined" ? favouritesPanel : null;
+			const favRoutes = fp && fp.enabled(options)
+				&& fp.routeTargets(options.favorites, fp.settings(options), fp.compact(options)).length;
+			const dests = typeof routeDestinations !== "undefined" && routeDestinations.saved && routeDestinations.saved().length;
+			return !!(favRoutes || dests);
+		}
+
+		/** The mask's Wanderer holes (route_graph.php), at most every REFRESH_MS and only while routes need them */
+		function refresh(force) {
+			if (fetching || (!force && (!needed() || Date.now() - lastFetch < rs.REFRESH_MS))) { return; }
+			fetching = true;
+			lastFetch = Date.now();
+			$.ajax({ url: "route_graph.php", type: "GET", dataType: "JSON" }).done(function(data) {
+				if (!data || !Array.isArray(data.maps)) { return; }
+				const changed = !_.isEqual(data.maps, graph.maps);
+				graph = data;
+				graphAt = Date.now();
+				if (changed) { redrawChain(); }
+			}).fail(function(xhr, status) {
+				console.warn("Favourite routes: could not load the Wanderer maps' holes: " + status);
+			}).always(function() { fetching = false; });
+		}
+		rs.refresh = refresh;
+
+		/** The maps the mask links (for Settings): [{linkID, name, stale}] */
+		rs.maps = function() { return (graph.maps || []).map(function(m) { return { linkID: m.linkID, name: m.name, stale: !!m.stale, direction: m.direction }; }); };
+
+		/** Route edges from the Wanderer maps switched on, or [] when this browser's copy is too old */
+		rs.edges = function() {
+			if (rs.stale(graphAt, Date.now())) { return []; }
+			return rs.wandererEdges(graph, current(), sizeOfType);
+		};
+		rs.current = current;
+		/** The mask's own chain may be used */
+		rs.useChain = function() { return current().tripwire; };
+		/** EVE-Scout's Thera/Turnur connections may be used */
+		rs.useScout = function() { return current().eveScout; };
+
+		// ---- Settings > Routes & Navigation ----
+
+		function rowHtml() {
+			return "<tr id='routeSources-row'><th>Routes use:</th><td>"
+				+ "<div><label title='The holes mapped on this mask&#39;s chain'><input type='checkbox' id='routeSources-tripwire' /> Tripwire chain</label></div>"
+				+ "<div><label title='Thera and Turnur connections from EVE-Scout (choose the hubs under Routes through)'><input type='checkbox' id='routeSources-eveScout' /> EVE-Scout (Thera, Turnur)</label></div>"
+				+ "<div class='routeSources-maps'></div>"
+				+ "<div class='theraRoute-hint'>Favourites and Destinations routes take the shortest way through every source ticked here. Data over 15 minutes old is skipped.</div>"
+				+ "</td></tr>";
+		}
+
+		function mapsHtml(settings) {
+			const maps = rs.maps();
+			if (!maps.length) { return "<div class='routeSources-none'>No Wanderer maps are linked to this mask</div>"; }
+			return maps.map(function(m) {
+				const title = "Holes on the linked Wanderer map " + m.name + (m.stale ? " (not read for over 15 minutes: skipped until it syncs again)" : "");
+				return "<div><label title='" + rs.escape(title) + "'><input type='checkbox' class='routeSources-map' data-link='" + Number(m.linkID) + "'"
+					+ (rs.wandererOn(settings, m.linkID) ? " checked" : "") + " /> Wanderer: " + rs.escape(m.name) + (m.stale ? " <span class='routeSources-stale'>(out of date)</span>" : "") + "</label></div>";
+			}).join("");
+		}
+
+		$(function() {
+			forkSettings.register({
+				section: "routes", order: 29, id: "routeSources", type: "custom", rows: rowHtml(), key: "routeSources",
+				keywords: "wanderer eve-scout thera favourites destinations sources maps",
+				load: function() {
+					const s = current();
+					$("#routeSources-tripwire").prop("checked", s.tripwire);
+					$("#routeSources-eveScout").prop("checked", s.eveScout);
+					$("#routeSources-row .routeSources-maps").html(mapsHtml(s));
+					refresh(true);	// the list of maps as it is now (shown the next time Settings opens)
+				},
+				save: function(o) {
+					const before = JSON.stringify(current());
+					const wanderer = Object.assign({}, current().wanderer);
+					$("#routeSources-row .routeSources-map").each(function() {
+						const id = String($(this).attr("data-link"));
+						if ($(this).prop("checked")) { delete wanderer[id]; } else { wanderer[id] = false; }
+					});
+					o.routeSources = { tripwire: $("#routeSources-tripwire").prop("checked"), eveScout: $("#routeSources-eveScout").prop("checked"), wanderer: wanderer };
+					if (JSON.stringify(rs.settings(o)) !== before) { setTimeout(redrawChain, 0); }
+				}
+			});
+			setTimeout(refresh, 1500);
+			setInterval(refresh, 15000);
+		});
+	})();
+}
