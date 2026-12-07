@@ -1173,7 +1173,7 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   doesn't have yet is written. At a first look (a new link, or a mapping from before names were synced) a blank is filled
   and a name a side has is kept, so each side keeps its own. After that a name goes over only when the other side changed
   it since the sync last looked; a blank clears a name only where that side still has the name the sync carried, never
-  one typed there, and a name cleared on one side is not filled again while the other keeps the same one. Both ways: the
+  one typed there, and a name cleared on one side is not filled again while the other keeps the same one; a return bookmark ("!AA" / "<AA") is never replaced or cleared. Both ways: the
   push runs first, so Tripwire wins a tie; no echo (a name that came in is the other side's already). A system out of Tripwire's chain but still on the map
   (a hole Tripwire's clean-up dropped while Wanderer keeps it), or reached only through a connection only Wanderer has,
   is left as it is; a name the push wrote on a system no connection holds any more (its hole closed) is cleared, so it

@@ -149,6 +149,12 @@ function wanderer_name($text, $max) {
     return $t === '' ? null : $t;
 }
 
+/** Whether a name is a return bookmark ("!AA" / "<AA": hole-naming.js RETURN_PREFIXES), not a chain name */
+function wanderer_name_return($name) {
+    $n = wanderer_name($name, WANDERER_NAME_MAX);
+    return $n !== null && strpos('!<', $n[0]) !== false;
+}
+
 /** Whether two chain names are the same as Wanderer can hold them (their first WANDERER_NAME_MAX characters; blanks alike) */
 function wanderer_name_same($a, $b) {
     return wanderer_name($a, WANDERER_NAME_MAX) === wanderer_name($b, WANDERER_NAME_MAX);
@@ -164,6 +170,8 @@ function wanderer_name_same($a, $b) {
  */
 function wanderer_name_take($have, $new, $old, $hadOld) {
     if (wanderer_name_same($have, $new)) return false;
+    // a return bookmark a pilot gave a hole's way back is never replaced by a chain name, nor cleared
+    if (wanderer_name_return($have) && !wanderer_name_return($new)) return false;
     if (wanderer_name($new, WANDERER_NAME_MAX) !== null) {
         if (!$hadOld) return wanderer_name($have, WANDERER_NAME_MAX) === null;
         return !wanderer_name_same($old, $new);

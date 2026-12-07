@@ -8,8 +8,8 @@
 //                                    update_existing false (one a Wanderer user added meanwhile stays where they put it); a
 //                                    system the push moves is sent with its new position only
 //   POST   /signatures              one signature; upserts by signature ID in its system; answers it with its id
-//   PUT    /signatures/<id>         the fields given (the rest stay as Wanderer has them; temporary_name always sent: the
-//                                    API's update would empty it)
+//   PUT    /signatures/<id>         the fields given (the rest stay as Wanderer has them; temporary_name sent whenever
+//                                    Wanderer has one or the update writes it: the API's update would empty it)
 //   PUT    /systems/<solar system id>  {temporary_name}: the chain name of the system (wanderer_push_names; Wanderer's
 //                                    map shows it in place of the system's name)
 //   DELETE /signatures/<id>, /connections/<id>, /systems/<solar system id> (only a bare system the push added)

@@ -49,7 +49,8 @@ No tip: nothing new to find; the names simply match on both maps.
   or a mapping from before this change) a blank is filled and a name a side has is kept. After that a name goes over
   only when the other side changed it since the sync last looked; a blank clears a name only where that side still has
   the name the sync carried (never one typed there); a name cleared on one side isn't filled again while the other
-  side keeps the same one.
+  side keeps the same one; a return bookmark ("!AA" / "<AA", hole-naming.js) is never replaced or cleared, nor sent
+  as a system's name.
 - **Which system a name belongs to** (`wanderer_name_parents`): from home (Mask Admin > Discord's home when it is on
   the map, else the system marked Home in Wanderer; `wanderer_push_home` moved to `wanderer.inc.php`), a system's name
   is on the side of the one connection it is reached through; in a loop (two ways in at the same distance) there is

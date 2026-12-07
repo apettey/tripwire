@@ -651,7 +651,7 @@ function wanderer_push_names(array $desired, array $rows, array $w, $home, array
     $from = [];
     foreach ($desired['names'] ?? [] as $key => $ends) {
         if (!isset($desired['conns'][$key]) || isset($skip[$key])) continue;
-        foreach ($ends as $to => $n) if (strpos('!<', $n[0]) === false) $from[(int) $to][$key] = $n;
+        foreach ($ends as $to => $n) if (!wanderer_name_return($n)) $from[(int) $to][$key] = $n;
     }
     $want = [];   // system => name (null: none); a system left out has no say
     foreach ($desired['systems'] as $id => $_) {

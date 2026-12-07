@@ -644,6 +644,7 @@ check('take: renamed here, other side unchanged: kept', wanderer_name_take('X', 
 check('take: a blank clears the name the sync carried', wanderer_name_take('A', null, 'A', true), true);
 check('take: a blank never clears a name typed here', wanderer_name_take('X', null, 'A', true), false);
 check('take: a blank, never looked: nothing', wanderer_name_take('A', null, null, false), false);
+check('take: a return bookmark is never replaced by a chain name, nor cleared', [wanderer_name_take('!A', 'Staging', null, true), wanderer_name_take('<A', null, '<A', true), wanderer_name_take('!A', '!B', '!A', true)], [false, false, true]);
 check('take: a long name compared clipped (no ping-pong)', wanderer_name_take('Chain-West-Alpha', 'Chain-West-A', 'Chain-West-A', true), false);
 $edges = [[1, 2, 'a'], [2, 3, 'b'], [2, 4, 'c'], [3, 5, 'd'], [4, 5, 'e'], [7, 8, 'f'], [9, 10, 'g'], [10, 11, 'h']];
 check('parents: from home; a loop has none; no home: an only connection', wanderer_name_parents($edges, 1), [2 => 'a', 3 => 'b', 4 => 'c', 7 => 'f', 8 => 'f', 9 => 'g', 11 => 'h']);
