@@ -133,6 +133,55 @@ describe('Loop rings in the tree layouts', () => {
 		assert.ok(!/eol-chain/.test(p.map.rows.filter(r => r.c[0].v === 11)[0].c[0].f.split('>')[0]), 'nor its node class');
 		assert.deepStrictEqual(p.extras[0].line[2], ['eol-chain'], 'the loop hole from DEA\'s side: beyond DE');
 	});
+	it("a system hung from another hole shows that hole's own modifiers on its box, not its first row's", () => {
+		const list = mods10 => chainOf([
+			[1, null, '31000001'],
+			[2, 1, '31000010', 'A'], [3, 1, '31000020', 'D'],
+			[4, 2, '31000011', 'AA'], [5, 3, '31000021', 'DE'],
+			[6, 4, '31000012', 'AAA'], [7, 5, '31000099', 'DEA'],
+			[8, 6, '31000013', 'AAAB'], [9, 7, '31000014', '~K162', ['eol']],
+			[10, 8, '31000014', 'AAABC', ['loop'].concat(mods10)]
+		], { 9: ['eol'], 10: mods10 }, { 9: 'AAABCA' });
+		const boxOf = p => p.map.rows.filter(r => r.c[0].systemID === '31000014')[0].c[0].f.match(/class='node[^']*'/)[0];
+		const fresh = prep(list([]));
+		assert.ok(!/\beol\b/.test(boxOf(fresh)), 'the K162 (EOL) is not the hole drawn above it: ' + boxOf(fresh));
+		assert.deepStrictEqual(fresh.lines.filter(l => l[0] === 10)[0][2], []);
+		const eol = prep(list(['eol', 'jm-375kt']));
+		assert.ok(/ eol\b/.test(boxOf(eol)) && / jm-375kt\b/.test(boxOf(eol)) && / eol-chain\b/.test(boxOf(eol)), 'AAABC is EOL: ' + boxOf(eol));
+		const plain = prep(userCase);
+		assert.strictEqual(plain.map.rows.filter(r => r.c[0].v === 2)[0].c[0].f.split('>')[0], userCase.map.rows[1].c[0].f.split('>')[0], 'a node on its own row keeps its classes as they were');
+	});
+	it("two homes: a system's own row named towards the other home stays a round copy under that home", () => {
+		// H1 -> A named A; H2 -> B named only on B's side ("BH", so it points B -> H2); loop row A -> B named AB
+		const c = chainOf([
+			[1, null, '31000001'], [2, null, '31000002'],
+			[3, 1, '31000010', 'A'], [4, 2, '31000020', '~K162'],
+			[5, 3, '31000020', 'AB', ['loop']]
+		], null, { 4: 'BH' });
+		const p = prep(c);
+		assert.deepStrictEqual(p.map.rows.map(r => [r.c[0].v, r.c[1].v, r.c[0].systemID]),
+			[[1, null, '31000001'], [2, null, '31000002'], [3, 1, '31000010'], [5, 3, '31000020'], [4, 2, '31000020']], 'B under A, its copy under H2');
+		assert.ok(/class='node loop/.test(p.map.rows[4].c[0].f), 'drawn round: ' + p.map.rows[4].c[0].f);
+		assert.deepStrictEqual(p.lines.filter(l => l[0] === 4)[0], [4, 2, [], 1004], 'the hole BH is drawn, under H2');
+		assert.strictEqual(p.extras.length, 0);
+		assert.ok(p.map.rows.every(r => r.c[0].f.indexOf('nodeAlso') < 0), 'no "also BH" on H2');
+	});
+	it('the signatures of a hole from tripwire.client carry their signature ID and type', () => {
+		global.tripwire = { client: {
+			wormholes: { 77: { initialID: 1, secondaryID: 2, parent: 'initial', type: 'H296' } },
+			signatures: { 1: { id: 1, systemID: '31000001', name: 'A', signatureID: 'abc123' }, 2: { id: 2, systemID: '31000002', name: '', signatureID: 'xyz789' } }
+		} };
+		try {
+			assert.deepStrictEqual(loopRings.holeSides(77), [
+				{ systemID: '31000001', id: 1, name: 'A', signatureID: 'abc123', type: 'H296' },
+				{ systemID: '31000002', id: 2, name: '', signatureID: 'xyz789', type: 'K162' }]);
+			global.tripwire.client.wormholes[77].parent = 'secondary';
+			assert.deepStrictEqual(loopRings.holeSides(77).map(s => s.type), ['K162', 'H296']);
+			assert.deepStrictEqual(loopRings.holeSides(78), []);
+		} finally { delete global.tripwire; }
+		const src = require('fs').readFileSync(require('path').join(__dirname, '../../js/fork/chain-map-renderer-graph.js'), 'utf8');
+		assert.ok(src.indexOf('function holeSides') < 0 && src.indexOf('loopRings.holeSides') > 0, 'the Graph layout uses the same signatures');
+	});
 	it('a drawn loop raises the tip trigger', () => {
 		const emitted = [];
 		global.forkHints = { emit: (name, data) => emitted.push(name) };
@@ -153,5 +202,9 @@ describe('Loop rings in the tree layouts', () => {
 		assert.strictEqual(p.map.rows[6], userCase.map.rows[6], 'DEA unchanged');
 		assert.strictEqual(userCase.map.rows[8].c[0].f.indexOf('nodeAlsoHole'), -1, 'the input is not changed');
 		assert.strictEqual(loopRings.forOrgChart(userCase.map, userCase.lines, { loopRings: { enabled: false } }), null);
+		// gate routes Google draws under a hidden loop row are hidden with it
+		const c = chainOf([[1, null, '31000001'], [2, 1, '30000142', 'A'], [3, 1, '31000020', 'B'],
+			[4, 3, '30000142', 'BA', ['loop']], [5, 4, '30000144', '', ['calc']], [6, 5, '30002187', '', ['calc']], [7, 2, '30000144', '', ['calc']]]);
+		assert.deepStrictEqual(loopRings.forOrgChart(c.map, c.lines, {}, c.holeSides).hiddenIds, [4, 5, 6]);
 	});
 });

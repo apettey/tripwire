@@ -70,9 +70,10 @@ const loopRings = {
 		const modsOf = function(e) { return e.mods || (e.line && e.line[2]) || []; };
 		const rootOf = function(n) { while (n.homeParent) { n = n.homeParent; } return n; };
 		const isTree = function(e) { return graph.byId[e.to].homeEdge === e || graph.byId[e.from].homeEdge === e; };
-		// Loop rows between two homes' chains: round copies, as with rings off (not an "also" on the merged node)
+		// Holes between two homes' chains that are not in the tree (a loop row, or a system's own row when it hangs from
+		// the other home's chain by another hole): round copies of their row, as with rings off (not an "also")
 		const across = graph.visibleEdges.filter(function(e) {
-			return e.kind === "extra" && !isTree(e) && rootOf(graph.byId[e.from]) !== rootOf(graph.byId[e.to]);
+			return !isTree(e) && rootOf(graph.byId[e.from]) !== rootOf(graph.byId[e.to]);
 		});
 		across.forEach(function(e) {
 			const n = graph.byId[e.to];
@@ -86,8 +87,9 @@ const loopRings = {
 			if (n.homeEdge) { out.push([id, layoutId(n.homeParent), modsOf(n.homeEdge), n.homeEdge.holeId]); }
 		});
 		across.forEach(function(e) {
-			const rowParent = graph.byId[e.reversed ? e.to : e.from];
-			rows.push({ c: [{ v: e.id, f: e.markup, systemID: graph.byId[e.to].systemID }, { v: layoutId(rowParent) }] });
+			const rowParent = graph.byId[e.reversed ? e.to : e.from], rowSystem = graph.byId[e.reversed ? e.from : e.to];
+			const markup = chainGraph.classesOf(e.markup).indexOf("loop") >= 0 ? e.markup : String(e.markup).replace(/class=(['"])node\b/, "class=$1node loop");
+			rows.push({ c: [{ v: e.id, f: markup, systemID: rowSystem.systemID }, { v: layoutId(rowParent) }] });
 			out.push([e.id, layoutId(rowParent), modsOf(e), e.holeId]);
 		});
 		const offsets = loopRings.offsets(graph);
@@ -103,7 +105,7 @@ const loopRings = {
 	/** The legacy Google org chart keeps chain.nodes' rows and draws each under its row parent (it collapses by row
 	index): so each system's first row keeps its own hole (name, ids, line) and gets "also" elements for the loop rows'
 	holes into that system; the loop rows stay (hidden after the draw, see paintOrgChart). null when rings are off.
-	@return { graph, map (rows with new markup), hiddenIds: the loop rows' ids } */
+	@return { graph, map (rows with new markup), hiddenIds: the loop rows' ids and their children's (gate routes) } */
 	forOrgChart: function(map, lines, opts, holeSides) {
 		if (!loopRings.enabled(opts) || !map || !Array.isArray(map.rows)) { return null; }
 		const graph = chainGraph.analyse(chainGraph.build(map, lines, holeSides || loopRings.holeSides), []);
@@ -116,7 +118,16 @@ const loopRings = {
 			copy.c = [Object.assign({}, row.c[0], { f: chainGraph.withAlso(n.markup, chainGraph.alsoLine(n, also)) })].concat(row.c.slice(1));
 			return copy;
 		});
-		return { graph: graph, map: Object.assign({}, map, { rows: rows }), hiddenIds: graph.extras.map(function(e) { return e.id; }) };
+		// Hidden: the loop rows and what Google draws under them (gate routes to favourites / the viewed system)
+		const hidden = {};
+		graph.extras.forEach(function(e) { hidden[String(e.id)] = true; });
+		map.rows.forEach(function(row) {	// parents come before their children
+			const parent = row && row.c && row.c[1] ? row.c[1].v : null;
+			if (parent !== null && parent !== undefined && hidden[String(parent)]) { hidden[String(row.c[0].v)] = true; }
+		});
+		const hiddenIds = map.rows.filter(function(row) { return row && row.c && row.c[0] && hidden[String(row.c[0].v)]; })
+			.map(function(row) { return row.c[0].v; });
+		return { graph: graph, map: Object.assign({}, map, { rows: rows }), hiddenIds: hiddenIds };
 	},
 
 	// ---- Browser drawing, shared by the tree layouts, the legacy org chart and the Graph layout ----
@@ -367,6 +378,45 @@ const loopRings = {
 
 	// ---- Legacy Google org chart (chain-map-renderer-orgchart.js), best effort ----
 
+	/** The loop holes' markers on the legacy org chart's layer: size tag, preserve mass, rolling, side by side at the
+	middle of each loop hole (their own placeOnOrgChart puts them in table cells, and the loop rows' cells are hidden).
+	Run after paintOrgChart and whenever those features place their markers again. */
+	placeOrgChartMarkers: function(prepared) {
+		if (prepared === undefined) {
+			const r = typeof chain !== "undefined" && chain && chain.renderer;
+			prepared = r && r.loopRingsOrgChart;
+		}
+		$("#chainMap .loop-rings-marker").remove();
+		const host = document.querySelector("#chainMap .loop-rings-orgchart");
+		if (!prepared || !prepared.markerSpots || !host) { return; }
+		try {
+			const tags = typeof sizeTags !== "undefined" ? sizeTags.tagsByNodeId(prepared.map) : {};
+			const pm = typeof preserveMass !== "undefined" && preserveMass.enabled(preserveMass.options()) ? preserveMass.flags : {};
+			const rolling = typeof holeRolling !== "undefined" && holeRolling.enabled(holeRolling.options()) ? holeRolling.flags : {};
+			prepared.markerSpots.forEach(function(spot) {
+				const html = [];
+				const at = function(i) { return { left: spot.x + i * 20, top: spot.y }; };
+				if (tags[spot.rowId]) {
+					const p = at(html.length);
+					html.push(sizeTags.tagHtml(tags[spot.rowId], "size-tag-connector loop-rings-marker", "left: " + Math.round(p.left) + "px; top: " + Math.round(p.top) + "px"));
+				}
+				if (pm[String(spot.holeId)]) { html.push(preserveMass.markerHtml(pm[String(spot.holeId)], "pm-centred loop-rings-marker", at(html.length))); }
+				if (rolling[String(spot.holeId)]) { html.push(holeRolling.markerHtml(rolling[String(spot.holeId)], "hr-centred loop-rings-marker", at(html.length))); }
+				if (html.length) { host.insertAdjacentHTML("beforeend", html.join("")); }
+			});
+		} catch (e) {
+			if (typeof console !== "undefined") { console.warn("loop rings: could not place the loop holes' markers", e); }
+		}
+	},
+
+	/** Whether the chain map shows a round copy (a hole between two homes' chains with rings on, or rings off) */
+	roundCopyShown: function() {
+		if (typeof document === "undefined") { return false; }
+		return Array.prototype.some.call(document.querySelectorAll("#chainMap div.node.loop"), function(el) {
+			return !!el.offsetParent && getComputedStyle(el).visibility !== "hidden";
+		});
+	},
+
 	/** After the Google org chart has drawn (and after a collapse or resize): hide the loop copies and their connector
 	line, and draw the loop holes, rings, chips and the hover on a canvas over the chart, from the node divs' places.
 	Systems hidden by Google's own collapse are skipped. */
@@ -421,6 +471,7 @@ const loopRings = {
 				if (!a || !b) { return; }
 				const node = { position: a.position, parent: b, styles: ["connection"].concat((e.line && e.line[2]) || []) };
 				if (e.kind === "extra") {
+					node.edge = e;
 					node.loopCurve = loopRings.orgCurve(a.position, b.position, 0, "y");
 					loopConns.push(node);
 				}
@@ -445,6 +496,12 @@ const loopRings = {
 				ctx.stroke();
 				ctx.restore();
 			});
+			// The loop holes' size tag, preserve-mass and rolling markers go at their middle (placeOrgChartMarkers)
+			prepared.markerSpots = loopConns.map(function(c) {
+				const pts = loopRings.trace(renderer, c), mid = pts[Math.floor(pts.length / 2)];
+				return { rowId: c.edge.id, holeId: c.edge.holeId, x: mid.x, y: mid.y };
+			});
+			loopRings.placeOrgChartMarkers(prepared);
 			const nodes = graph.visible.map(placeOf).filter(function(p) { return !!p; });
 			const boxes = nodes.map(function(l) {
 				return { x0: l.position.x - l.requestedSize.width / 2, y0: l.position.y - l.requestedSize.height / 2,
@@ -516,6 +573,17 @@ if (typeof $ === "function" && typeof document !== "undefined") {
 					+ "two ways round. Settings > Chain Map > Draw loops as rings switches the rings off.\n\nTurn tips off in Settings > General.",
 				priority: 45, maxShows: 2, cooldownHours: 72
 			});
+		}
+		// The loop holes' markers follow whenever size tags / preserve mass / rolling place theirs on the legacy chart
+		if (typeof sizeTags !== "undefined" && typeof sizeTags.placeOnOrgChart === "function" && !sizeTags.placeOnOrgChart.loopRingsWrapped) {
+			const place = sizeTags.placeOnOrgChart;
+			sizeTags.placeOnOrgChart = function() {
+				const result = place.apply(this, arguments);
+				// after preserve mass and rolling (they wrap this too, and clear every marker of theirs first)
+				setTimeout(function() { loopRings.placeOrgChartMarkers(); }, 0);
+				return result;
+			};
+			sizeTags.placeOnOrgChart.loopRingsWrapped = true;
 		}
 		// The legacy org chart's overlay follows the chart when the window is resized (once it has settled)
 		let resizeTimer = null;

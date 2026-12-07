@@ -58,8 +58,9 @@ const mapLegendEntries = [
 	},
 	{
 		id: "loop", group: "systems", order: 90, title: "Loop",
-		text: "A round node: this system is already on the chain higher up (a loop back to it).",
-		enabled: function(o) { return typeof loopRings === "undefined" || !loopRings.shown(o); },	// rings instead (loop-rings.js)
+		text: "A round node: this system is already on the chain elsewhere (a loop back to it). With loops drawn as rings, only where the chains of two home systems in one tab meet.",
+		// rings instead (loop-rings.js), except where a round copy is still drawn
+		enabled: function(o) { return typeof loopRings === "undefined" || !loopRings.shown(o) || loopRings.roundCopyShown(); },
 		sample: function() { return forkLegend.node({ cls: "loop", name: "J105443" }); }
 	},
 	{

@@ -701,15 +701,23 @@ const chainGraph = {
 		return m ? chainGraph.decode(m[1]) : "";
 	},
 
-	/** markup whose node div's "-chain" classes are these chain modifiers */
-	withChainClasses: function(markup, chainMods) {
-		if (!chainMods) { return markup; }
+	/** Whether a class is one of a hole's own connection modifiers as chain.nodes() puts them on the node box too
+	(chain-map.js: eol, critical, destab, the jump mass jm-<n>kt and frig) */
+	isOwnMod: function(c) {
+		return /^(eol|critical|destab|frig|jm-[\w.]+)$/.test(c);
+	},
+
+	/** markup whose node div carries these modifier classes: own (the hole it hangs from) and chainMods ("-chain") in place
+	of the ones its row had. Unchanged when they are the same. */
+	withModClasses: function(markup, own, chainMods) {
+		own = own || []; chainMods = chainMods || [];
+		const want = own.concat(chainMods.map(function(m) { return m + "-chain"; }));
+		const isMod = function(c) { return /-chain$/.test(c) || chainGraph.isOwnMod(c); };
 		return String(markup).replace(/(class=(['"]))(node\b[^'"]*)\2/, function(all, open, q, list) {
 			const classes = list.split(/\s+/).filter(function(c) { return !!c; });
-			const kept = classes.filter(function(c) { return !/-chain$/.test(c); });
-			const had = classes.filter(function(c) { return /-chain$/.test(c); }).sort().join(" ");
-			if (had === chainMods.map(function(m) { return m + "-chain"; }).sort().join(" ")) { return all; }
-			return open + kept.concat(chainMods.map(function(m) { return m + "-chain"; })).join(" ") + q;
+			const had = classes.filter(isMod);
+			if (had.slice().sort().join(" ") === want.slice().sort().join(" ")) { return all; }
+			return open + classes.filter(function(c) { return !isMod(c); }).concat(want).join(" ") + q;
 		});
 	},
 
@@ -764,7 +772,7 @@ const chainGraph = {
 			}
 			markup = chainGraph.withIds(markup, e.holeId, sig ? sig.id : null);
 		}
-		if (n.chainMods && e) { markup = chainGraph.withChainClasses(markup, n.chainMods); }
+		if (n.chainMods && e) { markup = chainGraph.withModClasses(markup, chainGraph.ownMods(e), n.chainMods); }
 		return chainGraph.withAlso(markup, chainGraph.alsoLine(n, n.alsoEdges));
 	}
 };
@@ -803,15 +811,6 @@ var ChainMapRendererGraph = function(owner) {
 		ctx.bezierCurveTo(c.c1.x, c.c1.y, c.c2.x, c.c2.y, node.parent.position.x, node.parent.position.y);
 	};
 
-	/** A hole's two signatures (tripwire.client): which system each is in, its id and name (chainGraph.sidesOf) */
-	function holeSides(holeId) {
-		const client = typeof tripwire !== "undefined" && tripwire.client;
-		const wormhole = client && client.wormholes && client.wormholes[holeId];
-		if (!wormhole || !client.signatures) { return []; }
-		return [client.signatures[wormhole.initialID], client.signatures[wormhole.secondaryID]].filter(function(sig) { return !!sig; })
-			.map(function(sig) { return { systemID: sig.systemID, id: sig.id, name: sig.name || "" }; });
-	}
-
 	function strokeStyle(ctx, styles, weight) {
 		ctx.lineWidth = weight * parseInt(propertyFromCssClass(styles, "border-width")) || 2;
 		ctx.strokeStyle = propertyFromCssClass(styles, "border-top-color");
@@ -824,7 +823,7 @@ var ChainMapRendererGraph = function(owner) {
 		if (!container || !data) { return; }
 		const spacing = (options.chain && options.chain.nodeSpacing) || { x: 1, y: 1 };
 		const markupOf = chainGraph.nodeMarkup;
-		const graph = chainGraph.analyse(chainGraph.build(data.map, data.lines, holeSides), data.collapsed);
+		const graph = chainGraph.analyse(chainGraph.build(data.map, data.lines, loopRings.holeSides), data.collapsed);
 		// Make the nodes first and measure them where they will be shown (the map's own CSS, unscaled by the chain zoom)
 		const staging = document.createElement("div");
 		staging.className = "graph-staging";

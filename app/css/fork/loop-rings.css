@@ -7,3 +7,4 @@
 #chainMap td.google-visualization-orgchart-lineright.loop-rings-hidden-line { border-right-color: transparent !important; box-shadow: none !important; }
 #chainMap td.loop-rings-hidden-line > * { display: none !important; }
 #chainMap .loop-rings-orgchart .graph-ways { pointer-events: none; }
+#chainMap .loop-rings-orgchart .loop-rings-marker { pointer-events: auto; }

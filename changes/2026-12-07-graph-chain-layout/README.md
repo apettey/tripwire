@@ -44,15 +44,16 @@ over the chart from the node divs' places, redrawn after each draw, collapse and
 - each system stays where chain.nodes() first found it, under that row's hole and showing that hole (it may be the
   unnamed side, e.g. "K162" under DEA's system, rather than the named AAABC); the loop rows' holes become its "also"
   names, so every node's name and ids belong to the connector Google draws above it;
-- the hidden round copy's cell stays, so a gap stays where it was; systems under a round copy (only gate routes) stay
-  under its empty cell;
-- the loop hole has no size tag / preserve-mass / rolling marker (those sit in table cells); right-click its "also"
-  name for Mass, Ping and Rolling;
+- the hidden round copy's cell stays, so a gap stays where it was; gate routes Google draws under a round copy are
+  hidden with it, but the stub of line below the empty cell may stay;
+- the loop hole's size tag, preserve-mass and rolling markers sit side by side at the middle of its curve on the layer
+  (not beside it as on the table's own lines); right-click its "also" name for Mass, Ping and Rolling;
 - lines on the canvas (loop hole, lit way home) are straight between node centres;
 - Google's own collapse is used (not the reachability rule below).
 
-In every tree layout, a loop row joining the chains of two home systems in one tab stays a round copy as before (each
-home is its own map there); the Graph layout draws such chains as one map.
+In every tree layout, a hole joining the chains of two home systems in one tab that isn't in the tree stays a round
+copy of its row as before (each home is its own map there), and the Map key's round Loop entry shows while one is on
+the map; the Graph layout draws such chains as one map.
 
 ## The Graph layout (first version)
 
@@ -119,6 +120,11 @@ It names the catalog feature `loopRings` (use: `hover`), added with the PR's Wha
   chain modifiers (`eol-chain` etc.) follow the drawn tree; the legacy org chart keeps each row's own hole; hover
   handlers no longer pile up on the legacy chart and its resize repaint waits 150 ms; the setting can be a mask default
   (Mask Admin); the tip fires whenever a ring is drawn, a loop through home included.
+- Review round 3: a system hung from another hole shows that hole's own modifier classes (eol, critical, destab, frig,
+  jm-*) on its box; a hole between two homes' chains is kept as a round copy whatever kind of row it is; the Graph
+  layout reads the signatures with their ID and type (loopRings.holeSides); the legacy chart puts the loop hole's
+  markers on its layer and hides gate routes under a hidden copy; the Map key keeps the round Loop entry while a round
+  copy is drawn.
 
 - `app/js/fork/chain-map-renderer-graph.js` (new): `chainGraph`, the pure logic (tested in
   `app/js-test/fork/chain-map-renderer-graph.test.js`), and `ChainMapRendererGraph`, the renderer.
