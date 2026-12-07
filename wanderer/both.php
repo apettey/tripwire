@@ -71,7 +71,11 @@ function wanderer_both_seed(PDO $db, array $row, array $snap, array $mapping) {
         $state = $desired[$list][$key]['state'] ?? [];
         // which system a hole's signature leads to as Wanderer has it: a far side a pilot moved goes out (Wanderer removes
         // a signature's back-linked partner with it: the near side, still linked to the old far side, would go too)
-        if ($kind === 'sig' && $state && isset($w['sigs'][$key])) $state['linked_system_id'] = $w['sigs'][$key]['have']['linked_system_id'] ?? null;
+        if ($kind === 'sig' && $state && isset($w['sigs'][$key])) {
+            $state['linked_system_id'] = $w['sigs'][$key]['have']['linked_system_id'] ?? null;
+            // (and a chain name it lacks goes out: wanderer_push_link_state)
+            $state = wanderer_push_link_state($state, $w['sigs'][$key]['have']);
+        }
         wanderer_push_save($db, $link, $kind, $key, ['origin' => 'adopted', 'seen' => 1, 'wandererID' => (string) $wid, 'state' => $state]);
     };
     $sigSys = [];   // Wanderer signature id => its system (for one Tripwire no longer has)
@@ -117,7 +121,8 @@ function wanderer_both_seen(PDO $db, array $row, array $snap) {
     foreach (['conns' => 'conn', 'sigs' => 'sig'] as $list => $kind) {
         foreach ($desired[$list] as $key => $obj) {
             if (isset($mapping[$kind . ':' . $key]) || !isset($w[$list][$key])) continue;
-            wanderer_push_save($db, $link, $kind, $key, ['origin' => 'adopted', 'seen' => 1, 'state' => $obj['state'], 'wandererID' => (string) ($w[$list][$key]['id'] ?? '')]);
+            wanderer_push_save($db, $link, $kind, $key, ['origin' => 'adopted', 'seen' => 1, 'state' => wanderer_push_link_state($obj['state'], $w[$list][$key]['have'] ?? []),
+                'wandererID' => (string) ($w[$list][$key]['id'] ?? '')]);
         }
     }
     foreach ($mapping as $r) {

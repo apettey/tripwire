@@ -4,7 +4,8 @@
 // wanderer_model() turns one snapshot of a Wanderer map (the JSON of GET /api/maps/<map>/systems, /signatures and
 // /structures, shapes from Wanderer's source, see changes/2026-12-04-wanderer-map-sync/README.md) into the objects
 // Tripwire can hold, each with a stable key and a small "state" array:
-//   holes      key = Wanderer connection id   wormhole between two known systems, its two signature IDs, type, life, mass
+//   holes      key = Wanderer connection id   wormhole between two known systems, its two signature IDs, type, life, mass,
+//                                             the chain names of its sides (nameA / nameB, see "Chain names")
 //   whsigs     key = Wanderer signature id    a wormhole signature not on a connection (far side unknown / a class)
 //   sigs       key = Wanderer signature id    a site (combat, data, relic, ore, gas) or an unknown signature
 //   notes      key = solar system id          one "From Wanderer" system note (names, tag, status, labels, description)
@@ -130,6 +131,72 @@ function wanderer_unix($iso) {
 function wanderer_clip($text, $max) {
     $text = trim(preg_replace('/\s+/u', ' ', (string) $text));
     return mb_strlen($text, 'UTF-8') > $max ? mb_substr($text, 0, $max, 'UTF-8') : $text;
+}
+
+// ---- Chain names ----
+// Tripwire's chain names (A, AA, AB6 ...) are the Name a pilot gives a wormhole signature (signatures.name, suggested by
+// app/js/fork/hole-naming.js, stored as typed): the name of the hole's side in the system nearer the chain's root, shown
+// on the far system's node. Wanderer keeps them as temporary names: on the signature (its temporary_name) and on the
+// system it leads to (the system's temporary_name, what Wanderer's map shows; Wanderer copies the signature's there when
+// a pilot links it). The sync carries them both ways with wanderer_name_take's rules.
+const WANDERER_NAME_MAX = 12;       // Wanderer's temporary names (its system settings dialog takes 12 characters)
+const WANDERER_TW_NAME_MAX = 100;   // Tripwire's signature name (signatures.name, the dialog's maxlength)
+
+/** A chain name as a side holds it (spaces collapsed, at most $max characters), null when blank */
+function wanderer_name($text, $max) {
+    $t = wanderer_clip(is_string($text) || is_int($text) ? $text : '', $max);
+    return $t === '' ? null : $t;
+}
+
+/** Whether two chain names are the same as Wanderer can hold them (their first WANDERER_NAME_MAX characters; blanks alike) */
+function wanderer_name_same($a, $b) {
+    return wanderer_name($a, WANDERER_NAME_MAX) === wanderer_name($b, WANDERER_NAME_MAX);
+}
+
+/**
+ * Whether the sync writes the chain name $new (the other side's now) over $have (what this side has). $old: the other
+ * side's name when the sync last looked; $hadOld false: it never looked (a mapping from before names were synced, or a
+ * first link). Only a name this side doesn't have yet: at a first look, a blank is filled and a name this side has is
+ * kept (each side keeps its own); after that, a name goes over only when the other side changed it since the sync last
+ * looked (a name cleared here stays cleared while the other side keeps the same one); a blank clears a name only where
+ * this side still has the name the other side had (the sync's own), never one typed here.
+ */
+function wanderer_name_take($have, $new, $old, $hadOld) {
+    if (wanderer_name_same($have, $new)) return false;
+    if (wanderer_name($new, WANDERER_NAME_MAX) !== null) {
+        if (!$hadOld) return wanderer_name($have, WANDERER_NAME_MAX) === null;
+        return !wanderer_name_same($old, $new);
+    }
+    return $hadOld && wanderer_name($old, WANDERER_NAME_MAX) !== null && wanderer_name_same($have, $old);
+}
+
+/**
+ * For each system, the connection it is reached through on the way from $home (its chain name belongs on that
+ * connection's other end): $edges [[a, b, key], ...]. A system $home reaches: the one connection to a system one jump
+ * nearer home (none when there are several: a loop); one $home doesn't reach (no home, another group): its only
+ * connection, when it has exactly one. Returns [system => key].
+ */
+function wanderer_name_parents(array $edges, $home) {
+    $adj = [];
+    foreach ($edges as [$a, $b, $key]) { $adj[(int) $a][] = [(int) $b, (string) $key]; $adj[(int) $b][] = [(int) $a, (string) $key]; }
+    $dist = [];
+    $home = (int) $home;
+    if ($home && isset($adj[$home])) {
+        $dist[$home] = 0;
+        $queue = [$home];
+        for ($i = 0; $i < count($queue); $i++) foreach ($adj[$queue[$i]] as [$m, $_]) if (!isset($dist[$m])) { $dist[$m] = $dist[$queue[$i]] + 1; $queue[] = $m; }
+    }
+    $out = [];
+    foreach ($adj as $id => $ns) {
+        if (isset($dist[$id])) {
+            if ($dist[$id] === 0) continue;
+            $up = array_values(array_filter($ns, function ($n) use ($dist, $id) { return ($dist[$n[0]] ?? -1) === $dist[$id] - 1; }));
+            if (count($up) === 1) $out[$id] = $up[0][1];
+        } elseif (count($ns) === 1) {
+            $out[$id] = $ns[0][1];
+        }
+    }
+    return $out;
 }
 
 /** Labels: {"customLabel":"x","labels":["la","lb"]} or "la,lb" -> ["x", "LA", "LB"] */
@@ -286,9 +353,11 @@ function wanderer_data($json) {
 
 /**
  * The objects of a snapshot. $systems: answer of /systems ({data: {systems, connections}}); $signatures: answer of
- * /signatures ({data: [...]}); $structures: answer of /structures ({data: [...]}) or null (not read).
+ * /signatures ({data: [...]}); $structures: answer of /structures ({data: [...]}) or null (not read). $opts['home']: the
+ * mask's home system (the chain names' root when it is on the map). A hole's state has nameA / nameB (the chain names of
+ * its sides, see "Chain names"), a lone wormhole signature's 'name'.
  */
-function wanderer_model(array $systems, array $signatures, ?array $structures, $mapName = '') {
+function wanderer_model(array $systems, array $signatures, ?array $structures, $mapName = '', array $opts = []) {
     $sysData = wanderer_data($systems);
     $sysList = isset($sysData['systems']) && is_array($sysData['systems']) ? $sysData['systems'] : [];
     $connList = isset($sysData['connections']) && is_array($sysData['connections']) ? $sysData['connections'] : [];
@@ -404,6 +473,25 @@ function wanderer_model(array $systems, array $signatures, ?array $structures, $
         unset($h);
     }
 
+    // Chain names: each side of a hole gets the name of the system it leads to (its temporary_name, what Wanderer's map
+    // shows) when the hole is the one that system is reached through from home (wanderer_name_parents; home: $opts['home']
+    // when it is on the map, else the system marked Home), else its signature's temporary_name
+    $tnames = [];
+    foreach ($onMap as $id => $s) if (($n = wanderer_name($s['temporary_name'] ?? '', WANDERER_TW_NAME_MAX)) !== null) $tnames[$id] = $n;
+    $edges = [];
+    foreach ($out['holes'] as $ck => $h) $edges[] = [$h['a'], $h['b'], (string) $ck];
+    $home = (int) ($opts['home'] ?? 0);
+    $parents = wanderer_name_parents($edges, isset($onMap[$home]) ? $home : (int) $out['stats']['homeSystemID']);
+    foreach ($out['holes'] as $ck => &$h) {
+        foreach ([['A', 0, 'b'], ['B', 1, 'a']] as [$side, $i, $far]) {
+            $sk = $h['sigKeys'][$i];
+            $name = $sk !== null ? wanderer_name($usable[$sk]['temporary_name'] ?? '', WANDERER_TW_NAME_MAX) : null;
+            if (isset($tnames[$h[$far]]) && ($parents[$h[$far]] ?? null) === (string) $ck) $name = $tnames[$h[$far]];
+            $h['state']['name' . $side] = $name;
+        }
+    }
+    unset($h);
+
     foreach ($usable as $key => $s) {
         if (isset($used[$key]) && !isset($dropWhy[$key])) continue;
         // in a system with no wormhole connection (a solo system, gates don't count): not synced; the push doesn't send
@@ -426,7 +514,8 @@ function wanderer_model(array $systems, array $signatures, ?array $structures, $
                     'parent' => $code && $code !== 'K162' ? 'initial' : ($code === 'K162' ? 'secondary' : null),
                     'dest' => WANDERER_DEST_GENERIC[$dest] ?? WANDERER_UNKNOWN_GENERIC, 'life' => $life, 'eol' => $eol,
                     'lifeLength' => WANDERER_HOLE_LIFE, 'mass' => wanderer_mass($info['mass_status'] ?? 0),
-                    'timeStatus' => wanderer_time_status($info['time_status'] ?? 0)]];
+                    'timeStatus' => wanderer_time_status($info['time_status'] ?? 0),
+                    'name' => wanderer_name($s['temporary_name'] ?? '', WANDERER_TW_NAME_MAX)]];
             if (isset($dropWhy[$key])) $out['dropped'][$key] = ['why' => $dropWhy[$key], 'obj' => $whsig];
             else $out['whsigs'][$key] = $whsig;
         } else {
@@ -505,11 +594,27 @@ function wanderer_both_fields($kind, array $row, array $obj, array $fields, arra
     return array_values(array_diff($fields, $drop));
 }
 
+/**
+ * The chain name fields of a changed hole ('nameA' / 'nameB') or lone wormhole signature ('name') that are written to
+ * Tripwire (wanderer_name_take, over the name its side's signature has now); the others are left out of $fields.
+ */
+function wanderer_name_fields($kind, array $row, array $obj, array $fields, array $tw) {
+    $old = is_array($row['state'] ?? null) ? $row['state'] : [];
+    foreach ($kind === 'whsig' ? ['name' => 1] : ['nameA' => 1, 'nameB' => 2] as $f => $i) {
+        if (!in_array($f, $fields, true)) continue;
+        $s = $tw['sigs'][(int) ($row['ids'][$i] ?? 0)] ?? null;
+        if (!$s || !wanderer_name_take($s['name'] ?? null, $obj['state'][$f] ?? null, $old[$f] ?? null, array_key_exists($f, $old))) {
+            $fields = array_values(array_diff($fields, [$f]));
+        }
+    }
+    return $fields;
+}
+
 /** The import's fields that a push's unsent fields (wanderer_push_unsent) stand for */
 function wanderer_both_unsent_fields(array $push) {
     $map = ['mass_status' => ['mass'], 'time_status' => ['life', 'eol', 'timeStatus', 'lifeLength'], 'wormhole_type' => ['type', 'parent'],
         'ship_size_type' => ['type', 'parent'], 'type' => ['type', 'parent'], 'group' => ['type'], 'name' => ['name'], 'description' => ['name'],
-        'custom_info' => ['dest'], 'linked_system_id' => ['dest']];
+        'custom_info' => ['dest'], 'linked_system_id' => ['dest'], 'temporary_name' => ['nameA', 'nameB', 'name']];
     $out = [];
     foreach ($push as $f) foreach ($map[$f] ?? [] as $g) $out[$g] = true;
     return array_keys($out);
@@ -660,6 +765,9 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
         }
         if ($row) {
             $fields = wanderer_changed($row['state'], $obj['state']);
+            $changed = $fields;
+            // a chain name only where wanderer_name_take says so (also one way: never a blank over a pilot's name)
+            if ($fields && ($kind === 'hole' || $kind === 'whsig')) $fields = wanderer_name_fields($kind, $row, $obj, $fields, $tw);
             if ($fields && !empty($opts['both'])) {
                 $fields = wanderer_both_fields($kind, $row, $obj, $fields, $tw);
                 // what Tripwire changed and the push couldn't send yet (Wanderer refused the write): Tripwire's value
@@ -669,6 +777,12 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
                 foreach ($kind === 'hole' ? ($obj['sigKeys'] ?? []) : [] as $sk) if ($sk !== null) $unsent = array_merge($unsent, $opts['unsent'][(string) $sk] ?? []);
                 if ($unsent) $fields = array_values(array_diff($fields, wanderer_both_unsent_fields($unsent)));
                 if (!$fields) { $actions[] = ['op' => 'rebase', 'kind' => $kind, 'key' => $obj['key'], 'row' => $row, 'obj' => $obj]; continue; }
+            }
+            // only a chain name changed, and it isn't written: Wanderer's name is still recorded (so a later change of it
+            // is one, wanderer_name_take's $old)
+            if (!$fields && $changed && array_diff($changed, ['nameA', 'nameB', 'name']) === []) {
+                $actions[] = ['op' => 'rebase', 'kind' => $kind, 'key' => $obj['key'], 'row' => $row, 'obj' => $obj];
+                continue;
             }
             // a side's ID only inferred from an unlinked signature (wanderer_model) doesn't replace one Tripwire has
             if ($fields && $kind === 'hole' && !empty($obj['inferred'])) {

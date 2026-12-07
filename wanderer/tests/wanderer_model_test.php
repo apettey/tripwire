@@ -547,7 +547,7 @@ foreach (['sH1' => 'abc123', 'sH2' => 'jjj000'] as $k => $code) {
     $dropTw['sigs'][$b + 1] = ['id' => $b + 1, 'signatureID' => $code, 'systemID' => $H, 'type' => 'wormhole'];
     $dropTw['sigs'][$b + 2] = ['id' => $b + 2, 'signatureID' => null, 'systemID' => WANDERER_UNKNOWN_GENERIC, 'type' => 'wormhole'];
     $dropMap['whsig:' . $k] = ['kind' => 'whsig', 'key' => $k, 'ids' => [$b, $b + 1, $b + 2], 'origin' => 'created', 'quiet' => false, 'dismissed' => false,
-        'state' => ['sig' => $code, 'type' => null, 'parent' => null, 'dest' => WANDERER_UNKNOWN_GENERIC, 'life' => 'stable', 'eol' => null, 'lifeLength' => WANDERER_HOLE_LIFE, 'mass' => 'stable', 'timeStatus' => 5]];
+        'state' => ['sig' => $code, 'type' => null, 'parent' => null, 'dest' => WANDERER_UNKNOWN_GENERIC, 'life' => 'stable', 'eol' => null, 'lifeLength' => WANDERER_HOLE_LIFE, 'mass' => 'stable', 'timeStatus' => 5, 'name' => null]];
 }
 check('heal: dropped (ambiguous) created whsigs deleted at once', $uops(wanderer_plan($prod, $dropMap, $dropTw)), ['adopt:hole:cHX', 'create:hole:cHY', 'delete:whsig:sH1', 'delete:whsig:sH2']);
 check('heal: dropped (paired) created whsig deleted', $uops(wanderer_plan($prod1, ['whsig:sH1' => $dropMap['whsig:sH1']], $dropTw)), ['adopt:hole:cHX', 'delete:whsig:sH1']);
@@ -583,7 +583,7 @@ for ($i = 0; $i < 8; $i++) {
     $manyTw['sigs'][$b + 1] = ['id' => $b + 1, 'signatureID' => $code, 'systemID' => $H, 'type' => 'wormhole'];
     $manyTw['sigs'][$b + 2] = ['id' => $b + 2, 'signatureID' => null, 'systemID' => WANDERER_UNKNOWN_GENERIC, 'type' => 'wormhole'];
     $manyMap['whsig:' . $k] = ['kind' => 'whsig', 'key' => $k, 'ids' => [$b, $b + 1, $b + 2], 'origin' => 'created', 'quiet' => false, 'dismissed' => false,
-        'state' => ['sig' => $code, 'type' => null, 'parent' => null, 'dest' => WANDERER_UNKNOWN_GENERIC, 'life' => 'stable', 'eol' => null, 'lifeLength' => WANDERER_HOLE_LIFE, 'mass' => 'stable', 'timeStatus' => 5]];
+        'state' => ['sig' => $code, 'type' => null, 'parent' => null, 'dest' => WANDERER_UNKNOWN_GENERIC, 'life' => 'stable', 'eol' => null, 'lifeLength' => WANDERER_HOLE_LIFE, 'mass' => 'stable', 'timeStatus' => 5, 'name' => null]];
 }
 $mp = array_count_values(array_map(function ($a) { return $a['op']; }, wanderer_plan($usnap($manyConns, $manySigs), $manyMap, $manyTw)));
 check('heal: 8 deletes at once, no hold', $mp, ['create' => 2, 'delete' => 8]);
@@ -626,6 +626,69 @@ check('subscription', wanderer_get('https://wanderer.ltd', '/api/maps/sub/system
 check('not found', wanderer_get('https://wanderer.ltd', '/api/maps/nope/systems', 't')['error'], 'Map not found: check the map slug (404)');
 check('refused host never fetched', [wanderer_get('https://evil.example', '/x', 't')['status'], count($seen)], [0, 3]);
 wanderer_transport(null, true);
+
+// ---- chain names (Wanderer's temporary names <-> Tripwire's signature names) ----
+check('name: spaces collapsed, clipped', wanderer_name('  A   B ', 12), 'A B');
+check('name: blank is null', wanderer_name('  ', 12), null);
+check('name same: compared as Wanderer holds them (12 characters)', wanderer_name_same('Chain-West-Alpha', 'Chain-West-A'), true);
+check('name same: blanks alike', wanderer_name_same(null, ''), true);
+check('take: fills a blank', wanderer_name_take(null, 'A', null, false), true);
+check('take: fills a blank when the other side changed', wanderer_name_take(null, 'AB', 'A', true), true);
+check('take: a name cleared here stays cleared', wanderer_name_take(null, 'A', 'A', true), false);
+check('take: the same name is nothing', wanderer_name_take('A ', 'A', null, false), false);
+check('take: first look keeps the name this side has', wanderer_name_take('B', 'A', null, false), false);
+check('take: the other side renamed it', wanderer_name_take('A', 'AB', 'A', true), true);
+check('take: renamed here, other side unchanged: kept', wanderer_name_take('X', 'A', 'A', true), false);
+check('take: a blank clears the name the sync carried', wanderer_name_take('A', null, 'A', true), true);
+check('take: a blank never clears a name typed here', wanderer_name_take('X', null, 'A', true), false);
+check('take: a blank, never looked: nothing', wanderer_name_take('A', null, null, false), false);
+check('take: a long name compared clipped (no ping-pong)', wanderer_name_take('Chain-West-Alpha', 'Chain-West-A', 'Chain-West-A', true), false);
+$edges = [[1, 2, 'a'], [2, 3, 'b'], [2, 4, 'c'], [3, 5, 'd'], [4, 5, 'e'], [7, 8, 'f'], [9, 10, 'g'], [10, 11, 'h']];
+check('parents: from home; a loop has none; no home: an only connection', wanderer_name_parents($edges, 1), [2 => 'a', 3 => 'b', 4 => 'c', 7 => 'f', 8 => 'f', 9 => 'g', 11 => 'h']);
+check('parents: no home', wanderer_name_parents($edges, 0), [1 => 'a', 7 => 'f', 8 => 'f', 9 => 'g', 11 => 'h']);
+check('parents: home not in the chain', wanderer_name_parents($edges, 99), wanderer_name_parents($edges, 0));
+$modelOf = function (array $fx, array $opts = []) { [$a, $b, $c] = snapshot($fx); return wanderer_model($a, $b, $c, 'Otherworld Chain', $opts); };
+$nk = 'c0000000-0000-4000-8000-000000000001';   // J115405 (home) -> J100376 ('C2 west' in Wanderer)
+$names = function ($m, $k) { return [$m['holes'][$k]['state']['nameA'], $m['holes'][$k]['state']['nameB']]; };
+check('names: the far system\'s temporary name on the near side', $names($m, $nk), ['C2 west', null]);
+$fn = $f;
+$fn['signatures'][3]['temporary_name'] = 'B';            // DEF-456, J115405 -> 31000007
+$fn['signatures'][6]['temporary_name'] = str_repeat('N', 120);   // MNO-345, a lone K162
+check('names: else the signature\'s', $names($modelOf($fn), 'c0000000-0000-4000-8000-000000000003'), ['B', null]);
+check('names: a lone wormhole signature\'s, clipped to Tripwire\'s 100', $modelOf($fn)['whsigs']['51000000-0000-4000-8000-000000000007']['state']['name'], str_repeat('N', 100));
+$fn['systems'][3]['temporary_name'] = 'Bee';
+check('names: the system\'s wins over its signature\'s', $names($modelOf($fn), 'c0000000-0000-4000-8000-000000000003'), ['Bee', null]);
+$fn['systems'][0]['temporary_name'] = 'Z';
+check('names: the mask\'s home is the root when on the map', $names($modelOf($fn, ['home' => 31000376]), $nk), [null, 'Z']);
+check('names: a home not on the map: Wanderer\'s Home', $names($modelOf($fn, ['home' => 31000142]), $nk), ['C2 west', null]);
+// the plan: written only where wanderer_name_take says, else Wanderer's name recorded (rebase)
+$nmap = ['hole:' . $nk => ['kind' => 'hole', 'key' => $nk, 'ids' => [900, 901, 902], 'origin' => 'created', 'quiet' => false, 'dismissed' => false, 'state' => $m['holes'][$nk]['state']]];
+$ntw = function ($name) {
+    return ['sigs' => [901 => ['id' => 901, 'signatureID' => 'abc123', 'systemID' => 31002238, 'type' => 'wormhole', 'name' => $name],
+        902 => ['id' => 902, 'signatureID' => 'xyz789', 'systemID' => 31000376, 'type' => 'wormhole', 'name' => null]],
+        'holes' => [900 => ['id' => 900, 'initialID' => 901, 'secondaryID' => 902, 'type' => 'D383', 'parent' => 'initial', 'life' => 'stable', 'mass' => 'stable']],
+        'notes' => [], 'structures' => []];
+};
+$nplan = function ($model, $mapping, $tw, $opts = []) use ($nk) {
+    return array_values(array_map(function ($a) { return $a['op'] . (isset($a['fields']) ? ':' . implode(',', $a['fields']) : ''); },
+        array_filter(wanderer_plan($model, $mapping, $tw, $opts), function ($a) use ($nk) { return $a['key'] === $nk; })));
+};
+check('plan names: unchanged: nothing', $nplan($m, $nmap, $ntw(null)), []);
+$fr = $f; $fr['systems'][1]['temporary_name'] = 'C2 east';
+$mr = $modelOf($fr);
+check('plan names: renamed in Wanderer, blank in Tripwire: written', $nplan($mr, $nmap, $ntw(null)), ['update:nameA']);
+check('plan names: renamed in Wanderer, Tripwire had the old: written', $nplan($mr, $nmap, $ntw('C2 west')), ['update:nameA']);
+check('plan names: renamed in Wanderer over one typed in Tripwire: the change comes', $nplan($mr, $nmap, $ntw('A')), ['update:nameA']);
+check('plan names: both ways too', $nplan($mr, $nmap, $ntw('A'), ['both' => true]), ['update:nameA']);
+check('plan names: Tripwire has it already (both ways): rebased', $nplan($mr, $nmap, $ntw('C2 east'), ['both' => true]), ['rebase']);
+$fc = $f; $fc['systems'][1]['temporary_name'] = null;
+$mc = $modelOf($fc);
+check('plan names: cleared in Wanderer: the sync\'s own cleared', $nplan($mc, $nmap, $ntw('C2 west')), ['update:nameA']);
+check('plan names: cleared in Wanderer: one typed in Tripwire kept (recorded)', $nplan($mc, $nmap, $ntw('A')), ['rebase']);
+$old = $nmap; unset($old['hole:' . $nk]['state']['nameA'], $old['hole:' . $nk]['state']['nameB']);
+check('plan names: first look (a mapping from before names): Tripwire\'s kept', $nplan($mr, $old, $ntw('A')), ['rebase']);
+check('plan names: first look: a blank filled', $nplan($mr, $old, $ntw(null)), ['update:nameA']);
+check('plan names: unsent from Tripwire (push refused): kept', $nplan($mr, $nmap, $ntw('A'), ['both' => true, 'unsent' => ['51000000-0000-4000-8000-000000000001' => ['temporary_name']]]), ['rebase']);
 
 // ---- token at rest ----
 $key = sodium_crypto_generichash('wanderer:test', '', SODIUM_CRYPTO_SECRETBOX_KEYBYTES);
