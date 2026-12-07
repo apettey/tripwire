@@ -8,7 +8,10 @@
 //                                    update_existing false (one a Wanderer user added meanwhile stays where they put it); a
 //                                    system the push moves is sent with its new position only
 //   POST   /signatures              one signature; upserts by signature ID in its system; answers it with its id
-//   PUT    /signatures/<id>         the fields given (the rest stay as Wanderer has them)
+//   PUT    /signatures/<id>         the fields given (the rest stay as Wanderer has them; temporary_name sent whenever
+//                                    Wanderer has one or the update writes it: the API's update would empty it)
+//   PUT    /systems/<solar system id>  {temporary_name}: the chain name of the system (wanderer_push_names; Wanderer's
+//                                    map shows it in place of the system's name)
 //   DELETE /signatures/<id>, /connections/<id>, /systems/<solar system id> (only a bare system the push added)
 // Every write is made as the map's owner (Wanderer has no other author for Map API writes).
 
@@ -59,24 +62,9 @@ function wanderer_push_tw_rows(PDO $db, $maskID) {
     return [$sigs, $holes];
 }
 
-/**
- * The mask's home system for the push's layout: Mask Admin > Discord's home (discord_settings.homeSystemID), or 0 (none,
- * or no Discord settings table)
- */
-function wanderer_push_home(PDO $db, $maskID) {
-    try {
-        $stmt = $db->prepare('SELECT settings FROM discord_settings WHERE maskID = ?');
-        $stmt->execute([(string) $maskID]);
-        $settings = json_decode((string) $stmt->fetchColumn(), true);
-        return is_array($settings) ? max(0, (int) ($settings['homeSystemID'] ?? 0)) : 0;
-    } catch (Throwable $e) {
-        return 0;
-    }
-}
-
-/** A link's rows of fork_wanderer_pushed: "kind:key" => [...] (wanderer_push_plan's $mapping) */
+/** A link's rows of fork_wanderer_pushed: "kind:key" => [...] (wanderer_push_plan's $mapping; not the chain names' records) */
 function wanderer_push_mapping(PDO $db, $linkID) {
-    $stmt = $db->prepare('SELECT kind, pushKey, wandererID, origin, seen, attempts, missing, missingSince, dismissed, state FROM fork_wanderer_pushed WHERE linkID = ?');
+    $stmt = $db->prepare("SELECT kind, pushKey, wandererID, origin, seen, attempts, missing, missingSince, dismissed, state FROM fork_wanderer_pushed WHERE linkID = ? AND kind <> 'tname'");
     $stmt->execute([(int) $linkID]);
     $out = [];
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
@@ -85,6 +73,18 @@ function wanderer_push_mapping(PDO $db, $linkID) {
             'seen' => (bool) $r['seen'], 'attempts' => (int) $r['attempts'], 'missing' => (int) $r['missing'],
             'missingSince' => $r['missingSince'] !== null ? strtotime($r['missingSince'] . ' UTC') : null, 'dismissed' => (bool) $r['dismissed'],
             'state' => is_array($state) ? $state : []];
+    }
+    return $out;
+}
+
+/** The push's records of system chain names (kind 'tname', key system id): [system id => ['state' => ['name' => ...]]] */
+function wanderer_push_name_rows(PDO $db, $linkID) {
+    $stmt = $db->prepare("SELECT pushKey, state FROM fork_wanderer_pushed WHERE linkID = ? AND kind = 'tname'");
+    $stmt->execute([(int) $linkID]);
+    $out = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        $state = json_decode((string) $r['state'], true);
+        $out[(int) $r['pushKey']] = ['state' => is_array($state) ? $state : []];
     }
     return $out;
 }
@@ -114,7 +114,7 @@ function wanderer_push_fatal(array $r) {
  * Carries out wanderer_push_plan()'s actions for a link. Returns the counts ['created', 'adopted', 'updated', 'removed',
  * 'dismissed', 'moved' (systems the layout moved), 'errors', 'pending' (left for the next run), 'byKind' => [...], 'fatal' => null | the answer that stopped it].
  */
-function wanderer_push_apply(PDO $db, $linkID, $base, $slug, $token, array $actions) {
+function wanderer_push_apply(PDO $db, $linkID, $base, $slug, $token, array $actions, array $names = []) {
     $path = '/api/maps/' . rawurlencode($slug);
     $counts = ['created' => 0, 'adopted' => 0, 'updated' => 0, 'removed' => 0, 'dismissed' => 0, 'moved' => 0, 'errors' => 0, 'pending' => 0, 'byKind' => [], 'fatal' => null];
     $bump = function ($op, $kind) use (&$counts) {
@@ -148,7 +148,7 @@ function wanderer_push_apply(PDO $db, $linkID, $base, $slug, $token, array $acti
                 break;
             case 'link':
                 // (both ways) on the map already: linked as it is, nothing written
-                wanderer_push_save($db, $linkID, $a['kind'], $a['key'], ['origin' => 'adopted', 'seen' => 1, 'state' => $a['obj']['state'], 'wandererID' => (string) ($a['wid'] ?? '')]);
+                wanderer_push_save($db, $linkID, $a['kind'], $a['key'], ['origin' => 'adopted', 'seen' => 1, 'state' => wanderer_push_link_state($a['obj']['state'], $a['have'] ?? []), 'wandererID' => (string) ($a['wid'] ?? '')]);
                 $bump('adopted', $a['kind']);
                 break;
             case 'place':
@@ -229,6 +229,19 @@ function wanderer_push_apply(PDO $db, $linkID, $base, $slug, $token, array $acti
                 'missing' => 0, 'state' => $a['obj']['state'], 'wandererID' => $wid]);
             if (!$row) $bump('created', 'sig');
         }
+    }
+
+    // Systems' chain names (wanderer_push_names): PUT /systems/<id> {temporary_name}, then the record (only once written)
+    foreach ($names as $n) {
+        if ($n['write']) {
+            if ($writes >= WANDERER_PUSH_MAX_WRITES) { $counts['pending']++; continue; }
+            $writes++;
+            $r = wanderer_request('PUT', $base, $path . '/systems/' . (int) $n['key'], $token, ['temporary_name' => $n['value']]);
+            if ($r['error'] !== null) { $fail(['op' => 'name', 'kind' => 'sys', 'key' => $n['key']], $r); if ($counts['fatal']) return $counts; continue; }
+            $bump('updated', 'sys');
+        }
+        if ($n['forget']) wanderer_push_forget($db, $linkID, 'tname', $n['key']);
+        else wanderer_push_save($db, $linkID, 'tname', $n['key'], ['origin' => 'adopted', 'seen' => 1, 'state' => ['name' => $n['save'], 'set' => $n['set'], 'via' => $n['via']]]);
     }
 
     // Removals (a 404 is fine: already gone)
@@ -324,6 +337,9 @@ function wanderer_push_run(PDO $db, array $row, array $opts = []) {
     if ($name === '') $name = wanderer_fetch_name($row['baseUrl'], $row['mapSlug'], $token) ?? $row['mapSlug'];
     $w = wanderer_push_index($snap['systems'], $snap['signatures']);
     $mapping = wanderer_push_mapping($db, $link);
+    // (a system marked only by a chain name the push set is still the push's to lay out and remove)
+    $nameRows = wanderer_push_name_rows($db, $link);
+    $w = wanderer_push_names_unmark($w, $nameRows);
     if (!empty($opts['both'])) $opts['gone'] = wanderer_both_gone($db, $link, $desired, $sigs, $w);
     if (!empty($opts['both'])) $opts['protect'] = wanderer_both_protect($db, $row, $desired, $mapping, $w);
     // (what goes out: signatures in a system with no connection don't, wanderer_push_drop_solo)
@@ -334,8 +350,29 @@ function wanderer_push_run(PDO $db, array $row, array $opts = []) {
     $held = $actions && $actions[0]['op'] === 'hold';
     if (!$held) $actions = wanderer_push_layout($actions, $desired, $mapping, $w, $opts['home'], $opts);
     $sigsHeld = $actions && $actions[0]['op'] === 'holdsigs' ? (int) $actions[0]['key'] : 0;
+    // the systems' chain names (a system the push adds this run is named on the next, once it is on the map)
+    $names = ['actions' => [], 'pending' => 0];
+    if (!$held) {
+        $creating = [];
+        foreach ($actions as $a) if ($a['op'] === 'create' && $a['kind'] === 'sys') $creating[(int) $a['key']] = true;
+        // (connections Wanderer won't have are left out, as the import leaves them out: wanderer_push_drop_solo's)
+        $skip = [];
+        foreach ($withoutSolo['conns'] as $key => $_) {
+            if (!empty($mapping['conn:' . $key]['dismissed']) || isset($opts['gone']['conn:' . $key]) || (isset($w['others'][$key]) && !isset($w['conns'][$key]))) $skip[$key] = true;
+        }
+        // (and the map's own wormhole connections that stay: the import's tree has them)
+        $extra = [];
+        foreach ($w['conns'] as $key => $c) {
+            if (isset($withoutSolo['conns'][$key])) continue;
+            $m = $mapping['conn:' . $key] ?? null;
+            if ($m && empty($m['dismissed']) && !isset($opts['protect']['conn:' . $key])) continue;   // the push removes it
+            $extra[$key] = [(int) $c['source'], (int) $c['target']];
+        }
+        $names = wanderer_push_names($withoutSolo, $nameRows, $w, $opts['home'], $creating, $skip, $extra);
+    }
     $counts = $held ? ['created' => 0, 'adopted' => 0, 'updated' => 0, 'removed' => 0, 'dismissed' => 0, 'moved' => 0, 'errors' => 0, 'pending' => 0, 'byKind' => [], 'fatal' => null]
-        : wanderer_push_apply($db, $link, $row['baseUrl'], $row['mapSlug'], $token, $actions);
+        : wanderer_push_apply($db, $link, $row['baseUrl'], $row['mapSlug'], $token, $actions, $names['actions']);
+    $counts['pending'] += $names['pending'];
     // the map's holes for Favourites routes (wanderer/routes.php), without the connections this run removed (the snapshot
     // was read before the writes: a hole deleted in Tripwire would else stay "open" there until the next read)
     $gone = [];
@@ -343,6 +380,13 @@ function wanderer_push_run(PDO $db, array $row, array $opts = []) {
     wanderer_routes_save($db, $row, $snap, $gone);
     // both ways: what didn't go out, so the import doesn't take Wanderer's value over it (Tripwire wins a tie)
     $unsent = !empty($opts['both']) && !$held ? wanderer_push_unsent($desired, wanderer_push_mapping($db, $link), $w) : [];
+    // (and the systems whose chain name didn't go out: 'sys:<id>', the import keeps Tripwire's name of the side leading there)
+    if (!empty($opts['both']) && !$held && $names['actions']) {
+        $after = wanderer_push_name_rows($db, $link);
+        foreach ($names['actions'] as $n) {
+            if ($n['write'] && !(isset($after[$n['key']]) && ($after[$n['key']]['state']['name'] ?? null) === $n['save'])) $unsent['sys:' . $n['key']] = ['temporary_name'];
+        }
+    }
     // both ways: the Wanderer ids of the signatures this run took off the map because their system has no connection any
     // more (the import lets go of them, wanderer_plan $opts['soloRemoved'], rather than taking it as a Wanderer user's delete)
     $soloRemoved = [];

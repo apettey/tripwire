@@ -15,6 +15,10 @@
 //                                 linked_system_id only when sent
 //   PUT    signatures/<id>        the fields given over the stored ones, but temporary_name only when given (Wanderer's
 //                                 update_signature doesn't carry it over)
+//   PUT    systems/<solar system id>  the fields given (temporary_name, custom_name, description, tag, status, labels,
+//                                 locked, position_x / _y: MapSystemAPIController.update, APIUtils.extract_update_params; a
+//                                 null is left out); an empty temporary_name clears it (Ash stores "" as nil); 404 when the
+//                                 system isn't on the map; announces system_metadata_changed
 //   DELETE signatures/<id>        also removes the signature its linked system has back to this one (a hole's other
 //                                 side), as Wanderer does; an id that isn't there answers 422 (Wanderer: unexpected_error)
 //   DELETE signatures/<id>, connections/<id>, connections?solar_system_source=&solar_system_target=, systems/<solar system id>
@@ -61,6 +65,8 @@ function wm_write_put_system(array &$s, $id, callable $event, ?array $pos = null
         if (!$sys['visible']) {
             [$sys['position_x'], $sys['position_y']] = $pos ?? wm_write_auto_position($s);
             $sys['visible'] = true;
+            // (as Wanderer's cleanup_temporary_name! etc. when a system comes back: map_server_systems_impl.ex)
+            foreach (['temporary_name', 'tag', 'labels', 'linked_sig_eve_id'] as $k) if (array_key_exists($k, $sys)) $sys[$k] = null;
             $event('add_system', ['solar_system_id' => $id]);
         } elseif ($pos !== null && $move) {
             [$sys['position_x'], $sys['position_y']] = $pos;
@@ -172,6 +178,19 @@ function wm_write(array &$s, $method, $sub, array $query, ?array $body, ?callabl
             array_splice($s['connections'], $i, 1);
             $event('connection_removed', ['connection_id' => $c['id'], 'solar_system_source' => $c['solar_system_source'], 'solar_system_target' => $c['solar_system_target']]);
             return [204, null];
+        }
+        return [404, ['error' => 'not_found']];
+    }
+    if ($method === 'PUT' && preg_match('~^systems/(\d+)$~', $sub, $m)) {
+        foreach ($s['systems'] as &$sys) {
+            if ((int) $sys['solar_system_id'] !== (int) $m[1] || !$sys['visible']) continue;
+            foreach (['temporary_name', 'custom_name', 'description', 'tag', 'status', 'labels', 'locked', 'position_x', 'position_y'] as $k) {
+                if (!array_key_exists($k, $body) || $body[$k] === null) continue;
+                $sys[$k] = is_string($body[$k]) && trim($body[$k]) === '' ? null : $body[$k];
+            }
+            $sys['updated_at'] = $now;
+            $event('system_metadata_changed', ['solar_system_id' => (int) $m[1]]);
+            return [200, ['data' => $sys]];
         }
         return [404, ['error' => 'not_found']];
     }

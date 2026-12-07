@@ -9,7 +9,7 @@
 //
 //   GET /api/maps/<slug>/systems | connections | signatures | structures | export      (Bearer token)
 //   GET /api/maps/<slug>/events/stream?events=..&last_event_id=..                       (SSE; ends after 120 s)
-//   POST /api/maps/<slug>/systems | signatures, PUT signatures/<id>, DELETE signatures/<id> | connections[/<id>] |
+//   POST /api/maps/<slug>/systems | signatures, PUT signatures/<id> | systems/<id>, DELETE signatures/<id> | connections[/<id>] |
 //        systems/<id>     the writes a Tripwire -> Wanderer link makes (docker/dev/wanderer-writes.inc.php)
 //   GET /mock/state                              the map as it is now (JSON)
 //   GET /mock/view                               the map drawn where its systems are (position_x / position_y), as
@@ -19,6 +19,8 @@
 //   GET /mock/mass?conn=<id>&status=0|1|2        set a connection's mass status
 //   GET /mock/add-signature?system=<id>&eve_id=ABC-123&group=Relic%20Site&name=..   add a signature
 //   GET /mock/delete-signature?eve_id=ABC-123    delete a signature
+//   GET /mock/name?system=<id>&name=AA           a system's temporary name, as Wanderer's system dialog sets it ('' clears)
+//   GET /mock/sig-name?eve_id=ABC-123&name=AA    a signature's temporary name ('' clears)
 //   GET /mock/delete-connection?conn=<id>        delete a connection (and the signatures linked to it)
 //   GET /mock/sse?mode=on|off|402|503            event stream on, dropped (404), or refused like wanderer.ltd / a server without SSE
 //   GET /mock/api?mode=on|401|500                the REST API answering, or refusing (subscription 401) / failing
@@ -175,6 +177,24 @@ if (strpos($path, '/mock/') === 0) {
                 $sig['deleted'] = true; $sig['updated_at'] = $now;
                 wm_event($s, 'signature_removed', ['solar_system_id' => $sig['solar_system_id'], 'eve_id' => $sig['eve_id']]);
                 return ['ok' => true];
+            }
+            return ['ok' => false, 'error' => 'no such signature'];
+        }
+        if ($what === 'name') {
+            foreach ($s['systems'] as &$x) if ((int) $x['solar_system_id'] === (int) ($q['system'] ?? 0) && $x['visible']) {
+                $x['temporary_name'] = trim((string) ($q['name'] ?? '')) === '' ? null : (string) $q['name'];
+                $x['updated_at'] = $now;
+                wm_event($s, 'system_metadata_changed', ['solar_system_id' => (int) $x['solar_system_id']]);
+                return ['ok' => true, 'system' => $x];
+            }
+            return ['ok' => false, 'error' => 'no such system on the map'];
+        }
+        if ($what === 'sig-name') {
+            foreach ($s['signatures'] as &$sig) if ($sig['eve_id'] === strtoupper((string) ($q['eve_id'] ?? '')) && !$sig['deleted']) {
+                $sig['temporary_name'] = trim((string) ($q['name'] ?? '')) === '' ? null : (string) $q['name'];
+                $sig['updated_at'] = $now;
+                wm_event($s, 'signatures_updated', ['solar_system_id' => $sig['solar_system_id']]);
+                return ['ok' => true, 'signature' => $sig];
             }
             return ['ok' => false, 'error' => 'no such signature'];
         }

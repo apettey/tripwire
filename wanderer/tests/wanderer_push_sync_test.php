@@ -210,6 +210,24 @@ try {
     check('and is removed from the map the run after (no solo systems)', [visible($F, NEWJ), in_array('DELETE systems/' . NEWJ, $writes, true)], [false, true]);
     check('the adopted hole and the home system stay', [wconn($F, HOME, J2) !== null, visible($F, HOME), visible($F, J2)], [true, true, true]);
 
+    // ---- chain names: Tripwire's go out as temporary names; a push link never writes Tripwire ----
+    $sysName = function ($id) use (&$F) { foreach ($F['systems'] as $s) if ($s['solar_system_id'] === $id) return $s['temporary_name']; return false; };
+    check("names: the first push kept the name a Wanderer user gave J2 ('C2 west'; a first look keeps each side's own)", $sysName(J2), 'C2 west');
+    $db->prepare('UPDATE signatures SET name = "AB" WHERE maskID = ? AND signatureID = "abc123"')->execute([$mask]);
+    $writes = [];
+    wanderer_push_mask($db, linkRow($db, $mask), 'change');
+    check('names: renamed in Tripwire: the signature and the system it leads to get it', [$writes, wsig($F, HOME, 'ABC-123')['temporary_name'], $sysName(J2)],
+        [['PUT signatures/' . wsig($F, HOME, 'ABC-123')['id'], 'PUT systems/' . J2], 'AB', 'AB']);
+    $writes = [];
+    wanderer_push_mask($db, linkRow($db, $mask), 'interval');
+    check('names: then nothing', $writes, []);
+    foreach ($F['systems'] as &$s) if ($s['solar_system_id'] === J2) $s['temporary_name'] = 'Wy';
+    unset($s);
+    $writes = [];
+    wanderer_push_mask($db, linkRow($db, $mask), 'interval');
+    check("names: renamed in Wanderer: left as it is, and a push link doesn't bring it in", [$writes, $sysName(J2), q($db, 'SELECT name FROM signatures WHERE maskID = ? AND signatureID = "abc123"', [$mask])[0]['name']],
+        [[], 'Wy', 'AB']);
+
     // ---- Wanderer refuses: the run fails and backs off; nothing is lost ----
     $apiStatus = 401;
     $r = wanderer_push_mask($db, linkRow($db, $mask), 'interval');

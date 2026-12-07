@@ -97,7 +97,7 @@ function wanderer_sync_mask(PDO $db, array $row, $reason = 'interval', ?array $p
         wanderer_routes_save($db, $row, $snap);   // (its holes for Favourites routes, wanderer/routes.php)
         $name = $row['mapName'];
         if ($name === '') $name = wanderer_fetch_name($row['baseUrl'], $row['mapSlug'], $token) ?? $row['mapSlug'];
-        $model = wanderer_model($snap['systems'], $snap['signatures'], $snap['structures'], $name);
+        $model = wanderer_model($snap['systems'], $snap['signatures'], $snap['structures'], $name, ['home' => wanderer_push_home($db, $mask)]);
         $mapping = wanderer_mapping($db, $link);
         $seeded = !empty($push['first']) && wanderer_both_seed($db, $row, $snap, $mapping);
         if ($snap['structures'] === null) {

@@ -156,10 +156,12 @@ try {
     $abcBefore = wsig($F, HOME, 'ABC-123');
     $r = both($db, $mask, 'requested');
     check('first run ok', [$r['ok'], $r['counts']['errors'], $r['push']['errors']], [true, 0, 0]);
-    check('sent: the new system, connection and its 2 signatures, the site; linked: 2 systems, the connection, its 2 signatures',
-        [$r['push']['created'], $r['push']['adopted'], $r['push']['updated']], [5, 5, 0]);
-    check('writes: one batch for systems and connections, one per new signature', $writes, ['POST systems', 'POST signatures', 'POST signatures', 'POST signatures']);
-    check('what both had is linked, not written: the Wanderer signature as it was', wsig($F, HOME, 'ABC-123'), $abcBefore);
+    check('sent: the new system, connection and its 2 signatures, the site; linked: 2 systems, the connection, its 2 signatures (one gets its chain name)',
+        [$r['push']['created'], $r['push']['adopted'], $r['push']['updated']], [5, 5, 1]);
+    check('writes: one batch for systems and connections, the chain name the linked signature lacked, one per new signature', $writes,
+        ['POST systems', 'PUT signatures/' . $abcBefore['id'], 'POST signatures', 'POST signatures', 'POST signatures']);
+    check('what both had is linked, not written: the Wanderer signature as it was, but for the chain name it lacked',
+        array_diff_key(wsig($F, HOME, 'ABC-123'), ['updated_at' => 1]), array_diff_key(array_merge($abcBefore, ['temporary_name' => 'A']), ['updated_at' => 1]));
     check('the new hole is on the map', [wconn($F, J2, NEWJ)['wormhole_type'] ?? null, visible($F, NEWJ)], ['H296', true]);
     check("Wanderer's own holes and signatures came in", [twSig($db, $mask, 'ghi789')['name'] ?? null, twSig($db, $mask, 'def456') !== null, twSig($db, $mask, 'low111') !== null],
         ['Unsecured Perimeter Information Center', true, true]);
@@ -635,10 +637,142 @@ try {
     check('solo both ways: the run after writes nothing either side', [$writes, $r['counts']['created'], $r['counts']['removed'], $r['push']['created']], [[], 0, 0, 0]);
     cleanup($db, $mask4);
     $F = $F0;
+
+    // ---- chain names both ways: Tripwire's signature names <-> Wanderer's temporary names (system and signature) ----
+    $mask5 = '999990052.0';
+    cleanup($db, $mask5);
+    $F = fixture();   // (J160941 is 'C2 west' in Wanderer; and J105443, reached through DEF-456, gets 'B')
+    foreach ($F['systems'] as &$s5) if ($s5['solar_system_id'] === 31000007) $s5['temporary_name'] = 'B';
+    unset($s5);
+    $ins5 = function ($sid, $sys, $name = null) use ($db, $mask5) {
+        $db->prepare('INSERT INTO signatures (signatureID, systemID, type, name, lifeTime, lifeLeft, lifeLength, createdByID, createdByName, modifiedByID, modifiedByName, modifiedTime, maskID)
+            VALUES (?, ?, "wormhole", ?, NOW(), NOW() + INTERVAL 1 DAY, 86400, 990201, "Scout", 990201, "Scout", NOW() - INTERVAL 1 MINUTE, ?)')->execute([$sid, $sys, $name, $mask5]);
+        return (int) $db->lastInsertId();
+    };
+    $hole5 = function ($a, $b, $type) use ($db, $mask5) {
+        $db->prepare('INSERT INTO wormholes (initialID, secondaryID, type, parent, life, mass, maskID) VALUES (?, ?, ?, "initial", "stable", "stable", ?)')->execute([$a, $b, $type, $mask5]);
+    };
+    $abc5 = $ins5('abc123', HOME, 'A');
+    $hole5($abc5, $ins5('xyz789', J2), 'D383');
+    $pqr5 = $ins5('pqr111', J2, 'AA');
+    $hole5($pqr5, $ins5('stu222', NEWJ), 'H296');
+    $db->prepare('INSERT INTO fork_wanderer_maps (maskID, baseUrl, mapSlug, direction, token, tokenHint, intervalMin, enabled, live, updatedAt) VALUES (?, ?, ?, "both", ?, ?, 2, 1, 0, UTC_TIMESTAMP())')
+        ->execute([$mask5, 'https://wanderer.test', 'otherworld-chain', wanderer_seal($F['token']), '1234']);
+    $sysName = function ($id) use (&$F) { foreach ($F['systems'] as $s) if ($s['solar_system_id'] === $id && $s['visible']) return $s['temporary_name']; return false; };
+    $setSysName = function ($id, $name) use (&$F) { foreach ($F['systems'] as &$s) if ($s['solar_system_id'] === $id) $s['temporary_name'] = $name; unset($s); };
+    $twName = function ($id) use ($db) { $r = q($db, 'SELECT name FROM signatures WHERE id = ?', [$id]); return $r ? $r[0]['name'] : false; };
+    $wName = function ($sys, $eve) use (&$F) { $s = wsig($F, $sys, $eve); return $s ? (wanderer_name($s['temporary_name'] ?? '', 100)) : false; };
+    $run5 = function ($reason = 'interval') use ($db, $mask5) { return wanderer_both_mask($db, linkRow($db, $mask5), $reason); };
+    $writes = [];
+    $r = $run5('requested');
+    check('names: first run ok', [$r['ok'], $r['counts']['errors'], $r['push']['errors']], [true, 0, 0]);
+    check("names: first link: each side keeps its own (Wanderer's 'C2 west', Tripwire's 'A'); the linked signature gets Tripwire's",
+        [$sysName(J2), $twName($abc5), wsig($F, HOME, 'ABC-123')['temporary_name']], ['C2 west', 'A', 'A']);
+    check('names: new signatures go out with theirs', wsig($F, J2, 'PQR-111')['temporary_name'], 'AA');
+    check('names: a system added this run is named on the next', [$sysName(NEWJ), $r['push']['pending'] ?? null], [null, 1]);
+    $writes = [];
+    $r = $run5();
+    check("names: then named (and DEF-456 gets the name 'B' Tripwire now has from its system)", [$sysName(NEWJ), $writes, $wName(HOME, 'DEF-456')],
+        ['AA', ['PUT signatures/' . wsig($F, HOME, 'DEF-456')['id'], 'PUT systems/' . NEWJ], 'B']);
+    check("names: a Wanderer system's name came in, on the side of the hole that leads to it", $twName((int) twSig($db, $mask5, 'def456')['id']), 'B');
+    $writes = [];
+    $r = $run5();
+    check('names: then quiet', [$writes, $r['counts']['updated'], $r['push']['updated']], [[], 0, 0]);
+
+    $setSysName(J2, 'Alpha');
+    $writes = [];
+    $r = $run5('event');
+    check('names: renamed in Wanderer: comes in over the name Tripwire had, nothing goes back that run', [$twName($abc5), $writes, $sysName(J2)], ['Alpha', [], 'Alpha']);
+    $writes = [];
+    $run5();
+    check("names: then only the signature's name follows (no echo to the system)", [$writes, wsig($F, HOME, 'ABC-123')['temporary_name'], $sysName(J2)],
+        [['PUT signatures/' . wsig($F, HOME, 'ABC-123')['id']], 'Alpha', 'Alpha']);
+    $writes = [];
+    $r = $run5();
+    check('names: then quiet again', [$writes, $r['counts']['updated'], $r['push']['updated']], [[], 0, 0]);
+
+    $db->prepare('UPDATE signatures SET name = "AB" WHERE id = ?')->execute([$abc5]);
+    $writes = [];
+    $r = $run5('change');
+    check('names: renamed in Tripwire: goes out to the system and its signature', [$sysName(J2), wsig($F, HOME, 'ABC-123')['temporary_name'], $twName($abc5)], ['AB', 'AB', 'AB']);
+    check('names: and nothing comes back (not even the system note: a chain name is not shown there too)', $r['counts']['byKind'], []);
+    check('names: no system note for a system only named by the push', q($db, 'SELECT COUNT(*) n FROM comments WHERE maskID = ? AND systemID = ?', [$mask5, NEWJ])[0]['n'], 0);
+    $writes = [];
+    $run5();
+    check('names: nor on the next run', $writes, []);
+
+    $db->prepare('UPDATE signatures SET name = "AC" WHERE id = ?')->execute([$abc5]);
+    $setSysName(J2, 'Wx');
+    $run5('change');
+    $writes = [];
+    $r = $run5();
+    check('names: both renamed: Tripwire wins, on both sides; then quiet', [$sysName(J2), $twName($abc5), $writes], ['AC', 'AC', []]);
+    // the same tie while Wanderer refuses the system's name: Tripwire's still wins (the import keeps it while unsent)
+    $db->prepare('UPDATE signatures SET name = "AD" WHERE id = ?')->execute([$abc5]);
+    $setSysName(J2, 'Wz');
+    $failWrites = 422; $failOnly = 'systems/';
+    $run5('change');
+    check("names: a tie while the system's name is refused: Tripwire keeps its name", [$twName($abc5), $sysName(J2)], ['AD', 'Wz']);
+    $failWrites = false; $failOnly = null;
+    $run5();
+    $writes = [];
+    $run5();
+    check('names: and it goes out once Wanderer takes it; then quiet', [$twName($abc5), $sysName(J2), $writes], ['AD', 'AD', []]);
+    $db->prepare('UPDATE signatures SET name = "AC" WHERE id = ?')->execute([$abc5]);
+    $run5('change');
+    $run5();
+    check('names: (back to AC)', [$twName($abc5), $sysName(J2)], ['AC', 'AC']);
+    // a long name: clipped in Wanderer (cut at a space: trimmed), kept whole in Tripwire, nothing back and forth
+    $db->prepare('UPDATE signatures SET name = "Chain Alpha Long" WHERE id = ?')->execute([$abc5]);
+    $run5('change');
+    $writes = [];
+    $r = $run5();
+    check('names: a long name: Wanderer has it clipped, Tripwire keeps it whole; then quiet', [$twName($abc5), $sysName(J2), $writes, $r['counts']['updated']],
+        ['Chain Alpha Long', 'Chain Alpha', [], 0]);
+    $db->prepare('UPDATE signatures SET name = "AC" WHERE id = ?')->execute([$abc5]);
+    $run5('change');
+    $run5();
+    // Tripwire's clean-up drops the hole while Wanderer still has it: the name stays in Wanderer and comes back with it
+    $db->prepare('UPDATE fork_wanderer_objects SET expiresAt = ? WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?) AND kind = "hole" AND wandererKey = ?')
+        ->execute([time() - 60, $mask5, 'c0000000-0000-4000-8000-000000000001']);
+    $hc = q($db, 'SELECT id FROM wormholes WHERE initialID = ? OR secondaryID = ?', [$abc5, $abc5])[0]['id'];
+    $db->prepare('DELETE FROM wormholes WHERE id = ?')->execute([$hc]);
+    $db->prepare('DELETE FROM signatures WHERE maskID = ? AND signatureID IN ("abc123", "xyz789")')->execute([$mask5]);
+    $run5();
+    $abc5 = (int) twSig($db, $mask5, 'abc123')['id'];
+    check("names: a hole Tripwire's clean-up dropped while Wanderer keeps it: its name stays and comes back", [$sysName(J2), $twName($abc5), $wName(HOME, 'ABC-123')], ['AC', 'AC', 'AC']);
+    $writes = [];
+    $run5();
+    check('names: then quiet', $writes, []);
+
+    $setSysName(NEWJ, 'Typed in W');
+    $db->prepare('UPDATE signatures SET name = NULL WHERE id = ?')->execute([$pqr5]);
+    $run5('change');
+    $run5();
+    check('names: cleared in Tripwire while typed in Wanderer: never clears the typed one; it comes to Tripwire, which has none', [$sysName(NEWJ), $twName($pqr5)], ['Typed in W', 'Typed in W']);
+    $db->prepare('UPDATE signatures SET name = NULL WHERE id = ?')->execute([$abc5]);
+    $run5('change');
+    check("names: cleared in Tripwire: the name the sync carried is cleared in Wanderer", [$sysName(J2), $wName(HOME, 'ABC-123')], [null, null]);
+    $writes = [];
+    $r = $run5();
+    $r2 = $run5();
+    check('names: and stays cleared, quiet', [$twName($abc5), $sysName(J2), $writes, $r['counts']['updated'] + $r2['counts']['updated'], $r['push']['updated'] + $r2['push']['updated']], [null, null, [], 0, 0]);
+    $setSysName(NEWJ, null);
+    $writes = [];
+    $run5('event');
+    $run5();
+    check('names: cleared in Wanderer (the system, what its map shows): the name the sync carried is cleared in Tripwire, then on the signature',
+        [$sysName(NEWJ), $twName($pqr5), $wName(J2, 'PQR-111'), $writes], [null, null, null, ['PUT signatures/' . wsig($F, J2, 'PQR-111')['id']]]);
+    $writes = [];
+    $run5();
+    check('names: then quiet', $writes, []);
+    cleanup($db, $mask5);
+    $F = $F0;
 } finally {
     cleanup($db, $mask);
     cleanup($db, '999990049.0');
     cleanup($db, '999990050.0');
+    cleanup($db, '999990052.0');
     wanderer_transport(null, true);
 }
 
