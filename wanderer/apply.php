@@ -559,6 +559,8 @@ function wanderer_take_side(PDO $db, $w, $old, $plainID) {
     $plain->lifeTime = $old->lifeTime;
     $plain->lifeLength = $old->lifeLength;
     $plain->lifeLeft = $old->lifeLeft;
+    // (and the side's chain name, when the plain signature has none: model.php "Chain names")
+    if (wanderer_name($plain->name ?? '', WANDERER_TW_NAME_MAX) === null && wanderer_name($old->name ?? '', WANDERER_TW_NAME_MAX) !== null) $plain->name = $old->name;
     removeSignature($old, $db);
     return $plain;
 }

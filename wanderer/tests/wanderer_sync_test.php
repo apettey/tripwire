@@ -290,6 +290,7 @@ try {
     // ---- a scout's plain signature becomes the far side of a synced hole (no second row with that ID) ----
     $ins->execute(['zzz999', 31000007, 'unknown', null, $mask]);
     $scouted = (int) $db->lastInsertId();
+    $db->prepare('UPDATE signatures SET name = "!B" WHERE id = ?')->execute([$bareB]);   // a pilot's name on that side
     foreach ($F['signatures'] as &$sg) if ($sg['eve_id'] === 'DEF-456') $sg['linked_system_id'] = 31000007;
     unset($sg);
     $F['signatures'][] = ['id' => 'far-def', 'solar_system_id' => 31000007, 'eve_id' => 'ZZZ-999', 'name' => null, 'type' => 'K162', 'linked_system_id' => 31002238,
@@ -299,6 +300,7 @@ try {
     check('plain sig absorbed as the far side', [$r['counts']['errors'], count(q($db, 'SELECT id FROM signatures WHERE maskID = ? AND signatureID = "zzz999"', [$mask])),
         in_array($scouted, [(int) $bareNow['initialID'], (int) $bareNow['secondaryID']], true), q($db, 'SELECT id FROM signatures WHERE id = ?', [$bareB]), sig($db, $mask, 'zzz999')['type']],
         [0, 1, true, [], 'wormhole']);
+    check("plain sig absorbed: the side's name goes with it", sig($db, $mask, 'zzz999')['name'], '!B');
 
     // ---- keep-alive doesn't rewrite on every run (each write reloads every browser's signature list) ----
     $snapRows = function () use ($db, $mask) { return q($db, 'SELECT id, lifeLeft, modifiedTime FROM signatures WHERE maskID = ? ORDER BY id', [$mask]); };
