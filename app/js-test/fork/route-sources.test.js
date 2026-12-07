@@ -187,6 +187,25 @@ describe('Route sources (#209)', () => {
 			assert.deepEqual([out[0].kind, out[0].judged.avoid.map(r => r.key), out[0].hole.size, out[0].hole.unknownSize, rs.flags(out[0].hole)],
 				['wanderer', ['small'], 'M', false, '']);
 		});
+		// review round 6: what Tripwire can't tell of a chain hole (its size, type not known) from any copy, also an older one
+		it('chain size unknown, an older EVE-Scout copy says medium: too small', () => {
+			const out = rs.merge([
+				{ kind: 'chain', a: J1, b: THERA, line: 3, updated: 200000, hole: { unknownSize: true }, judged: clean },
+				{ kind: 'scout', a: J1, b: THERA, updated: 100000, hole: rs.scoutHole('M', 10), judged: small }
+			]);
+			assert.deepEqual([out[0].kind, out[0].judged.avoid.map(r => r.key), out[0].hole.size], ['chain', ['small'], 'M']);
+		});
+		it('chain size known, an older copy: the chain decides', () => {
+			const out = rs.merge([
+				{ kind: 'chain', a: J1, b: THERA, line: 3, updated: 200000, hole: { unknownSize: false }, judged: clean },
+				{ kind: 'scout', a: J1, b: THERA, updated: 100000, hole: rs.scoutHole('M', 10), judged: small }
+			]);
+			assert.deepEqual(out[0].judged.avoid, []);
+		});
+		it('holeEdges gives chain holes what Tripwire can tell (chainHole)', () => {
+			const e = tr.holeEdges({ connections: [[J1, H, [], 0]], chainHole: () => ({ unknownSize: true }), now: NOW });
+			assert.deepEqual(e[0].hole, { unknownSize: true });
+		});
 		// A fresher copy that can't tell a state (EVE-Scout: mass; a map: no size or life set) doesn't wipe it (review round 1)
 		it('chain critical, EVE-Scout fresher (no mass): still critical', () => {
 			const out = rs.merge([

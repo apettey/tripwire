@@ -177,10 +177,13 @@ const routeSources = {
 			chain.forEach(function(e) {
 				const copy = Object.assign({}, e, { alsoOn: labels });
 				// (several chain holes between the two systems: which one the copy is can't be told, each keeps its own state)
-				if (chain.length === 1 && newer.length) {
-					const res = rs.cascade(e, newer);
-					copy.hole = Object.assign({}, newer[0].hole || {}, res.hole || {});
-					copy.stateFrom = rs.label(newer[0]);
+				// (a state Tripwire can't tell, e.g. the size of a hole whose type isn't known: from any copy, also an older one)
+				const unknownHere = rs.unknowns(e);
+				const needs = Object.keys(unknownHere).some(function(k) { return unknownHere[k]; });
+				if (chain.length === 1 && (newer.length || (needs && sorted.length))) {
+					const res = rs.cascade(e, newer, sorted);
+					copy.hole = Object.assign({}, e.hole || {}, newer.length ? newer[0].hole || {} : {}, res.hole || {});
+					copy.stateFrom = rs.label(newer.length ? newer[0] : sorted[0]);
 					copy.judged = res.judged;
 				}
 				out.push(copy);
@@ -201,14 +204,21 @@ const routeSources = {
 
 	/** One hole's state from several copies: for each state (EOL, critical, too small), the reasons and hole fields of the
 	first of `copies` (freshest first) that can tell it (unknowns); a state none of them can tell stays `base`'s. Reasons
-	that aren't hole state (Tripwire's preserve mass, rolling...) stay base's. -> {judged: {all, avoid}, hole: the fields
+	that aren't hole state (Tripwire's preserve mass, rolling...) stay base's. A state neither base nor `copies` can tell
+	comes from the first of `fallback` that can. -> {judged: {all, avoid}, hole: the fields
 	taken (null: none)} */
-	cascade: function(base, copies) {
+	cascade: function(base, copies, fallback) {
 		const rs = routeSources, STATE = Object.keys(rs.STATE_FIELDS);
 		const take = {};
+		const baseUnknown = rs.unknowns(base);
 		STATE.forEach(function(k) {
 			for (let i = 0; i < (copies || []).length; i++) {
 				if (!rs.unknowns(copies[i])[k]) { take[k] = copies[i]; return; }
+			}
+			// a state base can't tell either: from `fallback` (any copy, freshest first)
+			if (!baseUnknown[k]) { return; }
+			for (let i = 0; i < (fallback || []).length; i++) {
+				if (!rs.unknowns(fallback[i])[k]) { take[k] = fallback[i]; return; }
 			}
 		});
 		const own = (base && base.judged) || { all: [], avoid: [] };
@@ -281,9 +291,11 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 		const rs = routeSources;
 		let graph = { maps: [] };
 		let graphAt = 0;		// when the last answer came (ms)
+		let graphMask = null;	// the mask it is for (Tripwire switches mask without reloading the page)
 		let lastFetch = 0, fetching = false;
 
 		function current() { return rs.settings(typeof options !== "undefined" ? options : null); }
+		function activeMask() { return typeof options !== "undefined" && options && options.masks ? String(options.masks.active || "") : ""; }
 		function redrawChain() { if (typeof chain !== "undefined" && chain && chain.data && chain.data.rawMap) { chain.redraw(); } }
 
 		/** The size class a hole type has, only when the type is known (sizeTags) */
@@ -307,8 +319,11 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 			if (fetching || (!force && (!needed() || Date.now() - lastFetch < rs.REFRESH_MS))) { return; }
 			fetching = true;
 			lastFetch = Date.now();
+			const askedFor = activeMask();
 			$.ajax({ url: "route_graph.php", type: "GET", dataType: "JSON" }).done(function(data) {
 				if (!data || !Array.isArray(data.maps)) { return; }
+				if (askedFor !== activeMask()) { lastFetch = 0; return; }	// (the mask changed meanwhile: ask again)
+				graphMask = askedFor;
 				const changed = !_.isEqual(data.maps, graph.maps), first = !graphAt;
 				graph = data;
 				graphAt = Date.now();
@@ -321,12 +336,16 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 		rs.refresh = refresh;
 
 		/** The maps the mask links (for Settings): [{linkID, name, stale}] */
-		rs.maps = function() { return (graph.maps || []).map(function(m) { return { linkID: m.linkID, name: m.name, stale: !!m.stale, direction: m.direction }; }); };
+		rs.maps = function() { return graphMask !== activeMask() ? [] : (graph.maps || []).map(function(m) { return { linkID: m.linkID, name: m.name, stale: !!m.stale, direction: m.direction }; }); };
 
 		/** Route edges from the Wanderer maps switched on, or [] when this browser's copy is too old */
 		let memo = null;	// edges() per answer, settings and half minute: every route and redraw asks
 		rs.edges = function() {
 			const now = Date.now();
+			if (graphAt && graphMask !== activeMask()) {	// another mask: not its maps; ask for the new mask's
+				graph = { maps: [] }; graphAt = 0; memo = null; lastFetch = 0;
+				setTimeout(function() { refresh(true); }, 0);
+			}
 			if (rs.stale(graphAt, now)) { return []; }
 			const settings = current();
 			const key = graphAt + "|" + JSON.stringify(settings) + "|" + Math.floor(now / 30000);

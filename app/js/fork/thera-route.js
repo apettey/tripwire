@@ -147,7 +147,9 @@ const theraRoute = {
 		(o.connections || []).forEach(function(c) {
 			const a = theraRoute.toID(c && c[0]), b = theraRoute.toID(c && c[1]);
 			if (!a || !b || a === b) { return; }
-			holes.push({ kind: "chain", a: a, b: b, line: c[3], judged: (o.chainJudge && o.chainJudge(c)) || none, updated: (o.chainUpdated && o.chainUpdated(c)) || 0 });
+			const chainEdge = { kind: "chain", a: a, b: b, line: c[3], judged: (o.chainJudge && o.chainJudge(c)) || none, updated: (o.chainUpdated && o.chainUpdated(c)) || 0 };
+			if (o.chainHole) { chainEdge.hole = o.chainHole(c); }	// ({unknownSize}: what Tripwire can't tell of it)
+			holes.push(chainEdge);
 		});
 		(o.links || []).forEach(function(link) {
 			const hub = theraRoute.hubOf(link), other = theraRoute.toID(link.in_system_id);
@@ -648,6 +650,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 			const oneWay = typeof routeHoleFilters !== "undefined" && routeHoleFilters.oneWay();
 			return { now: now, usable: usable, extra: extra, rejected: rejected, filterSettings: filterSettings, oneWay: oneWay,
 				chainJudge: holeFilters ? function(c) { return routeHoleFilters.entryFor(holeFilters, c); } : null,
+				chainHole: holeFilters && typeof holeFilters.holeOf === "function" ? function(c) { return { unknownSize: !holeFilters.holeOf(c).size }; } : null,
 				updated: chainUpdated(lines),
 				judge: typeof routeSources !== "undefined" ? function(hole) { return routeSources.judge(hole, filterSettings, oneWay); } : null };
 		}
@@ -676,7 +679,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 			const hit = cache.filter(function(c) { return c.key === key; })[0];
 			if (hit) { return hit.result; }
 			const result = tr.search({ sources: sources, gateMap: gateMap(), systems: appData.systems, safe: safe || false, ignore: avoid,
-				connections: connections, links: usable, extra: extra, rejected: inp.rejected, chainJudge: chainJudge, chainUpdated: updated, now: now, judge: inp.judge });
+				connections: connections, links: usable, extra: extra, rejected: inp.rejected, chainJudge: chainJudge, chainHole: inp.chainHole, chainUpdated: updated, now: now, judge: inp.judge });
 			cache.unshift({ key: key, result: result });
 			cache.length = Math.min(cache.length, 6);
 			return result;
@@ -692,7 +695,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 			const key = inputsKey(inp, [], "chainStates", null, ctx.connections);
 			let hit = freshCache.filter(function(c) { return c.key === key; })[0];
 			if (!hit) {
-				hit = { key: key, states: tr.chainStates({ connections: ctx.connections, links: inp.usable, extra: inp.extra, rejected: inp.rejected, chainJudge: inp.chainJudge,
+				hit = { key: key, states: tr.chainStates({ connections: ctx.connections, links: inp.usable, extra: inp.extra, rejected: inp.rejected, chainJudge: inp.chainJudge, chainHole: inp.chainHole,
 					chainUpdated: inp.updated, now: inp.now, judge: inp.judge }) };
 				freshCache.unshift(hit);
 				freshCache.length = Math.min(freshCache.length, 4);

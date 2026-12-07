@@ -42,7 +42,8 @@ No tip: the route shows in the Favourites panel and route strip, where the route
   mask (checked by the mask guard), no request value names one; never the map's token, address or slug (a map whose
   name wasn't read yet is "Map <link>"). Push-only maps are included, as #209 asks: everyone on the mask can route
   through (and see the holes of) every map the mask links. A link moved to
-  another map serves nothing until it is read again.
+  another map serves nothing until it is read again. After a mask switch (no page reload) the browser drops the other mask's
+  maps and asks again.
 - Stale data is not used: a map last read over 15 minutes ago (plus 2 minutes, the length of a run) comes without
   holes, live links too (the worker re-reads a live map every 15 minutes); the browser measures a map's age on the
   server's clock (`now` in the answer), so a wrong browser clock doesn't drop or keep maps; EVE-Scout data is not used when this
@@ -50,7 +51,8 @@ No tip: the route shows in the Favourites panel and route strip, where the route
 - Routing (`app/js/fork/thera-route.js`, new `app/js/fork/route-sources.js`): one search over gates, the chain's holes,
   EVE-Scout's and the Wanderer maps'. The same hole on two sources is one edge, the freshest copy's state wins (also
   for routes over the chain alone), except what that copy can't tell (EVE-Scout: mass; a map: no size or life set),
-  which comes from the copy that can; a hole on the mask's chain stays labelled Tripwire. A hole of unknown size or life is used but its leg says so. Equal length
+  which comes from the copy that can (what Tripwire can't tell of a chain hole, such as the size of a hole whose type
+  isn't known, from any copy that can); a hole on the mask's chain stays labelled Tripwire. A hole of unknown size or life is used but its leg says so. Equal length
   prefers the chain's own route; a route that avoids filtered holes beats one that needs them.
 - Destinations: a route through EVE-Scout or a Wanderer map that needs a filtered hole no longer beats a clean chain
   exit, and it judges chain holes with a fresher copy's state too
