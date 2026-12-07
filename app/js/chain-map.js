@@ -22,7 +22,9 @@ var chain = new function() {
 		radial: new ChainMapRendererRadial(this)
 	};
 	
-	this.renderer = renderers[options.chain.renderer];
+	// fork: renderers in fork files (graph, app/js/fork/chain-map-renderer-graph.js) register after this file has run
+	this.registerRenderer = function(name, renderer) { renderers[name] = renderer; };
+	this.renderer = renderers[options.chain.renderer] || renderers.radial;
 	this.renderer.switchTo();
 	
 	this.useRenderer = function(name) {

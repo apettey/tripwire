@@ -1,0 +1,64 @@
+/* Fork: "Graph (loops as rings)" chain map renderer (app/js/fork/chain-map-renderer-graph.js) */
+
+/* The other names of the holes into a system ("also AAABCA"), under its own */
+#chainMap .node .nodeAlso, #map-key-map .node .nodeAlso, #temp-div-node-width .node .nodeAlso {
+	margin: 0;
+	font-size: 85%;
+	font-weight: normal;
+	font-style: italic;
+	color: #8fb8d8;
+	white-space: nowrap;
+}
+
+/* Loop chip: "Loop · N holes" near the middle of the ring (border colour = the ring's tint, set inline) */
+.graph-loop-chip {
+	position: absolute;
+	transform: translate(-50%, -50%);
+	padding: 0 6px;
+	border: 1px solid #4c8fb0;
+	border-radius: 8px;
+	background: rgba(8, 14, 22, 0.85);
+	color: #cfe3f2;
+	font-size: 10px;
+	line-height: 15px;
+	white-space: nowrap;
+	cursor: default;
+}
+
+/* The lit way home (hover a system on a loop): the canvas reads colour and width from here, so it can be themed */
+.temp.graph-home-path, .temp.connection.graph-home-path { border-top-color: #4cc3ff; border-color: #4cc3ff; border-width: 4px; color: #4cc3ff; }
+
+#chainMap .graph-map .graph-home-node > div.node {
+	box-shadow: 0 0 0 2px #4cc3ff, 0 0 10px rgba(76, 195, 255, 0.6);
+}
+
+/* Map key sample: a tinted ring with its chip */
+.graph-legend-ring {
+	display: inline-block;
+	position: relative;
+	width: 110px;
+	height: 34px;
+	border: 1px dashed hsla(200, 80%, 60%, 0.4);
+	border-radius: 17px;
+	background: hsla(200, 80%, 60%, 0.11);
+}
+.graph-legend-ring .graph-legend-chip { left: 50%; top: 50%; border-color: hsla(200, 80%, 60%, 0.85); }
+
+/* A node with the extra line grows to fit it; the staging area is where nodes are measured before they are placed */
+#chainMap div.node.graph-also { height: auto; min-height: 30px; }
+#chainMap .graph-staging { position: absolute; left: 0; top: 0; visibility: hidden; }
+
+/* Hovering a system on a loop: its ways home, shortest first, above it */
+#chainMap .graph-ways {
+	position: absolute;
+	transform: translate(-50%, -100%);
+	z-index: 20;
+	padding: 2px 7px;
+	border: 1px solid #4cc3ff;
+	border-radius: 4px;
+	background: rgba(4, 14, 24, 0.95);
+	color: #d8f1ff;
+	font-size: 11px;
+	white-space: nowrap;
+	pointer-events: none;
+}

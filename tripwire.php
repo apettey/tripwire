@@ -663,6 +663,7 @@ require_once(__DIR__ . '/csrf.inc.php'); // fork
 								<option value="orgChartTop">New Org Chart (System at top)</option>
 								<option value="orgChartSide">New Org Chart (System at left)</option>
 								<option value="radial">Radial (System in middle)</option>
+								<option value="graph">Graph (loops as rings)</option>
 								<option value="orgChart">Old legacy org chart</option>
 							</select>
 						</td>
