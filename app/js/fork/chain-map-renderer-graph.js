@@ -49,7 +49,9 @@ const chainGraph = {
 	/** A hole's two signatures as a row shows it. near: the one in the parent's system (the fork's hole naming puts the
 	name of the hole into a system on the signature in the system before it, so near.name is what the node shows); far:
 	the one in the row's own system. sides (optional, from tripwire.client): [{ systemID, id, name }] of both signatures,
-	for the far side. @return { near: { id, name }, far: { id, name }, type: what the row's type line shows (e.g. K162) } */
+	for the far side (with signatureID and type when known, for Settings > Chain Map's node reference).
+	@return { near: { id, name, signatureID, type }, far: { id, name, signatureID, type }, type: what the row's type line
+	shows (e.g. K162) } */
 	sidesOf: function(row, markup, parentSystemID, sides) {
 		const path = row && Array.isArray(row.pathHome) ? row.pathHome : null;
 		const child = path && path.length ? path[path.length - 1] : null;
@@ -57,14 +59,19 @@ const chainGraph = {
 		const fromRow = !!(child && !child.path && child.systemID == own);
 		const attr = /data-inSigid=['"]([^'"]*)['"]/i.exec(String(markup || ""));
 		const type = chainGraph.nameOf(markup);
-		const near = { id: fromRow && child.sigIndex !== undefined ? child.sigIndex : (attr ? attr[1] : null), name: fromRow ? String(child.name || "").trim() : "" };
-		const far = { id: null, name: "" };
+		const near = { id: fromRow && child.sigIndex !== undefined ? child.sigIndex : (attr ? attr[1] : null), name: fromRow ? String(child.name || "").trim() : "",
+			signatureID: fromRow && child.signatureID ? child.signatureID : null, type: fromRow && child.type ? child.type : null };
+		const far = { id: null, name: "", signatureID: null, type: null };
 		const base = function(s) { return String(s === undefined || s === null ? "" : s).split("|")[0]; };
 		(sides || []).forEach(function(s) {
 			if (!s) { return; }
 			const name = String(s.name || "").trim(), id = s.id === undefined ? null : s.id;
-			if (base(s.systemID) === base(own)) { far.name = name; far.id = id; }
-			else if (base(s.systemID) === base(parentSystemID)) { near.name = name; if (id !== null) { near.id = id; } }
+			const side = base(s.systemID) === base(own) ? far : base(s.systemID) === base(parentSystemID) ? near : null;
+			if (!side) { return; }
+			side.name = name;
+			if (id !== null || side === far) { side.id = id; }
+			if (s.signatureID) { side.signatureID = s.signatureID; }
+			if (s.type) { side.type = s.type; }
 		});
 		return { near: near, far: far, type: type };
 	},
@@ -154,8 +161,9 @@ const chainGraph = {
 
 	/** Which systems are shown, the tree they hang in, the connected parts (each drawn as its own map), the loops and the
 	ways home.
-	Shown: what is reachable from the home system(s) over the holes, without going on past a collapsed system; a hole
-	leaving a collapsed system is not drawn (the holes into it are).
+	Shown: what is reachable from the home system(s) over the holes, without going on past a collapsed system (a collapsed
+	system itself is always shown, whichever way the hole into it is named); a hole leaving a collapsed system is not
+	drawn, except the one it hangs from.
 	Tree: each system hangs from the system before it by the hole names (breadth first from home, following each hole
 	the way it is named), so a system reached by two named holes ("DEA" and "AAABCA") is the one with the "also" name.
 	A system reached only against a hole's name hangs from the first shown system it has a hole to.
@@ -177,11 +185,9 @@ const chainGraph = {
 		});
 		graph.edges.forEach(function(e) { incident[e.from].push(e); incident[e.to].push(e); });
 		const other = function(e, n) { return byId[String(e.from) === String(n.id) ? e.to : e.from]; };
-		// From a shown system over a hole: not on past a collapsed system, nor into one over a hole leaving it
+		// From a shown system over a hole (either way): a collapsed system is entered like any other, only not gone past
 		const step = function(u, e) {
-			if (u.collapsed) { return null; }
-			const v = other(e, u);
-			return v.collapsed && String(e.from) === String(v.id) ? null : v;
+			return u.collapsed ? null : other(e, u);
 		};
 		const reached = [];
 		const reach = function(v, u, e) {
@@ -217,7 +223,26 @@ const chainGraph = {
 		}
 		const visible = graph.nodes.filter(function(n) { return !n.hidden; });
 		visible.forEach(function(n) { n.kids.sort(function(a, b) { return a.index - b.index; }); });
-		const edges = graph.edges.filter(function(e) { return !byId[e.from].hidden && !byId[e.to].hidden && !byId[e.from].collapsed; });
+		// Chain modifiers (EOL, critical ... on every hole beyond one, as chain.nodes() marks them "<m>-chain"), along the
+		// tree drawn here rather than the rows' own paths. reached has every system after the one it hangs from.
+		reached.forEach(function(n) {
+			n.chainMods = [];
+			if (!n.homeEdge) { return; }
+			const own = chainGraph.ownMods(n.homeEdge);
+			n.chainMods = own.concat(n.homeParent.chainMods.filter(function(m) { return own.indexOf(m) < 0; }));
+		});
+		// A hole leaving a collapsed system is not drawn, unless it is the one the system hangs from
+		const edges = graph.edges.filter(function(e) {
+			return !byId[e.from].hidden && !byId[e.to].hidden && (!byId[e.from].collapsed || byId[e.from].homeEdge === e);
+		});
+		edges.forEach(function(e) {
+			const own = chainGraph.ownMods(e);
+			const tail = byId[e.to].homeEdge === e ? byId[e.to] : byId[e.from].homeEdge === e ? byId[e.from] : null;
+			// a hole closing a loop: beyond the end nearer home (the one it is reached from going out)
+			const near = byId[e.from].depth <= byId[e.to].depth ? byId[e.from] : byId[e.to];
+			const chainMods = tail ? tail.chainMods : own.concat(near.chainMods.filter(function(m) { return own.indexOf(m) < 0; }));
+			e.mods = own.concat(chainMods.map(function(m) { return m + "-chain"; }));
+		});
 
 		// Connected parts, in order of their first home
 		const up = {};
@@ -631,6 +656,84 @@ const chainGraph = {
 		return tag + markup.substring(end);
 	},
 
+	/** A hole's own connection modifiers (its line's, without the "-chain" ones it inherited along its row's path) */
+	ownMods: function(e) {
+		return ((e.line && e.line[2]) || []).filter(function(m) { return !/-chain$/.test(m); });
+	},
+
+	/** The signature of a hole that sits in the system of node nodeId (one of its ends): the near side is in the system of
+	the row's parent (edge.from, or edge.to once the hole is turned round), the far side in the other */
+	sigIn: function(e, nodeId) {
+		const h = e.hole;
+		if (!h) { return e.sig || null; }
+		const rowParent = e.reversed ? e.to : e.from;
+		return String(nodeId) === String(rowParent) ? h.near : h.far;
+	},
+
+	/** What a node shows for the hole it hangs from, as chain.nodes() does it (chain-map.js) with Settings > Chain Map's
+	node reference (type or id) and name location: { type: the type line's inner HTML (with the signature link), system:
+	the text for the system line (null: leave it) }. sig: the signature in the parent's system (sigIn); name: the hole's
+	name (default: that signature's; a hole named on the other side only goes by that name) */
+	holeLabel: function(sig, chainOpts, systemName, name) {
+		const o = chainOpts || {};
+		sig = sig || {};
+		name = String((name === undefined || name === null ? sig.name : name) || "").trim();
+		const sigText = o["node-reference"] === "id" ? (sig.signatureID ? String(sig.signatureID).substring(0, 3) : "???") : (sig.type || "(?)");
+		const where = o.sigNameLocation || "name";
+		const text = name && where === "ref" ? name : name && where === "ref_prefix" ? name + " - " + sigText : sigText;
+		const system = where === "name" ? (name || systemName || null) :
+			where === "name_prefix" ? (name ? name + (systemName ? " - " + systemName : "") : systemName || null) : (systemName || null);
+		return { type: chainGraph.sigLink(sig.id, text), system: system === null ? null : chainGraph.escape(system) };
+	},
+
+	/** markup with the system line's text replaced (inside its link to the system, when it has one) */
+	withSystemText: function(markup, text) {
+		if (text === null || text === undefined) { return markup; }
+		const inner = chainGraph.lineOf(markup, "nodeSystem");
+		if (inner === null) { return markup; }
+		const link = /^(\s*<a [^>]*>)[\s\S]*?(<\/a>\s*)$/.exec(inner);
+		return chainGraph.withLine(markup, "nodeSystem", link ? link[1] + text + link[2] : text);
+	},
+
+	/** The system name a node's markup links to (chain-map.js makeSystemNode: <a href='.?system=NAME'>), "" if none */
+	systemNameOf: function(markup) {
+		const m = /<h4 class=['"]nodeSystem['"]>\s*<a href=['"]\.\?system=([^'"]*)['"]/.exec(String(markup || ""));
+		return m ? chainGraph.decode(m[1]) : "";
+	},
+
+	/** markup whose node div's "-chain" classes are these chain modifiers */
+	withChainClasses: function(markup, chainMods) {
+		if (!chainMods) { return markup; }
+		return String(markup).replace(/(class=(['"]))(node\b[^'"]*)\2/, function(all, open, q, list) {
+			const classes = list.split(/\s+/).filter(function(c) { return !!c; });
+			const kept = classes.filter(function(c) { return !/-chain$/.test(c); });
+			const had = classes.filter(function(c) { return /-chain$/.test(c); }).sort().join(" ");
+			if (had === chainMods.map(function(m) { return m + "-chain"; }).sort().join(" ")) { return all; }
+			return open + kept.concat(chainMods.map(function(m) { return m + "-chain"; })).join(" ") + q;
+		});
+	},
+
+	/** The "also NAME, NAME" line: each hole as its own element carrying its ids (data-sigid, data-inSigid = its
+	signature on the far end from n) and its signature link. "" for none */
+	alsoLine: function(n, edges) {
+		if (!edges || !edges.length) { return ""; }
+		return "<h4 class='nodeAlso'>also " + edges.map(function(a) {
+			const otherEnd = String(a.to) === String(n.id) ? a.from : a.to;
+			const sig = chainGraph.sigIn(a, otherEnd) || {};
+			return "<span class='nodeAlsoHole'" + chainGraph.attr("data-sigid", a.holeId) + chainGraph.attr("data-inSigid", sig.id) + ">"
+				+ chainGraph.sigLink(sig.id, a.name) + "</span>";
+		}).join(", ") + "</h4>";
+	},
+
+	/** markup with an "also" line after its type line (the node grows to fit it: graph-also) */
+	withAlso: function(markup, line) {
+		if (!line) { return markup; }
+		const at = markup.search(/<h4 class=['"]nodeType['"]>/);
+		const end = at >= 0 ? markup.indexOf("</h4>", at) : -1;
+		if (end < 0) { return markup; }
+		return (markup.substring(0, end + 5) + line + markup.substring(end + 5)).replace(/class=(['"])node\b/, "class=$1node graph-also");
+	},
+
 	/** A hole name that opens its signature (as the node's type line does), or the plain name */
 	sigLink: function(sigId, name) {
 		const text = chainGraph.escape(name || "?");
@@ -638,38 +741,31 @@ const chainGraph = {
 	},
 
 	/** The markup a system is drawn with (after analyse): the name, link and ids of the hole it hangs from in the tree
-	(from the row of that hole when it is a loop row, so the user's Settings > Chain Map name format is kept), then each
-	other hole into it as an "also NAME" element carrying that hole's ids (data-sigid, data-inSigid) and its signature link,
-	so the chain menu (Mass, Ping, Preserve mass, Rolling) and the Signature dialog work on the hole that closes a loop */
-	nodeMarkup: function(n) {
+	(from the row of that hole when it is a loop row, so the user's Settings > Chain Map name format is kept; built the
+	same way when the hole is followed against its row), its "-chain" classes along the tree, then each other hole into
+	it as an "also NAME" element carrying that hole's ids (data-sigid, data-inSigid) and its signature link, so the chain
+	menu (Mass, Ping, Preserve mass, Rolling) and the Signature dialog work on the hole that closes a loop.
+	data-inSigid is always the hole's signature in the parent's system (the return signature check reads it so).
+	@param chainOpts options.chain (default: the user's, if loaded) */
+	nodeMarkup: function(n, chainOpts) {
+		if (chainOpts === undefined) { chainOpts = typeof options !== "undefined" && options && options.chain ? options.chain : {}; }
 		let markup = n.markup;
 		const e = n.homeEdge;
 		if (e && (e.markup !== n.markup || e.reversed || String(e.to) !== String(n.id))) {
-			if (!e.reversed && String(e.to) === String(n.id)) {
+			const fromRow = !e.reversed && String(e.to) === String(n.id);
+			const sig = fromRow ? e.hole && e.hole.near : chainGraph.sigIn(e, n.homeParent.id);
+			if (fromRow) {
 				markup = chainGraph.withLine(markup, "nodeType", chainGraph.lineOf(e.markup, "nodeType"));
 				markup = chainGraph.withLine(markup, "nodeSystem", chainGraph.lineOf(e.markup, "nodeSystem"));
 			} else {
-				markup = chainGraph.withLine(markup, "nodeType", chainGraph.sigLink(e.sig && e.sig.id, e.name));
+				const label = chainGraph.holeLabel(sig, chainOpts, chainGraph.systemNameOf(markup), e.named ? e.name : "");
+				markup = chainGraph.withLine(markup, "nodeType", label.type);
+				markup = chainGraph.withSystemText(markup, label.system);
 			}
-			markup = chainGraph.withIds(markup, e.holeId, e.sig && e.sig.id);
+			markup = chainGraph.withIds(markup, e.holeId, sig ? sig.id : null);
 		}
-		if (!n.alsoEdges || !n.alsoEdges.length) { return markup; }
-		const line = "<h4 class='nodeAlso'>also " + n.alsoEdges.map(function(a) {
-			return "<span class='nodeAlsoHole'" + chainGraph.attr("data-sigid", a.holeId) + chainGraph.attr("data-inSigid", a.sig && a.sig.id) + ">"
-				+ chainGraph.sigLink(a.sig && a.sig.id, a.name) + "</span>";
-		}).join(", ") + "</h4>";
-		const at = markup.search(/<h4 class=['"]nodeType['"]>/);
-		const end = at >= 0 ? markup.indexOf("</h4>", at) : -1;
-		if (end < 0) { return markup; }
-		// graph-also: the node grows to fit the extra line (nodes are a fixed height otherwise)
-		return (markup.substring(0, end + 5) + line + markup.substring(end + 5)).replace(/class=(['"])node\b/, "class=$1node graph-also");
-	},
-
-	/** Whether chain.nodes() output has a loop (a system on the map twice): the rows the other layouts draw as round nodes */
-	hasLoop: function(map) {
-		return ((map && map.rows) || []).some(function(row) {
-			return row && row.c && row.c[0] && chainGraph.classesOf(row.c[0].f).indexOf("loop") >= 0;
-		});
+		if (n.chainMods && e) { markup = chainGraph.withChainClasses(markup, n.chainMods); }
+		return chainGraph.withAlso(markup, chainGraph.alsoLine(n, n.alsoEdges));
 	}
 };
 
@@ -821,7 +917,8 @@ var ChainMapRendererGraph = function(owner) {
 			// rolling markers find them through drawConnection, loop holes included
 			comp.connections = comp.edges.map(function(e) {
 				const child = graph.byId[e.to], parent = graph.byId[e.from];
-				return { id: e.id, graphEdge: e, connection: e.line, styles: ["connection"].concat(e.line[2] || []),
+				const mods = e.mods || (e.line && e.line[2]) || [];	// chain modifiers along the drawn tree
+				return { id: e.id, graphEdge: e, connection: [e.line[0], e.line[1], mods, e.line[3]], styles: ["connection"].concat(mods),
 					position: child.pos, parent: parent, domNode: child.domNode, requestedSize: child.size, systemID: child.systemID };
 			});
 			const drawAll = function(stroke) {
@@ -870,9 +967,12 @@ var ChainMapRendererGraph = function(owner) {
 			}
 		}
 		_this.scrollKey = key;
-		if (graph.components.some(function(c) { return c.cycles.length; }) && typeof forkUsage !== "undefined" && !_this.trackedUse) {
-			_this.trackedUse = true;
-			forkUsage.track("graphLayout", "drawn");
+		if (graph.components.some(function(c) { return c.cycles.length; })) {
+			loopRings.drawnLoop();
+			if (typeof forkUsage !== "undefined" && !_this.trackedUse) {
+				_this.trackedUse = true;
+				forkUsage.track("graphLayout", "drawn");
+			}
 		}
 	}
 };

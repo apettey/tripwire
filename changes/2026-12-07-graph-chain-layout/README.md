@@ -40,10 +40,19 @@ S between layers (bends halfway, where the tree's own lines bend at their ends) 
 turned sideways; a loop hole beside a tree hole between the same two systems is pushed aside. The legacy org chart
 (Google's HTML table) keeps its layout and its rows (it collapses by row index): the round copy is made invisible (its
 cell stays, so the gap stays) with its connector line, and the loop hole, rings, chips and hover are drawn on a canvas
-over the chart from the node divs' places, redrawn after each draw, collapse and window resize. Limits there: the loop
-hole has no size tag / preserve-mass / rolling marker (those sit in table cells), lines on the canvas are straight
-between node centres for the lit way home, systems under a round copy (only gate routes) stay under its empty cell,
-and Google's own collapse is used (not the reachability rule below).
+over the chart from the node divs' places, redrawn after each draw, collapse and window resize. Limits there:
+- each system stays where chain.nodes() first found it, under that row's hole and showing that hole (it may be the
+  unnamed side, e.g. "K162" under DEA's system, rather than the named AAABC); the loop rows' holes become its "also"
+  names, so every node's name and ids belong to the connector Google draws above it;
+- the hidden round copy's cell stays, so a gap stays where it was; systems under a round copy (only gate routes) stay
+  under its empty cell;
+- the loop hole has no size tag / preserve-mass / rolling marker (those sit in table cells); right-click its "also"
+  name for Mass, Ping and Rolling;
+- lines on the canvas (loop hole, lit way home) are straight between node centres;
+- Google's own collapse is used (not the reachability rule below).
+
+In every tree layout, a loop row joining the chains of two home systems in one tab stays a round copy as before (each
+home is its own map there); the Graph layout draws such chains as one map.
 
 ## The Graph layout (first version)
 
@@ -104,6 +113,12 @@ It names the catalog feature `loopRings` (use: `hover`), added with the PR's Wha
   `-radial.js` and `-orgchart-side.js`; each layout's `drawConnection` draws a `loopCurve` connection first.
 - `app/js/chain-map-renderer-orgchart.js`: the legacy org chart hooks (`forOrgChart`, `paintOrgChart`).
 - `app/css/fork/loop-rings.css` (new): the legacy org chart layer.
+- Review round 2: a collapsed system reached over a hole named only on its own side stays shown (so it can be
+  expanded); a node's `data-inSigid` is always the hole's signature in the parent system (the return signature check
+  reads it so); a node hung from a hole against its row follows Settings > Chain Map's node reference and name location;
+  chain modifiers (`eol-chain` etc.) follow the drawn tree; the legacy org chart keeps each row's own hole; hover
+  handlers no longer pile up on the legacy chart and its resize repaint waits 150 ms; the setting can be a mask default
+  (Mask Admin); the tip fires whenever a ring is drawn, a loop through home included.
 
 - `app/js/fork/chain-map-renderer-graph.js` (new): `chainGraph`, the pure logic (tested in
   `app/js-test/fork/chain-map-renderer-graph.test.js`), and `ChainMapRendererGraph`, the renderer.

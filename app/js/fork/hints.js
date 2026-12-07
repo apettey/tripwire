@@ -46,7 +46,7 @@ const forkHints = {
 	//   history.recorded {action: add | remove | update | ...: a signature or map edit went on the undo history} (undo-history.js);
 	//   alert.shown {type: an alert source raised an in-app pop-up while Tripwire is on screen} (desktop-notify.js);
 	//   rolling.marked {wormholeID: this user marked a hole as rolling} (rolling.js);
-	//   chain.loop {}: a chain with a loop was drawn by a layout that shows it as a round copy (chain-map-renderer-graph.js)
+	//   chain.loop {}: a chain map with a loop shaded as a ring was drawn, in any layout (loop-rings.js)
 	EVENTS: ["session.start", "idle", "jump.done", "paste.sigs", "paste.dscan", "kill.chain", "system.viewed", "panel.open",
 		"dialog.open", "dialog.close", "maskAdmin.open", "mouse.action", "chain.exit", "tracking.otherJump", "history.recorded", "alert.shown",
 		"rolling.marked", "chain.loop"],

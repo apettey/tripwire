@@ -22,13 +22,18 @@ const loopRings = {
 		return !!(opts && opts.chain && opts.chain.renderer === "graph") || loopRings.enabled(opts);
 	},
 
-	/** A hole's two signatures (tripwire.client): which system each is in, its id and name (chainGraph.sidesOf) */
+	/** A hole's two signatures (tripwire.client): which system each is in, its id, name, signature ID and type (the
+	hole's type on the side chain.nodes() gives it, K162 on the other) (chainGraph.sidesOf) */
 	holeSides: function(holeId) {
 		const client = typeof tripwire !== "undefined" && tripwire.client;
 		const wormhole = client && client.wormholes && client.wormholes[holeId];
 		if (!wormhole || !client.signatures) { return []; }
+		const typed = wormhole.parent == "secondary" ? wormhole.secondaryID : wormhole.initialID;
 		return [client.signatures[wormhole.initialID], client.signatures[wormhole.secondaryID]].filter(function(sig) { return !!sig; })
-			.map(function(sig) { return { systemID: sig.systemID, id: sig.id, name: sig.name || "" }; });
+			.map(function(sig) {
+				return { systemID: sig.systemID, id: sig.id, name: sig.name || "", signatureID: sig.signatureID || null,
+					type: sig.id == typed ? wormhole.type : "K162" };
+			});
 	},
 
 	/** Offsets of the holes that close loops: 0 when no other hole joins the same two systems, else away from the tree
@@ -55,29 +60,49 @@ const loopRings = {
 	layoutId(node) }: rows hold each shown system once, parents before children, re-parented to the tree of hole names;
 	a row's id is the row id of the hole it hangs from (so size tags, preserve mass and rolling find that hole), its markup
 	is chainGraph.nodeMarkup (name and ids of that hole, "also" elements for the others). extras are the holes that close
-	loops, from the child end (the system the hole leads into) to the parent end. */
+	loops, from the child end (the system the hole leads into) to the parent end. A loop row joining the chains of two
+	home systems is kept as its round copy (each home is its own map here, and a hole can't be drawn across maps). Lines
+	carry the chain modifiers along the drawn tree (edge.mods). */
 	forLayout: function(map, lines, collapsed, opts, holeSides) {
 		if (!loopRings.enabled(opts) || !map || !Array.isArray(map.rows)) { return null; }
 		const graph = chainGraph.analyse(chainGraph.build(map, lines, holeSides || loopRings.holeSides), collapsed || []);
 		const layoutId = function(n) { return n.homeEdge ? n.homeEdge.id : n.id; };
+		const modsOf = function(e) { return e.mods || (e.line && e.line[2]) || []; };
+		const rootOf = function(n) { while (n.homeParent) { n = n.homeParent; } return n; };
+		const isTree = function(e) { return graph.byId[e.to].homeEdge === e || graph.byId[e.from].homeEdge === e; };
+		// Loop rows between two homes' chains: round copies, as with rings off (not an "also" on the merged node)
+		const across = graph.visibleEdges.filter(function(e) {
+			return e.kind === "extra" && !isTree(e) && rootOf(graph.byId[e.from]) !== rootOf(graph.byId[e.to]);
+		});
+		across.forEach(function(e) {
+			const n = graph.byId[e.to];
+			n.alsoEdges = n.alsoEdges.filter(function(a) { return a !== e; });
+			n.alsoNames = n.alsoEdges.map(function(a) { return a.name; }).filter(function(name, i, all) { return name && all.indexOf(name) === i; });
+		});
 		const rows = [], out = [];
 		graph.visible.slice().sort(function(a, b) { return a.depth - b.depth || a.index - b.index; }).forEach(function(n) {
 			const id = layoutId(n);
 			rows.push({ c: [{ v: id, f: chainGraph.nodeMarkup(n), systemID: n.systemID }, { v: n.homeParent ? layoutId(n.homeParent) : null }] });
-			if (n.homeEdge) { out.push([id, layoutId(n.homeParent), (n.homeEdge.line && n.homeEdge.line[2]) || [], n.homeEdge.holeId]); }
+			if (n.homeEdge) { out.push([id, layoutId(n.homeParent), modsOf(n.homeEdge), n.homeEdge.holeId]); }
+		});
+		across.forEach(function(e) {
+			const rowParent = graph.byId[e.reversed ? e.to : e.from];
+			rows.push({ c: [{ v: e.id, f: e.markup, systemID: graph.byId[e.to].systemID }, { v: layoutId(rowParent) }] });
+			out.push([e.id, layoutId(rowParent), modsOf(e), e.holeId]);
 		});
 		const offsets = loopRings.offsets(graph);
-		const extras = graph.visibleEdges.filter(function(e) { return graph.byId[e.to].homeEdge !== e && graph.byId[e.from].homeEdge !== e; })
+		const extras = graph.visibleEdges.filter(function(e) { return !isTree(e) && across.indexOf(e) < 0; })
 			.map(function(e) {
 				const child = graph.byId[e.to], parent = graph.byId[e.from];
 				return { edge: e, id: e.id, child: layoutId(child), parent: layoutId(parent),
-					line: [e.id, layoutId(parent), (e.line && e.line[2]) || [], e.holeId], offset: offsets.get(e) || 0 };
+					line: [e.id, layoutId(parent), modsOf(e), e.holeId], offset: offsets.get(e) || 0 };
 			});
 		return { graph: graph, map: { rows: rows }, lines: out, extras: extras, layoutId: layoutId };
 	},
 
-	/** The legacy Google org chart keeps chain.nodes' rows (it collapses by row index): each system's first row gets
-	chainGraph.nodeMarkup, the loop rows stay (hidden after the draw, see paintOrgChart). null when rings are off.
+	/** The legacy Google org chart keeps chain.nodes' rows and draws each under its row parent (it collapses by row
+	index): so each system's first row keeps its own hole (name, ids, line) and gets "also" elements for the loop rows'
+	holes into that system; the loop rows stay (hidden after the draw, see paintOrgChart). null when rings are off.
 	@return { graph, map (rows with new markup), hiddenIds: the loop rows' ids } */
 	forOrgChart: function(map, lines, opts, holeSides) {
 		if (!loopRings.enabled(opts) || !map || !Array.isArray(map.rows)) { return null; }
@@ -85,8 +110,10 @@ const loopRings = {
 		const rows = map.rows.map(function(row) {
 			const n = row && row.c && row.c[0] ? graph.byId[row.c[0].v] : null;
 			if (!n) { return row; }
+			const also = graph.extras.filter(function(e) { return String(e.to) === String(n.id); });
+			if (!also.length) { return row; }
 			const copy = Object.assign({}, row);
-			copy.c = [Object.assign({}, row.c[0], { f: chainGraph.nodeMarkup(n) })].concat(row.c.slice(1));
+			copy.c = [Object.assign({}, row.c[0], { f: chainGraph.withAlso(n.markup, chainGraph.alsoLine(n, also)) })].concat(row.c.slice(1));
 			return copy;
 		});
 		return { graph: graph, map: Object.assign({}, map, { rows: rows }), hiddenIds: graph.extras.map(function(e) { return e.id; }) };
@@ -248,7 +275,7 @@ const loopRings = {
 			const l = view.layoutOf(n);
 			if (!l || !l.domNode) { return; }
 			l.domNode.classList.add("graph-on-loop");
-			$(l.domNode).on("mouseenter.loopRings", function() { loopRings.light(view, n); })
+			$(l.domNode).off(".loopRings").on("mouseenter.loopRings", function() { loopRings.light(view, n); })
 				.on("mouseleave.loopRings", function() { loopRings.light(view, null); });
 		});
 	},
@@ -306,6 +333,7 @@ const loopRings = {
 			loopMap.drawn.forEach(function(d) { boxes.push(loopRings.tagBox(loopRings.trace(renderer, d.node))); });
 			loopRings.addChips(inner, loopMap.cycles, boxes, canvas.nextSibling);
 			if (!loopMap.cycles.length) { return; }
+			loopRings.drawnLoop();
 			const view = { renderer: renderer, graph: loopMap.graph, drawn: loopMap.drawn, layoutOf: loopMap.layoutOf,
 				overlay: loopRings.overlayFor(canvas), fp: fp, nodes: nodes };
 			loopRings.hoverAll(view);
@@ -330,6 +358,11 @@ const loopRings = {
 	drawLoopConnection: function(ctx, node) {
 		const c = node.loopCurve;
 		ctx.bezierCurveTo(c.c1.x, c.c1.y, c.c2.x, c.c2.y, node.parent.position.x, node.parent.position.y);
+	},
+
+	/** A map with a loop ring was drawn: the tip's trigger (chain.loop) */
+	drawnLoop: function() {
+		try { if (typeof forkHints !== "undefined") { forkHints.emit("chain.loop", {}); } } catch (e) { /* tips are optional */ }
 	},
 
 	// ---- Legacy Google org chart (chain-map-renderer-orgchart.js), best effort ----
@@ -419,6 +452,7 @@ const loopRings = {
 			});
 			loopRings.addChips(host, cycles, boxes, null);
 			if (!cycles.length) { return; }
+			loopRings.drawnLoop();
 			const overlay = document.createElement("canvas");
 			overlay.className = "loop-rings-canvas";
 			overlay.width = canvas.width; overlay.height = canvas.height;
@@ -436,7 +470,7 @@ if (typeof $ === "function" && typeof document !== "undefined") {
 	$(function() {
 		if (typeof forkSettings !== "undefined") {
 			forkSettings.register({
-				section: "chain", order: 100, id: "loopRings-enabled", type: "checkbox", key: loopRings.OPTION,
+				section: "chain", order: 100, id: "loopRings-enabled", type: "checkbox", key: "loopRings",
 				label: "Loops:", text: "Draw loops as rings",
 				hint: "Each system once: a hole back to a system already on the chain is drawn to it and the loop is shaded. Off: a round copy of the system. The Graph layout always draws rings.",
 				keywords: "loop ring round copy also",
@@ -483,22 +517,14 @@ if (typeof $ === "function" && typeof document !== "undefined") {
 				priority: 45, maxShows: 2, cooldownHours: 72
 			});
 		}
-		if (typeof chain !== "undefined" && chain && typeof chain.draw === "function" && !chain.draw.loopRingsWrapped) {
-			const draw = chain.draw;
-			chain.draw = function(data) {
-				const result = draw.apply(this, arguments);
-				try {
-					if (data && data.map && loopRings.shown(options) && chainGraph.hasLoop(chain.data.map) && typeof forkHints !== "undefined") {
-						forkHints.emit("chain.loop", {});
-					}
-				} catch (e) { /* tips are optional */ }
-				return result;
-			};
-			chain.draw.loopRingsWrapped = true;
-		}
+		// The legacy org chart's overlay follows the chart when the window is resized (once it has settled)
+		let resizeTimer = null;
 		$(window).on("resize.loopRings", function() {
-			const r = typeof chain !== "undefined" && chain && chain.renderer;
-			if (r && r.loopRingsOrgChart) { loopRings.paintOrgChart(r.loopRingsOrgChart); }
+			clearTimeout(resizeTimer);
+			resizeTimer = setTimeout(function() {
+				const r = typeof chain !== "undefined" && chain && chain.renderer;
+				if (r && r.loopRingsOrgChart) { loopRings.paintOrgChart(r.loopRingsOrgChart); }
+			}, 150);
 		});
 	});
 }

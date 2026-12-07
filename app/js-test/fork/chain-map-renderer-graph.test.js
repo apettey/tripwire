@@ -60,11 +60,11 @@ describe('Graph chain layout', () => {
 		it('the two sides of a hole: the name in the parent system, the one in the row\'s own system, the type', () => {
 			const r = row(4, 2, '31000014', 'AAABC');
 			assert.deepStrictEqual(chainGraph.sidesOf(r, r.c[0].f, '31000013'),
-				{ near: { id: 3004, name: 'AAABC' }, far: { id: null, name: '' }, type: 'AAABC' });
+				{ near: { id: 3004, name: 'AAABC', signatureID: null, type: null }, far: { id: null, name: '', signatureID: null, type: null }, type: 'AAABC' });
 			const k = row(9, 7, '31000014', '~K162');
 			const sides = [{ systemID: '31000099', id: 3009, name: '' }, { systemID: '31000014', id: 5009, name: 'AAABCA' }];
 			assert.deepStrictEqual(chainGraph.sidesOf(k, k.c[0].f, '31000099', sides),
-				{ near: { id: 3009, name: '' }, far: { id: 5009, name: 'AAABCA' }, type: 'K162' });
+				{ near: { id: 3009, name: '', signatureID: null, type: null }, far: { id: 5009, name: 'AAABCA', signatureID: null, type: null }, type: 'K162' });
 			assert.strictEqual(chainGraph.sidesOf(k, k.c[0].f, '31000099', [{ systemID: 31000099, id: 3009, name: 'X' }]).near.name, 'X', 'ids as numbers');
 		});
 		it('a hole points the way it is named', () => {
@@ -129,7 +129,33 @@ describe('Graph chain layout', () => {
 			assert.strictEqual(g.byId[3].name, 'AB', 'named in 31000011 (towards A\'s system), but its only hole: shown by that name');
 			assert.strictEqual(g.byId[3].homeParent.id, 2, 'still shown: hangs from the system it has a hole to');
 			assert.deepStrictEqual(g.byId[2].alsoNames, [], 'its tree hole');
-			assert.ok(chainGraph.nodeMarkup(g.byId[3]).indexOf(">AB</a></h4>") > 0, 'the node shows the hole name with its signature link');
+			assert.ok(chainGraph.nodeMarkup(g.byId[3], { sigNameLocation: 'ref' }).indexOf(">AB</a></h4>") > 0, 'the node shows the hole name with its signature link');
+		});
+		it('the node\'s data-inSigid is the hole\'s signature in the parent system, whichever way the hole is named', () => {
+			// H -> C named only in C ("HOME"): C hangs from H against the name; its return signature is the one in C
+			const c = chainOf([[1, null, '31000001'], [2, 1, '31000002', '~K162']], null, { 2: 'HOME' });
+			const g = layout(c);
+			const m = chainGraph.nodeMarkup(g.byId[2], {});
+			assert.ok(m.indexOf("data-sigid='1002' data-inSigid='3002'") > 0, 'the signature in H\'s system: ' + m);
+			assert.strictEqual(chainGraph.sigIn(g.byId[2].homeEdge, 1).id, 3002);
+			assert.strictEqual(chainGraph.sigIn(g.byId[2].homeEdge, 2).id, 5002);
+		});
+		it('a node hung from a hole against its row follows Settings > Chain Map (node reference, name location)', () => {
+			const c = chainOf([[1, null, '31000001'], [2, 1, '31000002', '~K162']], null, { 2: 'HOME' });
+			const sides = c.holeSides;
+			c.holeSides = id => sides(id).map((s, i) => Object.assign({}, s, { signatureID: i ? 'XYZ-789' : 'ABC-123', type: i ? 'K162' : 'H296' }));
+			c.map.rows[1].c[0].f = c.map.rows[1].c[0].f.replace("<h4 class='nodeSystem'>J31000002</h4>", "<h4 class='nodeSystem'><a href='.?system=J100820'>J100820</a></h4>");
+			const n = layout(c).byId[2];
+			const type = o => chainGraph.lineOf(chainGraph.nodeMarkup(n, o), 'nodeType').replace(/<[^>]*>/g, '');
+			const system = o => chainGraph.lineOf(chainGraph.nodeMarkup(n, o), 'nodeSystem');
+			assert.strictEqual(type({}), 'H296', 'by type (the signature in H\'s system)');
+			assert.strictEqual(system({}), "<a href='.?system=J100820'>HOME</a>", 'the name in the system line');
+			assert.strictEqual(type({ 'node-reference': 'id' }), 'ABC');
+			assert.strictEqual(type({ 'node-reference': 'id', sigNameLocation: 'ref' }), 'HOME');
+			assert.strictEqual(type({ sigNameLocation: 'ref_prefix' }), 'HOME - H296');
+			assert.strictEqual(system({ sigNameLocation: 'name_prefix' }), "<a href='.?system=J100820'>HOME - J100820</a>");
+			assert.strictEqual(system({ sigNameLocation: 'ref' }), "<a href='.?system=J100820'>J100820</a>");
+			assert.ok(chainGraph.nodeMarkup(n, {}).indexOf('signature: 3002') > 0, 'links the signature in H\'s system');
 		});
 		it('children of a loop row move to the first node; a duplicate gate route is dropped', () => {
 			const c = chainOf([
@@ -345,11 +371,6 @@ describe('Graph chain layout', () => {
 			const pts = chainGraph.ringPoints(g.components[0].cycles[0], 4);
 			assert.strictEqual(pts.length, 9 * 4);
 			assert.deepStrictEqual(pts[0], g.byId[cycleStart(g)].pos);
-		});
-		it('knows when a chain has a loop', () => {
-			assert.ok(chainGraph.hasLoop(userCase.map));
-			assert.ok(!chainGraph.hasLoop(chainOf([[1, null, '31000001'], [2, 1, '31000010', 'A']]).map));
-			assert.ok(!chainGraph.hasLoop(null));
 		});
 	});
 });
