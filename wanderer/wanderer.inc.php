@@ -88,7 +88,9 @@ const WANDERER_DDL = [
       PRIMARY KEY (`linkID`, `kind`, `wandererKey`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
     // Push (Tripwire -> Wanderer): what the push wrote to (or found on) the Wanderer map, by Tripwire's natural key
-    // (push_model.php): kind 'sys' (key system id), 'conn' (key "low:high" system ids), 'sig' (key "system:abc123")
+    // (push_model.php): kind 'sys' (key system id), 'conn' (key "low:high" system ids), 'sig' (key "system:abc123");
+    // and 'tname' (key system id, state {name}): the chain name the push last set or found as a system's temporary name
+    // (wanderer_push_names; not part of the push's mapping)
     "CREATE TABLE IF NOT EXISTS `fork_wanderer_pushed` (
       `linkID` int unsigned NOT NULL,
       `kind` varchar(8) NOT NULL,
@@ -361,6 +363,21 @@ function wanderer_last_change(array $counts, $prev) {
 /** UTC 'Y-m-d H:i:s' (the tables' datetimes are UTC) */
 function wanderer_utc($unix = null) {
     return gmdate('Y-m-d H:i:s', $unix === null ? time() : (int) $unix);
+}
+
+/**
+ * The mask's home system (the push's layout, the chain names' root both ways): Mask Admin > Discord's home
+ * (discord_settings.homeSystemID), or 0 (none, or no Discord settings table)
+ */
+function wanderer_push_home(PDO $db, $maskID) {
+    try {
+        $stmt = $db->prepare('SELECT settings FROM discord_settings WHERE maskID = ?');
+        $stmt->execute([(string) $maskID]);
+        $settings = json_decode((string) $stmt->fetchColumn(), true);
+        return is_array($settings) ? max(0, (int) ($settings['homeSystemID'] ?? 0)) : 0;
+    } catch (Throwable $e) {
+        return 0;
+    }
 }
 
 /** Requests "Sync now" of a link: the worker picks it up within seconds */

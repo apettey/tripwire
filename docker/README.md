@@ -1058,7 +1058,8 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   connection there, e.g. after the push took it off both ways (what the push took off as solo in the same run is let
   go of at once, also when the map's last hole just closed); otherwise an answer without any wormhole connection is taken as before, Wanderer lists `[]` on its
   errors). Structures -> the Structures panel (note "From Wanderer: ...").
-  A system's custom / temporary name, tag, status, labels, lock and description -> one "From Wanderer" system note per
+  A system's custom / temporary name (not a temporary name that comes in as a chain name or is a hole side's leading to it, see "Chain names"), tag,
+  status, labels, lock and description -> one "From Wanderer" system note per
   system (escaped; edited by a user, the sync leaves it alone; also for a system with no connection: it adds nothing to the
   chain and carries what Wanderer users marked on purpose). Not imported: gates and jump bridges, anomalies, system
   positions, characters, kills, ACLs, rally points; Wanderer's home status is shown in Mask Admin as a suggestion only.
@@ -1089,7 +1090,7 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   Tripwire's signatures in systems off the chain no longer add lone systems. Not pushed: system notes, structures, Tripwire's own markers. It adopts
   what Wanderer already has (a connection between the same systems, a signature with the same ID in the same system)
   instead of duplicating (an adopt sends Wanderer's own values for the fields Tripwire doesn't know, and every write
-  sends a signature's temporary name back, since Wanderer's upsert would empty them), and removes only what it wrote or
+  sends a signature's temporary name, Wanderer's or the chain name, since Wanderer's upsert would empty it), and removes only what it wrote or
   adopted once Tripwire no longer has it: a hole's connection and signatures. A signature it sent to a system that has
   no connection now is removed where the push created it (one it adopted is only let go of). A system the push added
   that nothing it sends stands on any more is removed (`DELETE /systems/<id>`) once it is bare: no connection of any type
@@ -1145,6 +1146,40 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   import's rows plus "Sent to Wanderer"; "Remove them now" (held removals) and "Remove what the sync created" work as for
   an import link (what was sent stays on the map). Tests: the both-ways checks in the two model tests and
   `php wanderer/tests/wanderer_both_sync_test.php` (dev database).
+- **Chain names.** Tripwire's chain names (A, AA, AB6 ..., `signatures.name` on the side of a hole in the system nearer
+  the chain's root, typed or suggested by `app/js/fork/hole-naming.js`, shown on the far system's node) and Wanderer's
+  temporary names (a signature's `temporary_name`, and a system's, which Wanderer's map shows in place of its name) are
+  carried over as the link's direction says (model.php "Chain names"). **Import:** a hole's side gets the temporary name
+  of the system it leads to when the hole is the one that system is reached through from home (Mask Admin > Discord's
+  home when it is on the map, else the system marked Home; `wanderer_name_parents`: a loop, or the middle of a group
+  with no home, has none; a blank one counts, so clearing it in Wanderer is a change), else its signature's temporary
+  name; a lone wormhole signature its own (clipped to Tripwire's 100). Where a side's name is read from is recorded
+  (`srcA` / `srcB`: the system or the signature); read from the other place later (a loop formed, home moved), it is a
+  first look, not a change, so a name is never cleared or replaced just because the chain's shape changed. **Push:** a hole side's name goes out as its signature's `temporary_name` (clipped to Wanderer's 12, its system
+  dialog's limit) and, by `PUT /api/maps/<map>/systems/<solar system id>` `{temporary_name}`, as the temporary name of
+  the system the hole leads to (the same rule from home, over the connections Wanderer has or gets: not one a Wanderer
+  user deleted, one gone from the map or a gate's pair; a side with no signature ID yet counts too; a system with no
+  such hole takes the name all the named sides leading to it agree on, return bookmarks "!AA" / "<AA" left out; of
+  several Home marks, the lowest id, both ways). The push records the system names it set or found, blanks too (`fork_wanderer_pushed` kind
+  `tname`, key the system id, `{name, set, via}`: whether the push wrote it, the Wanderer id of the connection it is
+  reached through, a different one (the system removed and added back, which clears its name) being a first look, unless the
+  name on the map is still the push's own (then the new hole's name, or none, replaces it); not
+  part of the push's mapping; forgotten when the system leaves the map); both
+  ways, a system name it couldn't write (refused, or over the run's write cap) keeps the import from taking Wanderer's
+  name for that side (`unsent` `sys:<id>`; a signature's unsent name holds back only its own side), and a temporary name it wrote itself (not one a Wanderer user typed, even the same) does not count as a
+  Wanderer user's mark (the push may still lay out and remove that system). A system the push adds is named on the next
+  run (pending; Wanderer's batch create takes no name). **Rules** (`wanderer_name_take`, both directions; names compared
+  as Wanderer holds them, 12 characters, trimmed, so a long name never goes back and forth): only a name the other side
+  doesn't have yet is written. At a first look (a new link, or a mapping from before names were synced) a blank is filled
+  and a name a side has is kept, so each side keeps its own. After that a name goes over only when the other side changed
+  it since the sync last looked; a blank clears a name only where that side still has the name the sync carried, never
+  one typed there, and a name cleared on one side is not filled again while the other keeps the same one; a return bookmark ("!AA" / "<AA") is never replaced or cleared. Both ways: the
+  push runs first, so Tripwire wins a tie; no echo (a name that came in is the other side's already). A system out of Tripwire's chain but still on the map
+  (a hole Tripwire's clean-up dropped while Wanderer keeps it), or reached only through a connection only Wanderer has,
+  is left as it is; a name the push wrote on a system no connection holds any more (its hole closed) is cleared, so it
+  never comes back on another hole there. Known limits: a
+  name longer than 12 characters is clipped in Wanderer; homes that differ between the two sides can put a name on an
+  extra side of a loop; the chain label still goes out as the signature's description too.
 - **Several maps.** A mask links up to 5 maps (`WANDERER_MAX_LINKS`; the same map once), each in its own direction, with
   "Add a map..." in Mask Admin > Wanderer; each has its own status, Sync now, Change... and Disconnect.... Each link
   (`fork_wanderer_maps.linkID`) keeps its own mappings (`fork_wanderer_objects` / `fork_wanderer_pushed` are keyed by
@@ -1185,7 +1220,8 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
 - **Dev.** `docker-compose.dev.yml` runs a fake Wanderer (`docker/dev/wanderer-mock.php`, map in
   `docker/dev/wanderer-fixtures/map.json`): link `http://wanderer-mock:8080`, map `otherworld-chain`, token
   `dev-wanderer-map-token-1234`; change the map with `http://127.0.0.1:9096/mock/eol?conn=1`, `/mock/add-signature?...`,
-  `/mock/delete-connection?conn=2`, `/mock/sse?mode=402` (see the file). A second map for several maps per mask: map
+  `/mock/delete-connection?conn=2`, `/mock/sse?mode=402`, a Wanderer user's temporary names `/mock/name?system=31000376&name=AA`
+  and `/mock/sig-name?eve_id=ABC-123&name=AA` (see the file). A second map for several maps per mask: map
   `second-chain`, token `dev-wanderer-map-token-5678` ("Second Chain"); its controls take `&map=second-chain`. Tests: `php wanderer/tests/wanderer_model_test.php`
   (pure) and `php wanderer/tests/wanderer_sync_test.php` (dev database), mocha `app/js-test/fork/wanderer-sync.test.js` and
   `wanderer-marks.test.js`. `wanderer/tests/` and `docker/dev/` are not in the image.

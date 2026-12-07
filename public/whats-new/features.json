@@ -1,6 +1,15 @@
 {
   "features": [
     {
+      "pr": 217,
+      "date": "2026-12-07",
+      "title": "Wanderer sync: chain names both ways",
+      "description": "The chain names you give holes in Tripwire (A, AA, AB6 ...) now show on your linked Wanderer map, on its systems and signatures, and the temporary names Wanderer users give systems come into Tripwire. Names follow the link's direction (import, push or both ways), and only a name the other side doesn't have yet is written, so a name typed on either side is never cleared by the other and nothing goes back and forth.\n\nWanderer shows up to 12 characters of a name; Tripwire keeps it whole.",
+      "images": [
+        { "src": "whats-new/img/pr-217-wanderer-chain-names.png", "caption": "Tripwire's chain names (AA, AB, AAA) on the Wanderer map, and Wanderer's \"B\" in Tripwire" }
+      ]
+    },
+    {
       "pr": 216,
       "date": "2026-12-07",
       "title": "Loops as rings on the chain map",

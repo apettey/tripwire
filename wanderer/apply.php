@@ -193,9 +193,9 @@ function wanderer_add_hole(PDO $db, $a, $b, $sigA, $sigB, array $st, $lifeTime, 
     $lifeTime = $lifeTime ?: date('Y-m-d H:i:s');
     $common = ['type' => 'wormhole', 'lifeTime' => $lifeTime, 'lifeLength' => $st['lifeLength'],
         'lifeLeft' => wanderer_hole_left($st['timeStatus'] ?? 0, $statusFrom ?? strtotime($lifeTime))];
-    [$ok1, $s1, $e1] = addSignature($common + ['signatureID' => $sigA, 'systemID' => $a], $db);
+    [$ok1, $s1, $e1] = addSignature($common + ['signatureID' => $sigA, 'systemID' => $a, 'name' => $st['nameA'] ?? null], $db);
     if (!$ok1) throw new RuntimeException('could not add a signature: ' . json_encode($e1));
-    [$ok2, $s2, $e2] = addSignature($common + ['signatureID' => $sigB, 'systemID' => $b], $db);
+    [$ok2, $s2, $e2] = addSignature($common + ['signatureID' => $sigB, 'systemID' => $b, 'name' => $st['nameB'] ?? null], $db);
     if (!$ok2) { removeSignature($s1, $db); throw new RuntimeException('could not add a signature: ' . json_encode($e2)); }
     [$ok3, $w, $e3] = addWormhole(['initialID' => $s1->id, 'secondaryID' => $s2->id, 'type' => $st['type'], 'parent' => $st['parent'],
         'life' => $st['life'], 'mass' => $st['mass']], $db);
@@ -237,6 +237,12 @@ function wanderer_write_hole(PDO $db, $w, $sideA, $sideB, array $st, array $fiel
         $sideB->lifeLeft = $left;
     }
     if (isset($f['mass']) && (!$fillOnly || $sev[$st['mass']] > ($sev[$w->mass] ?? 0))) $w->mass = $st['mass'];
+    // chain names: the plan decided (wanderer_name_fields); an adoption only fills a blank
+    foreach (['nameA' => $sideA, 'nameB' => $sideB] as $n => $side) {
+        if (!isset($f[$n]) || !array_key_exists($n, $st)) continue;
+        if (!$fillOnly) $side->name = $st[$n];
+        elseif ($st[$n] !== null && wanderer_name($side->name, WANDERER_TW_NAME_MAX) === null) $side->name = $st[$n];
+    }
     $sideA->type = 'wormhole';
     $sideB->type = 'wormhole';
     // lifeLeft/lifeTime of both signatures of a hole must match (as signatures.php keeps them)
@@ -262,13 +268,16 @@ function wanderer_remove_hole(PDO $db, $wormholeID) {
  *  "used to be just a regular signature" update. Returns [wormholeID, this sig id, other sig id]. */
 function wanderer_sig_to_hole(PDO $db, $sig, $otherSystem, $otherSig, array $st, $thisIsA, $statusFrom = null) {
     $sig->type = 'wormhole';
+    // (its chain name: filled in when it has none)
+    $mine = $st[$thisIsA ? 'nameA' : 'nameB'] ?? null;
+    if ($mine !== null && wanderer_name($sig->name, WANDERER_TW_NAME_MAX) === null) $sig->name = $mine;
     if ((int) $sig->lifeLength !== 0) {   // one that never expires (lifeLength 0) stays so, the new side too
         $sig->lifeLength = $st['lifeLength'];
         $sig->lifeLeft = wanderer_hole_left($st['timeStatus'] ?? 0, $statusFrom ?? time());
     }
     updateSignature($sig, $db);
     [$ok, $s2, $e] = addSignature(['signatureID' => $otherSig, 'systemID' => $otherSystem, 'type' => 'wormhole', 'lifeTime' => $sig->lifeTime,
-        'lifeLength' => $sig->lifeLength, 'lifeLeft' => $sig->lifeLeft], $db);
+        'lifeLength' => $sig->lifeLength, 'lifeLeft' => $sig->lifeLeft, 'name' => $st[$thisIsA ? 'nameB' : 'nameA'] ?? null], $db);
     if (!$ok) throw new RuntimeException('could not add a signature: ' . json_encode($e));
     $parent = $st['parent'] === null ? null : (($st['parent'] === 'initial') === $thisIsA ? 'initial' : 'secondary');
     [$ok, $w, $e] = addWormhole(['initialID' => $sig->id, 'secondaryID' => $s2->id, 'type' => $st['type'], 'parent' => $parent,
@@ -388,7 +397,7 @@ function wanderer_apply_one(PDO $db, $maskID, $linkID, array $a, $quiet, ?callab
 function wanderer_create_object(PDO $db, $maskID, $kind, array $obj) {
     $st = $obj['state'];
     if ($kind === 'hole') return wanderer_add_hole($db, $obj['a'], $obj['b'], $st['sigA'], $st['sigB'], $st, $obj['lifeTime'], $obj['statusFrom'] ?? null);
-    if ($kind === 'whsig') return wanderer_add_hole($db, $obj['systemID'], $st['dest'], $st['sig'], null, $st + ['sigA' => $st['sig'], 'sigB' => null], $obj['lifeTime'], $obj['statusFrom'] ?? null);
+    if ($kind === 'whsig') return wanderer_add_hole($db, $obj['systemID'], $st['dest'], $st['sig'], null, $st + ['sigA' => $st['sig'], 'sigB' => null, 'nameA' => $st['name'] ?? null], $obj['lifeTime'], $obj['statusFrom'] ?? null);
     if ($kind === 'sig') {
         $lifeTime = $obj['lifeTime'] ?: date('Y-m-d H:i:s');
         $left = date('Y-m-d H:i:s', max(strtotime($lifeTime) + $st['lifeLength'], time() + 3600));
@@ -437,8 +446,11 @@ function wanderer_adopt_object(PDO $db, $maskID, $kind, array $obj, array $targe
             }
             if ($write) wanderer_write_hole($db, $w, $sideA, $sideB, $st, $all, true, null, $obj['statusFrom'] ?? null);
             // linked as it is, except what Tripwire doesn't know yet: the far side's system and a blank signature ID
-            elseif (!empty($farUnknown) || (wanderer_blank_sig($sideA->signatureID) && $st['sigA'] !== null) || (wanderer_blank_sig($sideB->signatureID) && $st['sigB'] !== null)) {
-                wanderer_write_hole($db, $w, $sideA, $sideB, $st, ['sigA', 'sigB'], true, null, $obj['statusFrom'] ?? null);
+            // and a chain name a side lacks
+            elseif (!empty($farUnknown) || (wanderer_blank_sig($sideA->signatureID) && $st['sigA'] !== null) || (wanderer_blank_sig($sideB->signatureID) && $st['sigB'] !== null)
+                || (($st['nameA'] ?? null) !== null && wanderer_name($sideA->name, WANDERER_TW_NAME_MAX) === null)
+                || (($st['nameB'] ?? null) !== null && wanderer_name($sideB->name, WANDERER_TW_NAME_MAX) === null)) {
+                wanderer_write_hole($db, $w, $sideA, $sideB, $st, ['sigA', 'sigB', 'nameA', 'nameB'], true, null, $obj['statusFrom'] ?? null);
             }
             return [(int) $w->id, (int) $sideA->id, (int) $sideB->id];
         }
@@ -457,12 +469,15 @@ function wanderer_adopt_object(PDO $db, $maskID, $kind, array $obj, array $targe
             if (!$s1 || !$s2) return null;
             $sideA = (int) $s1->id === (int) $target['sig'] ? $s1 : $s2;
             $sideB = $sideA === $s1 ? $s2 : $s1;
-            if ($write) wanderer_write_hole($db, $w, $sideA, $sideB, $st + ['sigA' => $st['sig'], 'sigB' => null], ['type', 'parent', 'life', 'mass', 'timeStatus'], true, null, $obj['statusFrom'] ?? null);
+            $named = $st + ['sigA' => $st['sig'], 'sigB' => null, 'nameA' => $st['name'] ?? null];
+            if ($write) wanderer_write_hole($db, $w, $sideA, $sideB, $named, ['type', 'parent', 'life', 'mass', 'timeStatus', 'nameA'], true, null, $obj['statusFrom'] ?? null);
+            // (linked as it is: only a chain name its side lacks)
+            elseif (($st['name'] ?? null) !== null && wanderer_name($sideA->name, WANDERER_TW_NAME_MAX) === null) wanderer_write_hole($db, $w, $sideA, $sideB, $named, ['nameA'], true);
             return [(int) $w->id, (int) $sideA->id, (int) $sideB->id];
         }
         $sig = wanderer_sig_fetch($db, $target['sig']);
         if (!$sig) return null;
-        return wanderer_sig_to_hole($db, $sig, $st['dest'], null, $st, true, $obj['statusFrom'] ?? null);
+        return wanderer_sig_to_hole($db, $sig, $st['dest'], null, $st + ['nameA' => $st['name'] ?? null], true, $obj['statusFrom'] ?? null);
     }
     if ($kind === 'sig') {
         $sig = wanderer_sig_fetch($db, $target['sig']);
@@ -494,11 +509,11 @@ function wanderer_update_object(PDO $db, $maskID, array $row, array $obj, array 
             if ($side === 'a') { $sideA = $new; $ids[1] = (int) $new->id; } else { $sideB = $new; $ids[2] = (int) $new->id; }
         }
         if ($row['kind'] === 'whsig') {
-            $map = ['sig' => 'sigA'];
+            $map = ['sig' => 'sigA', 'name' => 'nameA'];
             $fields = array_map(function ($f) use ($map) { return $map[$f] ?? $f; }, $fields);
             // the far side follows Wanderer's class (or Thera) unless a user set it to something else meanwhile
             if (in_array('dest', $fields, true) && isset($row['state']['dest']) && (int) $sideB->systemID === (int) $row['state']['dest']) $sideB->systemID = (int) $st['dest'];
-            $st = $st + ['sigA' => $st['sig'], 'sigB' => null];
+            $st = $st + ['sigA' => $st['sig'], 'sigB' => null, 'nameA' => $st['name'] ?? null];
         }
         // a time_status Wanderer changed counts from now (when the sync saw it: Wanderer's start_time isn't in its API); a
         // mapping from before the sync knew time_status takes it from the connection's last change
@@ -544,6 +559,8 @@ function wanderer_take_side(PDO $db, $w, $old, $plainID) {
     $plain->lifeTime = $old->lifeTime;
     $plain->lifeLength = $old->lifeLength;
     $plain->lifeLeft = $old->lifeLeft;
+    // (and the side's chain name, when the plain signature has none: model.php "Chain names")
+    if (wanderer_name($plain->name ?? '', WANDERER_TW_NAME_MAX) === null && wanderer_name($old->name ?? '', WANDERER_TW_NAME_MAX) !== null) $plain->name = $old->name;
     removeSignature($old, $db);
     return $plain;
 }
