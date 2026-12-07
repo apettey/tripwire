@@ -50,6 +50,10 @@ const ChainMapRendererBase = function(owner) {
 
 	const _this = this;
 	const drawInner = function(map, lines, collapsed) {
+		// fork: loops as rings (app/js/fork/loop-rings.js): each system once, re-parented by the hole names; the holes
+		// that close loops are drawn after the tree, with the rings. null = rings off (round loop copies as upstream).
+		const loops = typeof loopRings !== 'undefined' ? safeLoops(map, lines, collapsed) : null;
+		if(loops) { map = loops.map; lines = loops.lines; }
 		const maps = [];
 		const nodesById = {};
 		
@@ -183,33 +187,45 @@ const ChainMapRendererBase = function(owner) {
 				}
 			}
 			const lineWeightFactor = options.chain.lineWeight || 1.0;
+			const auraStroke = function(node) {
+				ctx.save();
+				ctx.lineWidth = lineWeightFactor;
+				const auraColor = propertyFromCssClass(node.styles, 'color');
+				ctx.shadowBlur = 11 * lineWeightFactor;
+				ctx.shadowColor = auraColor;
+				ctx.strokeStyle = 'black';
+				for(let ai = 0; ai < 8; ai++)
+					ctx.stroke();
+				ctx.restore();					
+			};
+			const lineStroke = function(node) {		
+				ctx.lineWidth = lineWeightFactor * parseInt(propertyFromCssClass(node.styles, 'border-width')) || 2;
+				ctx.strokeStyle = propertyFromCssClass(node.styles, 'border-top-color');
+				ctx.setLineDash ({ dashed: [5, 3], dotted: [1.5, 4], double: [1.5, 9] }[propertyFromCssClass(node.styles, 'border-top-style')] || []);
+				ctx.stroke();
+			};
+			// fork: the loops of this map (loop-rings.js), shaded behind the connections
+			const loopMap = loops ? loopRings.mapFor(_this, map, nodesById, loops) : null;
+			if(loopMap) { loopRings.fillRings(ctx, loopMap.cycles); }
 			for(var ci = map.bounds.maxCi; ci >= 1; ci--) {
 				if(ci >= map.circles.length) { continue; }
 				
 				ctx.save();
 				if(options.chain.aura) { // draw aura first
-					drawConnections(ctx, map.circles[ci].nodes, function(node) {
-						ctx.save();
-						ctx.lineWidth = lineWeightFactor;
-						const auraColor = propertyFromCssClass(node.styles, 'color');
-						ctx.shadowBlur = 11 * lineWeightFactor;
-						ctx.shadowColor = auraColor;
-						ctx.strokeStyle = 'black';
-						for(let ai = 0; ai < 8; ai++)
-							ctx.stroke();
-						ctx.restore();					
-					});
+					drawConnections(ctx, map.circles[ci].nodes, auraStroke);
 				}
 				
-				drawConnections(ctx, map.circles[ci].nodes, function(node) {		
-					ctx.lineWidth = lineWeightFactor * parseInt(propertyFromCssClass(node.styles, 'border-width')) || 2;
-					ctx.strokeStyle = propertyFromCssClass(node.styles, 'border-top-color');
-					ctx.setLineDash ({ dashed: [5, 3], dotted: [1.5, 4], double: [1.5, 9] }[propertyFromCssClass(node.styles, 'border-top-style')] || []);
-					ctx.stroke();
-				});					
+				drawConnections(ctx, map.circles[ci].nodes, lineStroke);
 
 				ctx.restore();
 			}	
+			if(loopMap) {	// fork: the holes that close loops, then the chips and the hover
+				ctx.save();
+				if(options.chain.aura) { drawConnections(ctx, loopMap.connections, auraStroke); }
+				drawConnections(ctx, loopMap.connections, lineStroke);
+				ctx.restore();
+				loopRings.finishMap(_this, map, loopMap, finalPositions);
+			}
 		}
 		
 		// Remove any maps which aren't in use any more
@@ -222,6 +238,12 @@ const ChainMapRendererBase = function(owner) {
 		// Set scroll back to where it was
 		chainParent.scrollLeft = previousScroll.x;
 		chainParent.scrollTop = previousScroll.y;
+	}
+	
+	/** fork: loopRings.forLayout, or null (rings off, or it failed: then the map is drawn as upstream does) */
+	function safeLoops(map, lines, collapsed) {
+		try { return loopRings.forLayout(map, lines, collapsed, options); }
+		catch(e) { if(typeof console !== 'undefined') { console.warn('loop rings: drawing the chain without them', e); } return null; }
 	}
 	
 	function drawConnections(ctx, nodes, drawFunction) {
@@ -247,7 +269,14 @@ const ChainMapRendererBase = function(owner) {
 	
 	/** Draw the connection from this node to its parent. The current point will be the node's position. By default, draws a line */
 	this.drawConnection = function(ctx, node) {
+		if(node.loopCurve) { return loopRings.drawLoopConnection(ctx, node); }	// fork: a hole closing a loop (loop-rings.js)
 		ctx.lineTo(node.parent.position.x, node.parent.position.y);			
+	}
+	
+	/** fork: the curve of a hole closing a loop, from node (its child end) to parent ({ c1, c2 } control points).
+	By default, as the New Org Chart (System at top): an arc beside a layer, an S between layers */
+	this.loopCurve = function(node, parent, offset) {
+		return loopRings.orgCurve(node.position, parent.position, offset, 'y');
 	}
 
 	/** Draw grid lines for this level */

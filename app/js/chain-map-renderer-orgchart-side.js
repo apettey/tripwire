@@ -16,11 +16,17 @@ const ChainMapRendererOrgchartSide = function(owner) {
 	}
 	
 	this.drawConnection = function(ctx, node) {
+		if(node.loopCurve) { return loopRings.drawLoopConnection(ctx, node); }	// fork: a hole closing a loop (loop-rings.js)
 		const ave_x = 0.5 * (node.position.x + node.parent.position.x);
 		const cp1 = { x: node.parent.position.x, y: node.position.y };
 		const cp2 = { x: node.parent.position.x, y: node.position.y };
 		
 		ctx.bezierCurveTo(cp2.x, cp2.y, cp1.x, cp1.y, node.parent.position.x, node.parent.position.y);
+	}
+	
+	/** fork: a hole closing a loop: an arc beside a column, an S between columns */
+	this.loopCurve = function(node, parent, offset) {
+		return loopRings.orgCurve(node.position, parent.position, offset, 'x');
 	}
 	
 	this.drawGridlines = function(ctx, ci, radRange) {

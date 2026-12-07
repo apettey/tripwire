@@ -716,7 +716,11 @@ if (typeof window !== "undefined" && typeof jQuery !== "undefined" && jQuery.fn 
 			};
 			const nodeOf = function(data) {
 				const w = holeOf(data);
-				return w ? $("#chainMap [data-nodeid][data-sigid='" + (parseInt(w.id, 10) || 0) + "']:visible")[0] || null : null;
+				if (!w) { return null; }
+				const sel = "[data-sigid='" + (parseInt(w.id, 10) || 0) + "']:visible";
+				// not a round copy the legacy org chart hides with loops as rings (visibility: hidden still counts as :visible)
+				const shown = function() { return getComputedStyle(this).visibility !== "hidden"; };
+				return $("#chainMap [data-nodeid]" + sel).filter(shown)[0] || $("#chainMap .nodeAlsoHole" + sel).filter(shown)[0] || null;	// or a loop hole's "also" name
 			};
 			forkHints.register({
 				id: "rollingCalc.jump", feature: "rollingCalc", section: "jumps",

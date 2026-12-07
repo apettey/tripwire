@@ -30,7 +30,11 @@ const ChainMapRendererOrgchart = function(owner) {
 	/** Redraw the map, based on the given node set, line overrides and list of collapsed systems */
 	this.draw = function(map, lines, collapsed) {
 		this.drawing = true;
-		this.map.draw(newView(map), this.options); 
+		// fork: loops as rings (loop-rings.js): the loop copies are hidden after the draw, their holes drawn over the chart
+		let loops = null;
+		try { loops = typeof loopRings !== "undefined" ? loopRings.forOrgChart(map, lines, options) : null; } catch(e) { loops = null; }
+		this.loopRingsOrgChart = loops;
+		this.map.draw(newView(loops ? loops.map : map), this.options); 
 		
 		for (var x in collapsed) {
 			const s = collapsed[x];
@@ -43,6 +47,7 @@ const ChainMapRendererOrgchart = function(owner) {
 		
 		updateLines(map, lines);
 		this.drawing = false;
+		if(loops) { loopRings.paintOrgChart(loops); }
 	};
 	
 	const newView = function(json) {
@@ -203,6 +208,7 @@ const ChainMapRendererOrgchart = function(owner) {
 		owner.updateCollapsed(collapsedSystems);
 		
 		if(_this.lastLineData) { updateLines(_this.lastLineData.map, _this.lastLineData.lines); }
+		if(_this.loopRingsOrgChart) { loopRings.paintOrgChart(_this.loopRingsOrgChart); }	// fork: loop rings
 	}
 
 

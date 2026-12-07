@@ -492,7 +492,7 @@ const preserveMass = {
 			if ($mass.length) { $entry.insertAfter($mass); } else { $("#chainMenu").append($entry); }
 			$("#chainMenu").menu("refresh");
 			const wormholeOf = function(target) {
-				const id = $(target).closest("[data-nodeid]").attr("data-sigid");
+				const id = $(target).closest(".nodeAlsoHole, [data-nodeid]").attr("data-sigid");	// .nodeAlsoHole: a loop hole (chain-map-renderer-graph.js)
 				return preserveMass.isWormholeID(id) && tripwire.client.wormholes && tripwire.client.wormholes[id] ? Number(id) : null;
 			};
 

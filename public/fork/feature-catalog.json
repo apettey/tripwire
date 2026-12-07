@@ -228,6 +228,12 @@
     { "id": "browserCheck", "title": "Check my browser", "section": "general", "prs": [204], "settingsKey": "browserCheck",
       "stage": "core", "audience": "all", "kind": "active", "commands": ["browserCheck.open"], "panels": [], "use": ["command", "opened", "copied", "automapper_on"],
       "events": ["notice", "notice_details"], "exposed": ".bc-notice",
-      "success": "fewer silent tracking reports; check run by >=5% of active users by day 28; warnings turned off by <10%" }
+      "success": "fewer silent tracking reports; check run by >=5% of active users by day 28; warnings turned off by <10%" },
+    { "id": "loopRings", "title": "Loops as rings", "section": "chain", "prs": [216], "settingsKey": "loopRings", "settingsRow": "loopRings-enabled",
+      "stage": "core", "audience": "all", "kind": "active", "commands": [], "panels": [], "use": ["hover"], "exposed": ".graph-loop-chip",
+      "success": "way home hovered by >=15% of users whose chains have a loop by day 28; rings turned off by <10%" },
+    { "id": "graphLayout", "title": "Graph chain layout (loops as rings)", "section": "chain", "prs": [], "settingsKey": null,
+      "stage": "intermediate", "audience": "all", "kind": "active", "commands": [], "panels": [], "use": ["drawn"], "exposed": "#map-container.graph-map",
+      "success": "chosen by >=5% of users whose chains have a loop by day 28" }
   ]
 }
