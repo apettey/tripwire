@@ -13,8 +13,9 @@
 //   mass      'stable' | 'destab' | 'critical'
 //   sigA/sigB the signature IDs on each side ("ABC-123"), null when not known
 //   updated   the connection's updated_at (unix), for "the freshest copy of a hole wins"
-// Stale data (WANDERER_ROUTES_STALE): a map whose last successful read is older is served without holes ('stale'),
-// unless its event stream is up and its last run worked (live: Wanderer would have said if something changed).
+// Stale data (WANDERER_ROUTES_STALE): a map whose last successful read is older is served without holes ('stale'). A live
+// link is no exception: its event stream doesn't re-read the map, the worker's reconcile does (WANDERER_LIVE_RECONCILE,
+// every 15 minutes), and a stored mode 'live' can outlive a worker that stopped.
 
 require_once(__DIR__ . '/wanderer.inc.php');
 
@@ -27,7 +28,6 @@ const WANDERER_ROUTES_DDL = "CREATE TABLE IF NOT EXISTS `fork_wanderer_routes` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci";
 const WANDERER_ROUTES_STALE = 900;        // holes of a map read longer ago than this (s) are not used for routes...
 const WANDERER_ROUTES_GRACE = 120;        // ...plus this, the length of a run (a map polled every 15 minutes is not stale while its run reads it)
-const WANDERER_ROUTES_LIVE_STALE = 3600;  // a map with its event stream up and its last run fine: this long
 const WANDERER_ROUTES_MAX = 3000;         // holes kept per map
 const WANDERER_ROUTE_SIZES = [0 => 'S', 1 => 'M', 3 => 'VL', 4 => 'XL'];
 
@@ -95,12 +95,11 @@ function wanderer_routes_sweep(PDO $db) {
     }
 }
 
-/** Whether a link's kept holes are too old for routes. $row: the link; $fetched: unix time of the read; $now: unix */
+/** Whether a link's kept holes are too old for routes. $row: the link; $fetched: unix time of the read; $now: unix. The
+ *  same for every mode: a live link is read again at least every WANDERER_LIVE_RECONCILE. */
 function wanderer_routes_stale(array $row, $fetched, $now) {
     if (!$fetched) return true;
-    $age = $now - (int) $fetched;
-    if (($row['mode'] ?? '') === 'live' && (int) ($row['failures'] ?? 0) === 0) return $age > WANDERER_ROUTES_LIVE_STALE;
-    return $age > WANDERER_ROUTES_STALE + WANDERER_ROUTES_GRACE;
+    return $now - (int) $fetched > WANDERER_ROUTES_STALE + WANDERER_ROUTES_GRACE;
 }
 
 /**

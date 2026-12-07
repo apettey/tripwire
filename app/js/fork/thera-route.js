@@ -137,24 +137,9 @@ const theraRoute = {
 		return typeof id === "string" && id.indexOf("ES-") === 0;
 	},
 
-	/** Shortest routes from the sources to everywhere, over k-space gates and the wormholes of every source: the chain's,
-	EVE-Scout's Thera/Turnur connections and the linked Wanderer maps' (#209). A hole on two sources is one edge
-	(routeSources.merge). Every jump counts 1; a hole the route filters avoid (routeHoleFilters) counts as worse than any
-	number of clean jumps (never a dead end: with no clean route, the one with the fewest such holes). Ties go to fewer
-	holes from other sources than the chain, then to fewer wormhole jumps. Gate rule (as the Favourites panel): a system
-	you gate into or out of is passable (safe: high-sec), unless it is a source or the destination; wormhole jumps are
-	always allowed. Each state remembers whether a hole from another source was used, so pathTo can ask for the best
-	route that does use one.
-	@param o {sources: [systemID], gateMap (appData.map.shortest), systems, safe (see passable), ignore, connections: [[a, b, modifiers,
-		lineIndex]] chain wormholes (rally.systemConnections), links: usable EVE-Scout links, extra: [routeSources.wandererEdges
-		edge] holes of the Wanderer maps, chainJudge: function(connection) -> {all, avoid} (routeHoleFilters reasons; none
-		when absent), chainUpdated: function(connection) -> ms, judge: function(hole) -> {all, avoid} for other sources' holes,
-		now: ms}
-	@return {labels, sources} for pathTo */
-	search: function(o) {
-		const systems = o.systems || {}, map = o.gateMap || {};
-		const sources = {};
-		(o.sources || []).forEach(function(s) { const id = theraRoute.toID(s); if (id) { sources[id] = true; } });
+	/** The wormholes of every source as route edges, one per hole (routeSources.merge). o: as search (connections, links,
+	extra, chainJudge, chainUpdated, judge, now) */
+	holeEdges: function(o) {
 		const none = { all: [], avoid: [] };
 		const now = o.now || Date.now();
 		const holes = [];
@@ -175,7 +160,58 @@ const theraRoute = {
 			if (!a || !b || a === b) { return; }
 			holes.push(Object.assign({}, e, { a: a, b: b, judged: (o.judge && o.judge(e.hole)) || none }));
 		});
-		const merged = typeof routeSources !== "undefined" ? routeSources.merge(holes) : holes;
+		return typeof routeSources !== "undefined" ? routeSources.merge(holes) : holes;
+	},
+
+	/** What a fresher copy on another source says about the chain's holes: {<lineIndex>: {all, avoid}} for each chain hole
+	whose state came from elsewhere (routeSources.merge). The Favourites panel's chain-only plan judges its holes with
+	these (freshenChain), so "the freshest data wins" also holds for routes over the chain alone. o: as holeEdges */
+	chainStates: function(o) {
+		const out = {};
+		theraRoute.holeEdges(o).forEach(function(h) { if (h.kind === "chain" && h.stateFrom && h.judged) { out[h.line] = h.judged; } });
+		return out;
+	},
+
+	/** The EVE-Scout links routes may use: none while EVE-Scout is off (Settings > Routes use) or the last good fetch
+	(okAt, ms) is over routeSources.STALE_MS old */
+	scoutLinks: function(list, okAt, now, scoutOn) {
+		if (!scoutOn || !Array.isArray(list)) { return []; }
+		if (typeof routeSources !== "undefined" && routeSources.stale(okAt, now)) { return []; }
+		return list;
+	},
+
+	/** Whether the panels leave out EVE-Scout links drawn on the chain: while theraRoute routes them itself (a hub ticked
+	under Routes through: hubSettings, theraRoute.settings) or while EVE-Scout is off under Routes use (scoutOn false) */
+	dropsScout: function(hubSettings, scoutOn) {
+		return !!theraRoute.anyHub(hubSettings) || !scoutOn;
+	},
+
+	/** Put chainStates into a routeHoleFilters context: its per-line reasons (entryFor's memo) become these */
+	applyChainStates: function(holeFilters, states) {
+		if (!holeFilters || !states) { return; }
+		const memo = holeFilters._table || (holeFilters._table = {});
+		Object.keys(states).forEach(function(line) { memo[line] = states[line]; });
+	},
+
+	/** Shortest routes from the sources to everywhere, over k-space gates and the wormholes of every source: the chain's,
+	EVE-Scout's Thera/Turnur connections and the linked Wanderer maps' (#209). A hole on two sources is one edge
+	(routeSources.merge). Every jump counts 1; a hole the route filters avoid (routeHoleFilters) counts as worse than any
+	number of clean jumps (never a dead end: with no clean route, the one with the fewest such holes). Ties go to fewer
+	holes from other sources than the chain, then to fewer wormhole jumps. Gate rule (as the Favourites panel): a system
+	you gate into or out of is passable (safe: high-sec), unless it is a source or the destination; wormhole jumps are
+	always allowed. Each state remembers whether a hole from another source was used, so pathTo can ask for the best
+	route that does use one.
+	@param o {sources: [systemID], gateMap (appData.map.shortest), systems, safe (see passable), ignore, connections: [[a, b, modifiers,
+		lineIndex]] chain wormholes (rally.systemConnections), links: usable EVE-Scout links, extra: [routeSources.wandererEdges
+		edge] holes of the Wanderer maps, chainJudge: function(connection) -> {all, avoid} (routeHoleFilters reasons; none
+		when absent), chainUpdated: function(connection) -> ms, judge: function(hole) -> {all, avoid} for other sources' holes,
+		now: ms}
+	@return {labels, sources} for pathTo */
+	search: function(o) {
+		const systems = o.systems || {}, map = o.gateMap || {};
+		const sources = {};
+		(o.sources || []).forEach(function(s) { const id = theraRoute.toID(s); if (id) { sources[id] = true; } });
+		const merged = theraRoute.holeEdges(o);
 		const adjacency = {};
 		merged.forEach(function(h) {
 			const base = { kind: h.kind, ref: h, bad: h.judged && h.judged.avoid && h.judged.avoid.length ? 1 : 0, foreign: h.kind === "chain" ? 0 : 1 };
@@ -534,8 +570,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 		/** EVE-Scout's list as last loaded here (the server caches it for 5 minutes), or [] when that is too old or
 		Settings > Routes use has EVE-Scout off */
 		function links() {
-			if (typeof routeSources !== "undefined" && (!routeSources.useScout() || routeSources.stale(ownOkAt, Date.now()))) { return []; }
-			return ownLinks;
+			return tr.scoutLinks(ownLinks, ownOkAt, Date.now(), typeof routeSources === "undefined" || routeSources.useScout());
 		}
 		tr.links = links;
 
@@ -583,19 +618,28 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 		/** search() with a small cache: the chain map is redrawn often, the inputs rarely change.
 		@param holeFilters routeHoleFilters context of the chain's lines (null: the filters are off, or no chain holes)
 		@param lines the chain lines (for when a chain hole last changed) */
-		function cachedSearch(sources, safe, connections, holeFilters, lines) {
-			const settings = current();
+		/** The other sources' holes and how to judge every hole, for search / chainStates (no usable: null) */
+		function inputs(holeFilters, lines) {
 			const useScout = scoutOn();
 			if (useScout && !lastFetch) { setTimeout(refresh, 0); }	// first route asked for: load the list now
 			const now = Date.now();
-			const usable = useScout ? tr.usableLinks(links(), settings, now) : [];
+			const usable = useScout ? tr.usableLinks(links(), current(), now) : [];
 			const extra = typeof routeSources !== "undefined" && routeSources.edges ? routeSources.edges() : [];
 			if (!usable.length && !extra.length) { return null; }
-			const avoid = avoidList();
 			const filterSettings = typeof routeHoleFilters !== "undefined" ? routeHoleFilters.settings(options) : null;
 			const oneWay = typeof routeHoleFilters !== "undefined" && routeHoleFilters.oneWay();
-			const chainJudge = holeFilters ? function(c) { return routeHoleFilters.entryFor(holeFilters, c); } : null;
-			const updated = chainUpdated(lines);
+			return { now: now, usable: usable, extra: extra, filterSettings: filterSettings, oneWay: oneWay,
+				chainJudge: holeFilters ? function(c) { return routeHoleFilters.entryFor(holeFilters, c); } : null,
+				updated: chainUpdated(lines),
+				judge: typeof routeSources !== "undefined" ? function(hole) { return routeSources.judge(hole, filterSettings, oneWay); } : null };
+		}
+
+		function cachedSearch(sources, safe, connections, holeFilters, lines) {
+			const inp = inputs(holeFilters, lines);
+			if (!inp) { return null; }
+			const now = inp.now, usable = inp.usable, extra = inp.extra, filterSettings = inp.filterSettings, oneWay = inp.oneWay,
+				chainJudge = inp.chainJudge, updated = inp.updated;
+			const avoid = avoidList();
 			const key = JSON.stringify([sources.slice().sort(), safe || false, avoid ? Object.keys(avoid).sort() : 0,
 				(connections || []).map(function(c) {
 					const j = chainJudge ? chainJudge(c) : null;
@@ -607,12 +651,22 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 			const hit = cache.filter(function(c) { return c.key === key; })[0];
 			if (hit) { return hit.result; }
 			const result = tr.search({ sources: sources, gateMap: gateMap(), systems: appData.systems, safe: safe || false, ignore: avoid,
-				connections: connections, links: usable, extra: extra, chainJudge: chainJudge, chainUpdated: updated, now: now,
-				judge: typeof routeSources !== "undefined" ? function(hole) { return routeSources.judge(hole, filterSettings, oneWay); } : null });
+				connections: connections, links: usable, extra: extra, chainJudge: chainJudge, chainUpdated: updated, now: now, judge: inp.judge });
 			cache.unshift({ key: key, result: result });
 			cache.length = Math.min(cache.length, 6);
 			return result;
 		}
+
+		/** Favourites panel: the chain's holes judged with a fresher copy's state from another source (chainStates), before
+		the panel plans its chain-only routes with ctx.holeFilters (favouritesPanel.context calls this) */
+		tr.freshenChain = function(ctx) {
+			if (!ctx || !ctx.holeFilters || !(ctx.connections || []).length) { return; }
+			const inp = inputs(ctx.holeFilters, ctx.lines);
+			if (!inp) { return; }
+			const states = tr.chainStates({ connections: ctx.connections, links: inp.usable, extra: inp.extra, chainJudge: inp.chainJudge,
+				chainUpdated: inp.updated, now: inp.now, judge: inp.judge });
+			tr.applyChainStates(ctx.holeFilters, states);
+		};
 
 		// Favourites panel: a route through Thera/Turnur from the panel's origin (the selected system, else the tracked character), for one favourite and mode
 		tr.favouriteScout = function(ctx, favID, mode) {
@@ -641,7 +695,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 		/** Whether the EVE-Scout links drawn on the chain are left out of the chain's wormholes: theraRoute routes them
 		(with its filters), or Settings > Routes use has EVE-Scout off */
 		tr.dropsScoutLines = function() {
-			return tr.anyHub(current()) || (typeof routeSources !== "undefined" && !routeSources.useScout());
+			return tr.dropsScout(current(), typeof routeSources === "undefined" || routeSources.useScout());
 		};
 
 		tr.name = systemName;

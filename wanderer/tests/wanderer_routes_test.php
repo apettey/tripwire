@@ -90,9 +90,9 @@ $now = 2000000000;
 check('stale: polling, read 10 min ago: fresh', wanderer_routes_stale(['mode' => 'polling', 'failures' => 0], $now - 600, $now), false);
 check('stale: polling, read 16 min ago (within the run\'s grace): fresh', wanderer_routes_stale(['mode' => 'polling', 'failures' => 0], $now - 960, $now), false);
 check('stale: polling, read 18 min ago: stale', wanderer_routes_stale(['mode' => 'polling', 'failures' => 0], $now - 1080, $now), true);
-check('stale: live and working, read 40 min ago: fresh', wanderer_routes_stale(['mode' => 'live', 'failures' => 0], $now - 2400, $now), false);
+check('stale: live and working, read 16 min ago: fresh', wanderer_routes_stale(['mode' => 'live', 'failures' => 0], $now - 960, $now), false);
+check('stale: live and working, read 18 min ago: stale (mode live can outlive a stopped worker; reconcile re-reads every 15 min)', wanderer_routes_stale(['mode' => 'live', 'failures' => 0], $now - 1080, $now), true);
 check('stale: live but the last run failed, read 18 min ago: stale', wanderer_routes_stale(['mode' => 'live', 'failures' => 2], $now - 1080, $now), true);
-check('stale: live, read over an hour ago: stale', wanderer_routes_stale(['mode' => 'live', 'failures' => 0], $now - 3700, $now), true);
 check('stale: never read: stale', wanderer_routes_stale(['mode' => 'polling', 'failures' => 0], null, $now), true);
 
 // ---- 2. runs keep their map's holes ----
@@ -170,7 +170,7 @@ try {
     $g = wanderer_routes_graph($db, $mask);
     check('stale (read 20 min ago): listed, no holes', [$g['maps'][0]['stale'], $g['maps'][0]['holes'], $g['maps'][1]['stale']], [true, [], false]);
     $db->prepare("UPDATE fork_wanderer_maps SET mode = 'live', failures = 0 WHERE linkID = ?")->execute([$A['linkID']]);
-    check('live stream up, last run fine (read 20 min ago): fresh', wanderer_routes_graph($db, $mask)['maps'][0]['stale'], false);
+    check('mode live, failures 0 (read 20 min ago): still stale (a stopped worker leaves mode live)', wanderer_routes_graph($db, $mask)['maps'][0]['stale'], true);
     $db->prepare("UPDATE fork_wanderer_maps SET mode = 'polling' WHERE linkID = ?")->execute([$A['linkID']]);
 
     // the link moved to another map: the old map's holes are not served

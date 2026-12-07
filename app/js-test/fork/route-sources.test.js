@@ -136,6 +136,40 @@ describe('Route sources (#209)', () => {
 			assert.deepEqual(out.map(e => e.kind), ['wanderer']);
 		});
 		it('different pairs are kept apart', () => assert.equal(rs.merge([{ kind: 'wanderer', a: J1, b: H }, { kind: 'wanderer', a: J1, b: J2 }]).length, 2));
+		// A fresher copy that can't tell a state (EVE-Scout: mass; a map: no size or life set) doesn't wipe it (review round 1)
+		const crit = { all: [{ key: 'crit' }], avoid: [{ key: 'crit' }] }, small = { all: [{ key: 'small' }], avoid: [{ key: 'small' }] };
+		it('chain critical, EVE-Scout fresher (no mass): still critical', () => {
+			const out = rs.merge([
+				{ kind: 'chain', a: J1, b: THERA, line: 3, updated: 100, judged: crit },
+				{ kind: 'scout', a: J1, b: THERA, updated: 200, hole: rs.scoutHole('XL', 10), judged: clean }
+			]);
+			assert.deepEqual(out[0].judged.avoid.map(r => r.key), ['crit']);
+		});
+		it('chain too small, a map fresher with no size set: still too small', () => {
+			const out = rs.merge([
+				{ kind: 'chain', a: J1, b: H, line: 3, updated: 100, judged: small },
+				{ kind: 'wanderer', a: J1, b: H, linkID: 7, updated: 200, hole: { size: null, unknownSize: true, unknownLife: false }, judged: clean }
+			]);
+			assert.deepEqual(out[0].judged.avoid.map(r => r.key), ['small']);
+		});
+		it('chain EOL, a map fresher with no life set: still EOL; with life set (not EOL): the map wins', () => {
+			const unknownLife = rs.merge([
+				{ kind: 'chain', a: J1, b: H, line: 3, updated: 100, judged: eol },
+				{ kind: 'wanderer', a: J1, b: H, linkID: 7, updated: 200, hole: { size: 'L', unknownLife: true }, judged: clean }
+			]);
+			const knownLife = rs.merge([
+				{ kind: 'chain', a: J1, b: H, line: 3, updated: 100, judged: eol },
+				{ kind: 'wanderer', a: J1, b: H, linkID: 7, updated: 200, hole: { size: 'L', unknownLife: false }, judged: clean }
+			]);
+			assert.deepEqual([unknownLife[0].judged.avoid.map(r => r.key), knownLife[0].judged.avoid], [['eol'], []]);
+		});
+		it('a map says critical, EVE-Scout fresher (no mass): critical kept from the map', () => {
+			const out = rs.merge([
+				{ kind: 'wanderer', a: J1, b: THERA, linkID: 7, mapName: 'M', updated: 100, hole: { size: 'L' }, judged: crit },
+				{ kind: 'scout', a: J1, b: THERA, updated: 200, hole: rs.scoutHole('L', 10), judged: clean }
+			]);
+			assert.deepEqual([out[0].kind, out[0].judged.avoid.map(r => r.key)], ['scout', ['crit']]);
+		});
 	});
 
 	describe("mixed / usesWanderer (when the panel names every leg's source)", () => {
@@ -255,6 +289,48 @@ describe('Route sources (#209)', () => {
 		});
 	});
 
+	// Review round 1: "freshest data wins" also for routes over the chain alone (the panel's own chain plan)
+	describe('chain holes judged with a fresher copy (chainStates / applyChainStates)', () => {
+		const connections = [[J1, H, [], 0], [J1, J2, [], 1], [J2, H, [], 2]];
+		const lines = [[1, 0, [], 'w0'], [2, 0, [], 'w1'], [3, 2, [], 'w2']];
+		const opts = { routeHoleFilters: { eol: true } };
+		const fresherEol = () => rs.wandererEdges(graph([hole(J1, H, { eol: true, updated: Math.floor(NOW / 1000) })]), rs.settings({}));
+		const inputsFor = ctx => ({ connections: connections, extra: fresherEol(), now: NOW,
+			chainJudge: c => routeHoleFilters.entryFor(ctx, c), chainUpdated: () => NOW - 3600000,
+			judge: h => rs.judge(h, routeHoleFilters.settings(opts), false) });
+		it('a clean chain hole a fresher map says is EOL: judged EOL', () => {
+			const ctx = routeHoleFilters.makeContext(lines, opts, {});
+			const states = tr.chainStates(inputsFor(ctx));
+			assert.deepEqual(Object.keys(states), ['0']);
+			assert.deepEqual(states[0].avoid.map(r => r.key), ['eol']);
+		});
+		it('the chain-only route then avoids it (2 holes, not the EOL one)', () => {
+			const before = routeHoleFilters.route(connections, J1, H, routeHoleFilters.makeContext(lines, opts, {}));
+			const ctx = routeHoleFilters.makeContext(lines, opts, {});
+			tr.applyChainStates(ctx, tr.chainStates(inputsFor(ctx)));
+			const after = routeHoleFilters.route(connections, J1, H, ctx);
+			assert.deepEqual([before.path, after.path, after.bad], [[0], [1, 2], 0]);
+		});
+		it('the chain fresher than the map: nothing changes', () => {
+			const ctx = routeHoleFilters.makeContext(lines, opts, {});
+			const inp = Object.assign(inputsFor(ctx), { chainUpdated: () => NOW + 1000 });
+			assert.deepEqual(tr.chainStates(inp), {});
+		});
+	});
+
+	// Review round 1: Settings > Routes use, EVE-Scout
+	describe('EVE-Scout on or off', () => {
+		const list = [link(1, THERA, J1)];
+		it('off: no EVE-Scout links', () => assert.deepEqual(tr.scoutLinks(list, NOW - 60000, NOW, false), []));
+		it('on and fresh: the links', () => assert.strictEqual(tr.scoutLinks(list, NOW - 60000, NOW, true), list));
+		it('on but the last good fetch over 15 minutes ago (or never): none', () =>
+			assert.deepEqual([tr.scoutLinks(list, NOW - 16 * 60000, NOW, true), tr.scoutLinks(list, 0, NOW, true)], [[], []]));
+		it('EVE-Scout lines drawn on the chain: left out when a hub is ticked, or when EVE-Scout is off', () => {
+			const hubs = { thera: true, turnur: false }, none = { thera: false, turnur: false };
+			assert.deepEqual([tr.dropsScout(hubs, true), tr.dropsScout(none, false), tr.dropsScout(none, true)], [true, true, false]);
+		});
+	});
+
 	describe('Favourites panel', () => {
 		const fp = favouritesPanel;
 		// Chain: J1 (you) - A (k-space exit, line 0); favourite H: 7 gates from A, or one hole J1 -> H on a Wanderer map
@@ -282,6 +358,14 @@ describe('Route sources (#209)', () => {
 			const withES = [[2, 1, [], 10], [2, 1, [], 'ES-1']];
 			const ctx = fp.context({ map: { rows: rows }, lines: withES }, J1, [], distances, systems, null, false);
 			assert.equal(ctx.connections.length, 2);
+		});
+		it('the context has its chain holes freshened (theraRoute.freshenChain) before plans use them', () => {
+			let seen = null;
+			global.theraRoute.freshenChain = ctx => { seen = ctx; };
+			try {
+				const ctx = fp.context({ map: { rows: rows }, lines: lines }, J1, [], distances, systems, null, false);
+				assert.strictEqual(seen, ctx);
+			} finally { delete global.theraRoute.freshenChain; }
 		});
 		it('Settings > Routes use, Tripwire chain off: no chain wormholes', () => {
 			global.routeSources.useChain = () => false;

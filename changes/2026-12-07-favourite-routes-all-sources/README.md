@@ -23,7 +23,8 @@ LOW-111 as chips); Jita stays on the chain's own hole. Taken on the dev stack ag
 
 Toggle: Settings > Routes & Navigation > "Routes use:" with Tripwire chain, EVE-Scout (Thera, Turnur) and a box per
 linked Wanderer map, all on by default (key `routeSources`, in the mask defaults allow-list). Unticking a source keeps
-its holes out of Favourites and Destinations routes.
+its holes out of Favourites routes; Destinations always routes from the chain, through the EVE-Scout and Wanderer
+sources ticked here.
 
 ## Tip
 
@@ -40,11 +41,12 @@ No tip: the route shows in the Favourites panel and route strip, where the route
   mask (checked by the mask guard), no request value names one; never the map's token, address or slug. A link moved to
   another map serves nothing until it is read again.
 - Stale data is not used: a map last read over 15 minutes ago (plus 2 minutes, the length of a run) comes without
-  holes, except a live link (event stream up, last run fine) which stays usable for 60 minutes; EVE-Scout data is not
-  used when this browser's last good fetch is over 15 minutes old.
+  holes, live links too (the worker re-reads a live map every 15 minutes); EVE-Scout data is not used when this
+  browser's last good fetch is over 15 minutes old.
 - Routing (`app/js/fork/thera-route.js`, new `app/js/fork/route-sources.js`): one search over gates, the chain's holes,
-  EVE-Scout's and the Wanderer maps'. The same hole on two sources is one edge, the freshest copy's state wins; a hole
-  on the mask's chain stays labelled Tripwire. A hole of unknown size or life is used but its leg says so. Equal length
+  EVE-Scout's and the Wanderer maps'. The same hole on two sources is one edge, the freshest copy's state wins (also
+  for routes over the chain alone), except what that copy can't tell (EVE-Scout: mass; a map: no size or life set),
+  which comes from the copy that can; a hole on the mask's chain stays labelled Tripwire. A hole of unknown size or life is used but its leg says so. Equal length
   prefers the chain's own route; a route that avoids filtered holes beats one that needs them.
 - The Favourites panel line and the route strip name each leg's source: Wanderer legs get a blue ring, "Wormhole
   (Wanderer: <map>)" in the tooltip, and the warp-to signature chip. "Set route in game" sets the gate waypoints as

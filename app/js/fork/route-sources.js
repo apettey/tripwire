@@ -125,7 +125,9 @@ const routeSources = {
 	- on the mask's chain: its chain edges stay (they are drawn on the map), the others go; a fresher copy elsewhere
 	  gives the chain edges its state (judged, hole, `stateFrom`: its label), keeping what only Tripwire flags (preserve
 	  mass, rolling...)
-	- else the freshest copy stays (equally fresh: SOURCE_ORDER, then the first)
+	- else the freshest copy stays (equally fresh: SOURCE_ORDER, then the first); a hole state it can't tell (unknowns)
+	  comes from the freshest copy that can
+	A copy's state never wipes a reason it doesn't know (overlay, unknowns).
 	Every kept edge lists the others in alsoOn: [label]. Returns a new list; the edges are copied, not changed. */
 	merge: function(edges) {
 		const rs = routeSources;
@@ -145,10 +147,23 @@ const routeSources = {
 			const chain = list.filter(function(e) { return e.kind === "chain"; });
 			const others = list.filter(function(e) { return e.kind !== "chain"; });
 			if (!chain.length) {
-				let best = others[0];
-				others.forEach(function(e) { if (fresher(e, best)) { best = e; } });
-				const labels = others.filter(function(e) { return e !== best; }).map(rs.label);
-				out.push(Object.assign({}, best, { alsoOn: labels }));
+				const sorted = others.slice().sort(function(x, y) { return fresher(x, y) ? -1 : fresher(y, x) ? 1 : 0; });
+				const best = sorted[0];
+				const labels = sorted.slice(1).map(rs.label);
+				const kept = Object.assign({}, best, { alsoOn: labels });
+				// what the freshest copy can't tell (EVE-Scout: mass; a map: no size or life set) comes from the freshest
+				// copy that does
+				let unknown = rs.unknowns(best);
+				sorted.slice(1).forEach(function(e) {
+					const theirs = rs.unknowns(e);
+					const take = {};
+					Object.keys(unknown).forEach(function(k) { if (unknown[k] && !theirs[k]) { take[k] = true; unknown[k] = false; } });
+					if (Object.keys(take).length && kept.judged) {
+						const from = function(list) { return (list || []).filter(function(r) { return take[r.key]; }); };
+						kept.judged = { all: kept.judged.all.concat(from(e.judged && e.judged.all)), avoid: kept.judged.avoid.concat(from(e.judged && e.judged.avoid)) };
+					}
+				});
+				out.push(kept);
 				return;
 			}
 			const labels = others.map(rs.label).filter(function(l, i, all) { return all.indexOf(l) === i; });
@@ -160,7 +175,7 @@ const routeSources = {
 				if (newest && (newest.updated || 0) > newestChain) {
 					copy.hole = newest.hole;
 					copy.stateFrom = rs.label(newest);
-					copy.judged = rs.overlay(e.judged, newest.judged);
+					copy.judged = rs.overlay(e.judged, newest.judged, rs.unknowns(newest));
 				}
 				out.push(copy);
 			});
@@ -168,12 +183,22 @@ const routeSources = {
 		return out;
 	},
 
+	/** The hole-state reasons a copy can't tell (it doesn't know them): {eol, crit, small} -> true. EVE-Scout doesn't track
+	mass; a Wanderer hole may have no size or life set (unknownSize, unknownLife). */
+	unknowns: function(edge) {
+		const h = (edge && edge.hole) || {};
+		return { eol: !!h.unknownLife, crit: !!(edge && edge.kind === "scout") || !!h.unknownMass, small: !!h.unknownSize };
+	},
+
 	/** A chain hole's reasons with a fresher copy's state: Tripwire's own flags (preserve mass, rolling...) stay, the
-	hole-state ones (EOL, critical, too small) come from the copy */
-	overlay: function(own, copy) {
+	hole-state ones (EOL, critical, too small) come from the copy, except those the copy doesn't know (unknown: from
+	unknowns), which stay Tripwire's: a copy that can't tell isn't news that the hole is fine */
+	overlay: function(own, copy, unknown) {
 		const STATE = ["eol", "crit", "small"];
-		const keep = function(list) { return (list || []).filter(function(r) { return STATE.indexOf(r.key) < 0; }); };
-		const state = function(list) { return (list || []).filter(function(r) { return STATE.indexOf(r.key) >= 0; }); };
+		unknown = unknown || {};
+		const known = function(r) { return STATE.indexOf(r.key) >= 0 && !unknown[r.key]; };
+		const keep = function(list) { return (list || []).filter(function(r) { return !known(r); }); };
+		const state = function(list) { return (list || []).filter(known); };
 		own = own || { all: [], avoid: [] };
 		copy = copy || { all: [], avoid: [] };
 		return { all: keep(own.all).concat(state(copy.all)), avoid: keep(own.avoid).concat(state(copy.avoid)) };
@@ -286,10 +311,10 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 
 		function rowHtml() {
 			return "<tr id='routeSources-row'><th>Routes use:</th><td>"
-				+ "<div><label title='The holes mapped on this mask&#39;s chain'><input type='checkbox' id='routeSources-tripwire' /> Tripwire chain</label></div>"
+				+ "<div><label title='The holes mapped on this mask&#39;s chain, for Favourites routes (Destinations always route from the chain)'><input type='checkbox' id='routeSources-tripwire' /> Tripwire chain</label></div>"
 				+ "<div><label title='Thera and Turnur connections from EVE-Scout (choose the hubs under Routes through)'><input type='checkbox' id='routeSources-eveScout' /> EVE-Scout (Thera, Turnur)</label></div>"
 				+ "<div class='routeSources-maps'></div>"
-				+ "<div class='theraRoute-hint'>Favourites and Destinations routes take the shortest way through every source ticked here. Data over 15 minutes old is skipped.</div>"
+				+ "<div class='theraRoute-hint'>Favourites routes take the shortest way through every source ticked here; Destinations routes from the chain through EVE-Scout and the Wanderer maps ticked here. Data over 15 minutes old is skipped.</div>"
 				+ "</td></tr>";
 		}
 

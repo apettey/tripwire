@@ -347,6 +347,7 @@ const favouritesPanel = {
 	@param systems appData.systems-like lookup
 	@param ignore avoid list, see passable
 	@param dropScout leave out EVE-Scout links drawn on the chain (when theraRoute routes them, with its filters)
+	The chain's holes are judged with a fresher copy's state from another source when there is one (theraRoute.freshenChain)
 	Settings > Routes use with the Tripwire chain off (routeSources): no chain wormholes (gate routes only, plus what
 	theraRoute finds through the other sources) */
 	context: function(result, startSystemID, exits, distances, systems, ignore, dropScout) {
@@ -354,7 +355,7 @@ const favouritesPanel = {
 		const lines = (result && result.lines) || [];
 		const start = favouritesPanel.toID(startSystemID);
 		const chain = favouritesPanel.chainSystems(rows);
-		return {
+		const ctx = {
 			rows: rows, lines: lines, start: start, chain: chain, exits: exits || [], distances: distances, systems: systems || {}, ignore: ignore || null,
 			connections: typeof routeSources !== "undefined" && routeSources.useChain && !routeSources.useChain() ? []
 				: rally.systemConnections(rows, lines).filter(function(c) { return !(dropScout && favouritesPanel.isScoutLine(lines[c[3]])); }),
@@ -362,6 +363,9 @@ const favouritesPanel = {
 			startKSpace: !!(start && favouritesPanel.isKSpace((systems || {})[start])),
 			holeFilters: typeof routeHoleFilters !== "undefined" && routeHoleFilters.contextFor ? routeHoleFilters.contextFor(lines) : null	// avoid EOL / crit / ... holes
 		};
+		// a chain hole's state from a fresher copy on another source (EVE-Scout, a Wanderer map): also for chain-only routes
+		if (typeof theraRoute !== "undefined" && typeof theraRoute.freshenChain === "function") { theraRoute.freshenChain(ctx); }
+		return ctx;
 	},
 
 	/** A chain line for an EVE-Scout connection (upstream's supplier gives them wormhole id 'ES-<id>') */
