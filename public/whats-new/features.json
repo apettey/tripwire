@@ -1,6 +1,16 @@
 {
   "features": [
     {
+      "pr": 216,
+      "date": "2026-12-07",
+      "title": "Loops as rings on the chain map",
+      "description": "When two holes lead to the same system, the chain map now draws that system once and joins both holes to it, instead of a small round copy. Each loop is shaded as a ring with a \"Loop · N holes\" chip, and hovering a system on a loop lights its shortest way home and compares the ways (\"Home via DEA: 3 jumps · via AAABCA: 6 jumps\").\n\nIt works in every chain layout, and there is a new one, Graph (loops as rings), in Settings > Chain Map > Chain Renderer. Prefer the round copies? Turn it off in Settings > Chain Map.",
+      "images": [
+        { "src": "whats-new/img/pr-216-loop-rings.png", "caption": "A loop of 9 holes drawn as a ring: the system is shown once, with its other hole's name under it" },
+        { "src": "whats-new/img/pr-216-loop-way-home.png", "caption": "Hovering a system on the loop lights its shortest way home" }
+      ]
+    },
+    {
       "pr": 213,
       "date": "2026-12-06",
       "title": "Wanderer sync: problem history and Discord alerts",
