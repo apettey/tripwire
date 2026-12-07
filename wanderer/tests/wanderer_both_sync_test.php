@@ -731,6 +731,18 @@ try {
     $db->prepare('UPDATE signatures SET name = "AC" WHERE id = ?')->execute([$abc5]);
     $run5('change');
     $run5();
+    // Tripwire's clean-up drops the hole while Wanderer still has it: the name stays in Wanderer and comes back with it
+    $db->prepare('UPDATE fork_wanderer_objects SET expiresAt = ? WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?) AND kind = "hole" AND wandererKey = ?')
+        ->execute([time() - 60, $mask5, 'c0000000-0000-4000-8000-000000000001']);
+    $hc = q($db, 'SELECT id FROM wormholes WHERE initialID = ? OR secondaryID = ?', [$abc5, $abc5])[0]['id'];
+    $db->prepare('DELETE FROM wormholes WHERE id = ?')->execute([$hc]);
+    $db->prepare('DELETE FROM signatures WHERE maskID = ? AND signatureID IN ("abc123", "xyz789")')->execute([$mask5]);
+    $run5();
+    $abc5 = (int) twSig($db, $mask5, 'abc123')['id'];
+    check("names: a hole Tripwire's clean-up dropped while Wanderer keeps it: its name stays and comes back", [$sysName(J2), $twName($abc5), $wName(HOME, 'ABC-123')], ['AC', 'AC', 'AC']);
+    $writes = [];
+    $run5();
+    check('names: then quiet', $writes, []);
 
     $setSysName(NEWJ, 'Typed in W');
     $db->prepare('UPDATE signatures SET name = NULL WHERE id = ?')->execute([$pqr5]);

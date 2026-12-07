@@ -609,13 +609,13 @@ function wanderer_push_link_state(array $state, array $have) {
 }
 
 /**
- * Systems whose 'marked' (wanderer_push_index) only came from a temporary name the push set itself ($rows: the push's
- * name records, wanderer_push_names): not marked (the push may still lay them out and remove them when bare).
+ * Systems whose 'marked' (wanderer_push_index) only came from a temporary name the push wrote itself ($rows: the push's
+ * name records, wanderer_push_names, 'set'; not one a Wanderer user typed, even the same as Tripwire's): not marked (the push may still lay them out and remove them when bare).
  */
 function wanderer_push_names_unmark(array $w, array $rows) {
     foreach ($rows as $id => $r) {
         $sys = $w['systems'][(int) $id] ?? null;
-        if ($sys && $sys['tname'] !== null && wanderer_name_same($sys['tname'], $r['state']['name'] ?? null)) $w['systems'][(int) $id]['marked'] = $sys['markedOther'];
+        if ($sys && $sys['tname'] !== null && !empty($r['state']['set']) && wanderer_name_same($sys['tname'], $r['state']['name'] ?? null)) $w['systems'][(int) $id]['marked'] = $sys['markedOther'];
     }
     return $w;
 }
@@ -630,17 +630,20 @@ function wanderer_push_names_unmark(array $w, array $rows) {
  * it last set or found]]], fork_wanderer_pushed kind 'tname'); $w: wanderer_push_index(); $creating: [system id => true]
  * the push adds this run; $skip: ["low:high" => true] connections Wanderer won't have (a Wanderer user deleted it while
  * Tripwire keeps the hole, one the import knows is gone, a gate or jump bridge there: wanderer_push_drop_solo's), left out
- * as the import's view of the map leaves them out. Returns [['key' => system id, 'write' => bool (PUT /systems/<id> temporary_name 'value'),
- * 'value' => the name sent ('' clears), 'save' => the name to record (null: none), 'forget' => drop the record (the
- * system is off the map)], 'pending' => int
+ * as the import's view of the map leaves them out; $extra: ["low:high" => [system, system]] wormhole connections only
+ * Wanderer has that stay on the map (a Wanderer user's, one Tripwire's clean-up dropped while Wanderer keeps it): part of
+ * the tree, but a system reached through one has no say. Returns [['key' => system id, 'write' => bool (PUT /systems/<id> temporary_name 'value'),
+ * 'value' => the name sent ('' clears), 'save' => the name to record (null: none), 'set' => whether it is the push's
+ * own (written by it), 'forget' => drop the record (the system is off the map)], 'pending' => int
  * (named systems not on the map until this run adds them: named next run)].
  */
-function wanderer_push_names(array $desired, array $rows, array $w, $home, array $creating, array $skip = []) {
+function wanderer_push_names(array $desired, array $rows, array $w, $home, array $creating, array $skip = [], array $extra = []) {
     $edges = [];
     foreach ($desired['conns'] as $key => $c) if (!isset($skip[$key])) $edges[] = [(int) $c['source'], (int) $c['target'], (string) $key];
+    foreach ($extra as $key => [$a, $b]) if (!isset($desired['conns'][$key])) $edges[] = [(int) $a, (int) $b, (string) $key];
     $root = (int) $home;
-    $inChain = function ($id) use ($desired) { foreach ($desired['conns'] as $c) if ((int) $c['source'] === $id || (int) $c['target'] === $id) return true; return false; };
-    if (!$inChain($root) && !isset($w['systems'][$root])) $root = (int) ($w['home'] ?? 0);
+    // (as the import: the mask's home when it is on the map, else the system marked Home)
+    if (!isset($w['systems'][$root])) $root = (int) ($w['home'] ?? 0);
     $parents = wanderer_name_parents($edges, $root);
     // what each system is named from: [system => [connection key => name of the side in the other system]] (the holes'
     // names, wanderer_push_desired; not a return bookmark, "!AA" / "<AA": hole-naming.js RETURN_PREFIXES)
@@ -652,14 +655,24 @@ function wanderer_push_names(array $desired, array $rows, array $w, $home, array
     $want = [];   // system => name (null: none); a system left out has no say
     foreach ($desired['systems'] as $id => $_) {
         $id = (int) $id;
-        if (isset($parents[$id])) { $want[$id] = $from[$id][$parents[$id]] ?? null; continue; }
+        if (isset($parents[$id])) {
+            // (reached through a connection only Wanderer has: no say)
+            if (isset($desired['conns'][$parents[$id]]) && !isset($skip[$parents[$id]])) $want[$id] = $from[$id][$parents[$id]] ?? null;
+            continue;
+        }
         if ($id === $root) { $want[$id] = null; continue; }
         $names = array_values(array_unique(array_filter($from[$id] ?? [], function ($n) { return $n !== null; })));
         if (count($names) === 1) $want[$id] = $names[0];
         elseif (!$names) $want[$id] = null;
     }
-    foreach ($rows as $id => $_) if (!array_key_exists((int) $id, $want) && !isset($desired['systems'][(int) $id])) $want[(int) $id] = null;
     $out = ['actions' => [], 'pending' => 0];
+    // a recorded system out of Tripwire's chain now has no say (its hole may come back: Tripwire's clean-up of one Wanderer
+    // still has, wanderer_both_protect); its record goes once it is off the map
+    foreach ($rows as $id => $_) {
+        if (!array_key_exists((int) $id, $want) && !isset($desired['systems'][(int) $id]) && !isset($w['systems'][(int) $id])) {
+            $out['actions'][] = ['key' => (int) $id, 'write' => false, 'value' => '', 'save' => null, 'set' => false, 'forget' => true];
+        }
+    }
     ksort($want);
     foreach ($want as $id => $name) {
         $row = $rows[$id] ?? null;
@@ -667,14 +680,15 @@ function wanderer_push_names(array $desired, array $rows, array $w, $home, array
         if (!$sys) {
             // not on the map: nothing to name (Wanderer clears a system's temporary name when it comes back)
             if ($name !== null && isset($creating[$id])) $out['pending']++;
-            if ($row) $out['actions'][] = ['key' => $id, 'write' => false, 'value' => '', 'save' => null, 'forget' => true];
+            if ($row) $out['actions'][] = ['key' => $id, 'write' => false, 'value' => '', 'save' => null, 'set' => false, 'forget' => true];
             continue;
         }
         // (a blank is recorded too: a name Tripwire gives it later is then a change, not a first look)
         $old = $row['state']['name'] ?? null;
         $write = wanderer_name_take($sys['tname'], $name, $old, $row !== null);
         if (!$write && $row && $old === $name) continue;
-        $out['actions'][] = ['key' => $id, 'write' => $write, 'value' => $name ?? '', 'save' => $name, 'forget' => false];
+        // ('set': the name on the map is one the push wrote, not a Wanderer user's: wanderer_push_names_unmark)
+        $out['actions'][] = ['key' => $id, 'write' => $write, 'value' => $name ?? '', 'save' => $name, 'set' => $write && $name !== null, 'forget' => false];
     }
     return $out;
 }

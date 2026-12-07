@@ -524,8 +524,17 @@ check('names: a side with no signature ID yet still names the system it leads to
     [[J2, true, 'A', 'A', false]]);
 check('names: no home: return bookmarks ("!A", "!AA") neither name a system nor stand against a name', $acts(['actions' => $named(wanderer_push_names($dn, [], $nsys([HOME => null, J2 => null, J3 => null]), 0, []))]),
     [[J2, true, 'A', 'A', false]]);
-$um = wanderer_push_names_unmark($nsys([HOME => null, J2 => 'A', J3 => 'Mine']), [J2 => ['state' => ['name' => 'A']], J3 => ['state' => ['name' => 'A']]]);
-check('names: a name the push set doesn\'t mark a system; one typed in Wanderer does', [$um['systems'][J2]['marked'], $um['systems'][J3]['marked'], $um['systems'][HOME]['marked']], [false, true, true]);
+$um = wanderer_push_names_unmark($nsys([HOME => null, J2 => 'A', J3 => 'Mine', 31000400 => 'Z']),
+    [J2 => ['state' => ['name' => 'A', 'set' => true]], J3 => ['state' => ['name' => 'A', 'set' => true]], 31000400 => ['state' => ['name' => 'Z', 'set' => false]]]);
+check('names: a name the push wrote doesn\'t mark a system; one typed in Wanderer does (also when Tripwire has the same)',
+    [$um['systems'][J2]['marked'], $um['systems'][J3]['marked'], $um['systems'][31000400]['marked'], $um['systems'][HOME]['marked']], [false, true, true, true]);
+$sp = wanderer_push_names($d, [], $nsys([HOME => null, J2 => null, J3 => null]), HOME, []);
+check('names: a written name is the push\'s own, a found one not', [array_column($sp['actions'], 'set', 'key')[J2], array_column(wanderer_push_names($d, [], $nsys([HOME => null, J2 => 'A']), HOME, [])['actions'], 'set', 'key')[J2]], [true, false]);
+$gone = $d; unset($gone['conns'][HOME . ':' . J2]); $gone['systems'] = [J2 => true, J3 => true];
+check('names: a system out of Tripwire\'s chain but still on the map: left as it is (its hole may come back)',
+    $acts(wanderer_push_names($gone, [J2 => ['state' => ['name' => 'A', 'set' => true]]], $nsys([HOME => null, J2 => 'A', J3 => null]), HOME, [], [], [HOME . ':' . J2 => [HOME, J2]])), [[J3, false, '', null, false]]);
+check('names: and its record goes once it is off the map', $acts(['actions' => array_values(array_filter(wanderer_push_names($gone, [31000400 => ['state' => ['name' => 'A', 'set' => true]]], $nsys([HOME => null]), HOME, [])['actions'],
+    function ($a) { return $a['key'] === 31000400; }))]), [[31000400, false, '', null, true]]);
 check('names: a link records no name where Wanderer has none (so it is still sent)', [wanderer_push_link_state(['temporary_name' => 'A'], [])['temporary_name'],
     wanderer_push_link_state(['temporary_name' => 'A'], ['temporary_name' => 'X'])['temporary_name'], array_key_exists('temporary_name', wanderer_push_link_state(['type' => 'N062'], []))], [null, 'A', false]);
 $named = ['systemID' => HOME, 'state' => ['eve_id' => 'ABC-123', 'temporary_name' => 'A']];

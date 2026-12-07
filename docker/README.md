@@ -1160,7 +1160,7 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   several Home marks, the lowest id, both ways). The push records the system names it set or found, blanks too (`fork_wanderer_pushed` kind
   `tname`, key the system id, `{name}`; not part of the push's mapping; forgotten when the system leaves the map); both
   ways, a system name it couldn't write (refused, or over the run's write cap) keeps the import from taking Wanderer's
-  name for that side (`unsent` `sys:<id>`; a signature's unsent name holds back only its own side), and a temporary name it set does not count as a
+  name for that side (`unsent` `sys:<id>`; a signature's unsent name holds back only its own side), and a temporary name it wrote itself (not one a Wanderer user typed, even the same) does not count as a
   Wanderer user's mark (the push may still lay out and remove that system). A system the push adds is named on the next
   run (pending; Wanderer's batch create takes no name). **Rules** (`wanderer_name_take`, both directions; names compared
   as Wanderer holds them, 12 characters, trimmed, so a long name never goes back and forth): only a name the other side
@@ -1168,7 +1168,9 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   and a name a side has is kept, so each side keeps its own. After that a name goes over only when the other side changed
   it since the sync last looked; a blank clears a name only where that side still has the name the sync carried, never
   one typed there, and a name cleared on one side is not filled again while the other keeps the same one. Both ways: the
-  push runs first, so Tripwire wins a tie; no echo (a name that came in is the other side's already). Known limits: a
+  push runs first, so Tripwire wins a tie; no echo (a name that came in is the other side's already). A system out of Tripwire's chain but still on the map
+  (a hole Tripwire's clean-up dropped while Wanderer keeps it), or reached only through a connection only Wanderer has,
+  is left as it is. Known limits: a
   name longer than 12 characters is clipped in Wanderer; homes that differ between the two sides can put a name on an
   extra side of a loop; the chain label still goes out as the signature's description too.
 - **Several maps.** A mask links up to 5 maps (`WANDERER_MAX_LINKS`; the same map once), each in its own direction, with

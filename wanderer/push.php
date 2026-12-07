@@ -241,7 +241,7 @@ function wanderer_push_apply(PDO $db, $linkID, $base, $slug, $token, array $acti
             $bump('updated', 'sys');
         }
         if ($n['forget']) wanderer_push_forget($db, $linkID, 'tname', $n['key']);
-        else wanderer_push_save($db, $linkID, 'tname', $n['key'], ['origin' => 'adopted', 'seen' => 1, 'state' => ['name' => $n['save']]]);
+        else wanderer_push_save($db, $linkID, 'tname', $n['key'], ['origin' => 'adopted', 'seen' => 1, 'state' => ['name' => $n['save'], 'set' => $n['set']]]);
     }
 
     // Removals (a 404 is fine: already gone)
@@ -360,7 +360,15 @@ function wanderer_push_run(PDO $db, array $row, array $opts = []) {
         foreach ($withoutSolo['conns'] as $key => $_) {
             if (!empty($mapping['conn:' . $key]['dismissed']) || isset($opts['gone']['conn:' . $key]) || (isset($w['others'][$key]) && !isset($w['conns'][$key]))) $skip[$key] = true;
         }
-        $names = wanderer_push_names($withoutSolo, $nameRows, $w, $opts['home'], $creating, $skip);
+        // (and the map's own wormhole connections that stay: the import's tree has them)
+        $extra = [];
+        foreach ($w['conns'] as $key => $c) {
+            if (isset($withoutSolo['conns'][$key])) continue;
+            $m = $mapping['conn:' . $key] ?? null;
+            if ($m && empty($m['dismissed']) && !isset($opts['protect']['conn:' . $key])) continue;   // the push removes it
+            $extra[$key] = [(int) $c['source'], (int) $c['target']];
+        }
+        $names = wanderer_push_names($withoutSolo, $nameRows, $w, $opts['home'], $creating, $skip, $extra);
     }
     $counts = $held ? ['created' => 0, 'adopted' => 0, 'updated' => 0, 'removed' => 0, 'dismissed' => 0, 'moved' => 0, 'errors' => 0, 'pending' => 0, 'byKind' => [], 'fatal' => null]
         : wanderer_push_apply($db, $link, $row['baseUrl'], $row['mapSlug'], $token, $actions, $names['actions']);
