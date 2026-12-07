@@ -138,7 +138,8 @@ const theraRoute = {
 	},
 
 	/** The wormholes of every source as route edges, one per hole (routeSources.merge). o: as search (connections, links,
-	extra, chainJudge, chainUpdated, judge, now) */
+	extra, chainJudge, chainUpdated, judge, now), rejected: {pairKey: true} EVE-Scout links Routes through rejects
+	(rejectedPairs) */
 	holeEdges: function(o) {
 		const none = { all: [], avoid: [] };
 		const now = o.now || Date.now();
@@ -158,6 +159,9 @@ const theraRoute = {
 		(o.extra || []).forEach(function(e) {
 			const a = theraRoute.toID(e && e.a), b = theraRoute.toID(e && e.b);
 			if (!a || !b || a === b) { return; }
+			// a Thera / Turnur hole EVE-Scout lists but Routes through rejects (ship size, hours left, hub off) isn't
+			// taken from another source either
+			if (o.rejected && typeof routeSources !== "undefined" && o.rejected[routeSources.pairKey(a, b)]) { return; }
 			holes.push(Object.assign({}, e, { a: a, b: b, judged: (o.judge && o.judge(e.hole)) || none }));
 		});
 		return typeof routeSources !== "undefined" ? routeSources.merge(holes) : holes;
@@ -184,6 +188,18 @@ const theraRoute = {
 	under Routes through: hubSettings, theraRoute.settings) or while EVE-Scout is off under Routes use (scoutOn false) */
 	dropsScout: function(hubSettings, scoutOn) {
 		return !!theraRoute.anyHub(hubSettings) || !scoutOn;
+	},
+
+	/** The system pairs (routeSources.pairKey) of the EVE-Scout links that are not usable: {key: true} */
+	rejectedPairs: function(all, usable) {
+		const ok = {};
+		(usable || []).forEach(function(l) { ok[l.id] = true; });
+		const out = {};
+		(all || []).forEach(function(l) {
+			const hub = theraRoute.hubOf(l), other = theraRoute.toID(l && l.in_system_id);
+			if (!ok[l.id] && hub && other && typeof routeSources !== "undefined") { out[routeSources.pairKey(other, hub)] = true; }
+		});
+		return out;
 	},
 
 	/** Put chainStates into a routeHoleFilters context: its per-line reasons (entryFor's memo) become these */
@@ -623,12 +639,14 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 			const useScout = scoutOn();
 			if (useScout && !lastFetch) { setTimeout(refresh, 0); }	// first route asked for: load the list now
 			const now = Date.now();
-			const usable = useScout ? tr.usableLinks(links(), current(), now) : [];
+			const all = useScout ? links() : [];
+			const usable = useScout ? tr.usableLinks(all, current(), now) : [];
+			const rejected = tr.rejectedPairs(all, usable);
 			const extra = typeof routeSources !== "undefined" && routeSources.edges ? routeSources.edges() : [];
 			if (!usable.length && !extra.length) { return null; }
 			const filterSettings = typeof routeHoleFilters !== "undefined" ? routeHoleFilters.settings(options) : null;
 			const oneWay = typeof routeHoleFilters !== "undefined" && routeHoleFilters.oneWay();
-			return { now: now, usable: usable, extra: extra, filterSettings: filterSettings, oneWay: oneWay,
+			return { now: now, usable: usable, extra: extra, rejected: rejected, filterSettings: filterSettings, oneWay: oneWay,
 				chainJudge: holeFilters ? function(c) { return routeHoleFilters.entryFor(holeFilters, c); } : null,
 				updated: chainUpdated(lines),
 				judge: typeof routeSources !== "undefined" ? function(hole) { return routeSources.judge(hole, filterSettings, oneWay); } : null };
@@ -643,6 +661,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 					return c[0] + "-" + c[1] + "-" + c[3] + (j ? ":" + j.all.map(function(r) { return r.key; }).join(",") + "/" + j.avoid.length : "") + "@" + updated(c);
 				}),
 				inp.usable.map(function(l) { return l.id + ":" + l.in_system_id + ":" + l.out_system_id + ":" + l.updated_at + ":" + Math.floor((tr.hoursLeft(l, now) || 0)); }),
+				Object.keys(inp.rejected || {}).sort(),
 				typeof routeSources !== "undefined" && routeSources.edgesKey ? routeSources.edgesKey()
 					: inp.extra.map(function(e) { return e.linkID + ":" + e.a + "-" + e.b + ":" + e.updated + ":" + JSON.stringify(e.hole); }),
 				inp.filterSettings, inp.oneWay]);
@@ -657,7 +676,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 			const hit = cache.filter(function(c) { return c.key === key; })[0];
 			if (hit) { return hit.result; }
 			const result = tr.search({ sources: sources, gateMap: gateMap(), systems: appData.systems, safe: safe || false, ignore: avoid,
-				connections: connections, links: usable, extra: extra, chainJudge: chainJudge, chainUpdated: updated, now: now, judge: inp.judge });
+				connections: connections, links: usable, extra: extra, rejected: inp.rejected, chainJudge: chainJudge, chainUpdated: updated, now: now, judge: inp.judge });
 			cache.unshift({ key: key, result: result });
 			cache.length = Math.min(cache.length, 6);
 			return result;
@@ -673,7 +692,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 			const key = inputsKey(inp, [], "chainStates", null, ctx.connections);
 			let hit = freshCache.filter(function(c) { return c.key === key; })[0];
 			if (!hit) {
-				hit = { key: key, states: tr.chainStates({ connections: ctx.connections, links: inp.usable, extra: inp.extra, chainJudge: inp.chainJudge,
+				hit = { key: key, states: tr.chainStates({ connections: ctx.connections, links: inp.usable, extra: inp.extra, rejected: inp.rejected, chainJudge: inp.chainJudge,
 					chainUpdated: inp.updated, now: inp.now, judge: inp.judge }) };
 				freshCache.unshift(hit);
 				freshCache.length = Math.min(freshCache.length, 4);

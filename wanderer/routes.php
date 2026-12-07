@@ -9,7 +9,8 @@
 //   type      the hole type when a side was scanned ("H296"), else Wanderer's wormhole_type, else null
 //   size      from ship_size_type: 'S' frigate, 'M' medium, 'VL' freighter, 'XL' capital; null when not set (2, large, is
 //             Wanderer's default and so says nothing)
-//   eol       time_status 1 (<1h) or 2 (<4h); life: false when time_status is 0 (Wanderer's default: nobody set it)
+//   eol       time_status 1 (<1h) or 2 (<4h); life: false when time_status is 0 or 5 (Wanderer's default, and the 24h
+//             its clean-up turns 0 into at once: nobody set it, wanderer/model.php)
 //   mass      'stable' | 'destab' | 'critical'
 //   sigA/sigB the signature IDs on each side ("ABC-123"), null when not known
 //   updated   the connection's updated_at (unix), for "the freshest copy of a hole wins"
@@ -60,7 +61,7 @@ function wanderer_route_holes(array $systems, array $signatures, array $gone = [
             'a' => $a, 'b' => $b,
             'type' => is_string($type) && wanderer_hole_code($type) ? $type : null,
             'size' => array_key_exists('ship_size_type', $c) && $c['ship_size_type'] !== null ? (WANDERER_ROUTE_SIZES[(int) $c['ship_size_type']] ?? null) : null,
-            'eol' => $ts === 1 || $ts === 2, 'life' => $ts !== 0,
+            'eol' => $ts === 1 || $ts === 2, 'life' => $ts !== 0 && $ts !== 5,
             'mass' => wanderer_mass($c['mass_status'] ?? 0),
             'sigA' => $h ? wanderer_routes_sig($h['state']['sigA']) : null, 'sigB' => $h ? wanderer_routes_sig($h['state']['sigB']) : null,
             'updated' => wanderer_unix($c['updated_at'] ?? null) ?? wanderer_unix($c['inserted_at'] ?? null),

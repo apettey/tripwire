@@ -368,6 +368,19 @@ describe('Route sources (#209)', () => {
 		});
 	});
 
+	// Review round 5: a Thera hole EVE-Scout lists but Routes through rejects isn't taken from a Wanderer map either
+	describe('EVE-Scout links Routes through rejects', () => {
+		it('their pairs', () => {
+			const ok = link(1, THERA, J1), no = link(2, THERA, J2);
+			assert.deepEqual(tr.rejectedPairs([ok, no], [ok]), { [rs.pairKey(J2, THERA)]: true });
+		});
+		it("a map's copy of a rejected EVE-Scout hole is left out; other map holes stay", () => {
+			const extra = rs.wandererEdges(graph([hole(J2, THERA), hole(J1, H)]), rs.settings({}));
+			const edges = tr.holeEdges({ extra: extra, rejected: { [rs.pairKey(J2, THERA)]: true }, now: NOW });
+			assert.deepEqual(edges.map(e => rs.pairKey(e.a, e.b)), [rs.pairKey(J1, H)]);
+		});
+	});
+
 	// Review round 1: Settings > Routes use, EVE-Scout
 	describe('EVE-Scout on or off', () => {
 		const list = [link(1, THERA, J1)];

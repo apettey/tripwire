@@ -73,6 +73,10 @@ check('pure: EOL (time_status 2), medium (ship_size_type 1), life known', [$h7['
 $h2 = $byPair[HOME . '-' . J2];
 check('pure: time_status 0 = life not known; ship_size_type 2 (the default) = size not known', [$h2['eol'], $h2['life'], $h2['size']], [false, false, null]);
 check('pure: mass from mass_status', $byPair[J2 . '-' . LOW]['mass'], 'destab');
+// review round 5: 5 (24h) is what Wanderer's clean-up turns its default 0 into at once: nobody set it either; 6 (48h) was
+$ts5 = $sysJson; foreach ($ts5['data']['connections'] as &$c) $c['time_status'] = 5; unset($c);
+$ts6 = $sysJson; foreach ($ts6['data']['connections'] as &$c) $c['time_status'] = 6; unset($c);
+check('pure: time_status 5 (24h, the default after clean-up) = life not known; 6 (48h) known', [wanderer_route_holes($ts5, $sigJson)[0]['life'], wanderer_route_holes($ts6, $sigJson)[0]['life']], [false, true]);
 check('pure: updated is the connection\'s updated_at', is_int($h2['updated']) && abs($h2['updated'] - time()) < 7 * 86400, true);
 $sigs = array_filter([$h2['sigA'], $h2['sigB']]);
 check('pure: signature IDs as "ABC-123"', $sigs !== [] && count(array_filter($sigs, function ($s) { return preg_match('/^[A-Z]{3}-\d{3}$/', $s); })) === count($sigs), true);

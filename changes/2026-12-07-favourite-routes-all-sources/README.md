@@ -36,7 +36,8 @@ No tip: the route shows in the Favourites panel and route strip, where the route
   connections right after its successful snapshot read (`wanderer_routes_save` in `wanderer/sync.php` and
   `wanderer/push.php`; a push run saves after its writes, without the connections it just removed), one row per link in the new table `fork_wanderer_routes` (created on first use; the worker's
   hourly sweep removes rows of deleted links). Per hole: systems, type, size, EOL, mass, the signature IDs and
-  `updated_at`. The browser never calls Wanderer; the token never leaves the server.
+  `updated_at`; Wanderer's defaults (life 0 or the 24h its clean-up makes of it, size "large", mass "normal") count as
+  not known. The browser never calls Wanderer; the token never leaves the server.
 - New endpoint `public/route_graph.php` (GET): the session mask's enabled links with their holes. Only the session's
   mask (checked by the mask guard), no request value names one; never the map's token, address or slug (a map whose
   name wasn't read yet is "Map <link>"). Push-only maps are included, as #209 asks: everyone on the mask can route
@@ -54,6 +55,8 @@ No tip: the route shows in the Favourites panel and route strip, where the route
 - Destinations: a route through EVE-Scout or a Wanderer map that needs a filtered hole no longer beats a clean chain
   exit, and it judges chain holes with a fresher copy's state too
   (`theraRoute.freshenChain`).
+- A Thera / Turnur hole EVE-Scout lists but Settings > Routes through rejects (ship size, hours left, hub off) isn't
+  taken from a Wanderer map instead.
 - The Favourites panel line and the route strip name each leg's source: Wanderer legs get a blue ring, "Wormhole
   (Wanderer: <map>)" in the tooltip, and the warp-to signature chip. "Set route in game" sets the gate waypoints as
   before; hole jumps are legs the pilot takes.
