@@ -242,9 +242,10 @@ const loopRings = {
 
 	/** Light the fewest-jumps way home of a system on a loop on the overlay canvas, with its ways home above it; null
 	clears it. view: { renderer, drawn (Map edge -> { node }), layoutOf(graph node) -> drawn node (position, domNode,
-	requestedSize), overlay, fp: { cx, cy }, nodes: all drawn nodes of the map } */
+	requestedSize), overlay, fp: { cx, cy }, nodes: all drawn nodes of the map (only these are lit or cleared: each map of
+	a tab, each Graph component, is a view of its own) } */
 	light: function(view, gnode) {
-		const overlay = view.overlay, ctx = overlay.getContext("2d");
+		const overlay = view.overlay, ctx = overlay.getContext("2d"), mine = loopRings.nodesOf(view);
 		ctx.setTransform(1, 0, 0, 1, 0, 0);
 		ctx.clearRect(0, 0, overlay.width, overlay.height);
 		view.nodes.forEach(function(n) { if (n.domNode) { n.domNode.classList.remove("graph-home-node"); } });
@@ -255,7 +256,7 @@ const loopRings = {
 			forkUsage.track("loopRings", "hover");
 		}
 		const at = view.layoutOf(gnode);
-		if (!at) { return; }
+		if (!at || !mine.has(at)) { return; }
 		const text = chainGraph.waysHomeText(gnode.waysHome);
 		if (text) {
 			const label = document.createElement("div");
@@ -274,12 +275,12 @@ const loopRings = {
 		ctx.lineCap = "round";
 		at.domNode.classList.add("graph-home-node");
 		(gnode.wayHome || []).forEach(function(edge) {
+			const d = view.drawn.get(edge);
+			if (!d) { return; }	// not drawn on this map
 			[edge.from, edge.to].forEach(function(id) {
 				const n = view.graph.byId[id], l = n && view.layoutOf(n);
-				if (l && l.domNode) { l.domNode.classList.add("graph-home-node"); }
+				if (l && l.domNode && mine.has(l)) { l.domNode.classList.add("graph-home-node"); }
 			});
-			const d = view.drawn.get(edge);
-			if (!d) { return; }
 			ctx.beginPath();
 			ctx.moveTo(d.node.position.x, d.node.position.y);
 			(view.draw || view.renderer.drawConnection).call(view.renderer, ctx, d.node);
@@ -297,12 +298,20 @@ const loopRings = {
 		return overlay;
 	},
 
-	/** Hover: light the way home of each system on a loop */
+	/** The drawn nodes of a view, as a Set */
+	nodesOf: function(view) {
+		if (!view.nodeSet) { view.nodeSet = new Set(view.nodes || []); }
+		return view.nodeSet;
+	},
+
+	/** Hover: light the way home of each system on a loop drawn on this view (map / Graph component); the other maps'
+	systems keep their own view's hover */
 	hoverAll: function(view) {
+		const mine = loopRings.nodesOf(view);
 		view.graph.visible.forEach(function(n) {
 			if (!n.cycles || !n.cycles.length) { return; }
 			const l = view.layoutOf(n);
-			if (!l || !l.domNode) { return; }
+			if (!l || !l.domNode || !mine.has(l)) { return; }
 			l.domNode.classList.add("graph-on-loop");
 			$(l.domNode).off(".loopRings").on("mouseenter.loopRings", function() { loopRings.light(view, n); })
 				.on("mouseleave.loopRings", function() { loopRings.light(view, null); });

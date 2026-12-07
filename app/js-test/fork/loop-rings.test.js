@@ -216,6 +216,84 @@ describe('Loop rings in the tree layouts', () => {
 		const g = chainGraph.analyse(chainGraph.build(c.map, c.lines, c.holeSides), []);
 		assert.deepStrictEqual(g.byId[5].waysHome[0], { via: 'CH', jumps: 1 });
 	});
+	describe('hover with two maps (two homes, or two Graph components)', () => {
+		// H1 -> A -> B, A -> C, loop B -> C; H2 -> D -> E, D -> F, loop E -> F; and a loop-free H3 -> G
+		const c = chainOf([
+			[1, null, '31000001'], [2, null, '31000002'], [11, null, '31000003'],
+			[3, 1, '31000010', 'A'], [4, 2, '31000040', 'D'], [12, 11, '31000070', 'G'],
+			[5, 3, '31000020', 'B'], [6, 3, '31000030', 'C'], [7, 4, '31000050', 'E'], [8, 4, '31000060', 'F'],
+			[9, 5, '31000030', 'BC', ['loop']], [10, 7, '31000060', 'EF', ['loop']]
+		]);
+		const el = () => {
+			const set = new Set();
+			return { handlers: {}, classList: { add: k => set.add(k), remove: k => set.delete(k), contains: k => set.has(k) } };
+		};
+		let saved;
+		beforeEach(() => {
+			saved = { $: global.$, document: global.document, propertyFromCssClass: global.propertyFromCssClass, forkUsage: global.forkUsage, light: loopRings.light };
+			global.$ = d => {
+				const api = { off: () => api, on: (ev, fn) => { if (d && d.handlers) { d.handlers[ev.split('.')[0]] = fn; } return api; },
+					children: () => ({ remove: () => {} }) };
+				return api;
+			};
+			global.document = { createElement: () => ({ style: {} }) };
+			global.propertyFromCssClass = () => '';
+			delete global.forkUsage;
+		});
+		afterEach(() => {
+			loopRings.light = saved.light;
+			['$', 'document', 'propertyFromCssClass', 'forkUsage'].forEach(k => { if (saved[k] === undefined) { delete global[k]; } else { global[k] = saved[k]; } });
+		});
+		// One view per home's tree, as finishMap makes them: layout nodes of its own, every hole of its tree drawn
+		const viewsOf = graph => {
+			const layout = new Map();
+			graph.visible.forEach(n => layout.set(n, { domNode: el(), position: { x: 0, y: 0 }, requestedSize: { height: 30 } }));
+			const rootOf = n => { while (n.homeParent) { n = n.homeParent; } return n; };
+			return graph.visible.filter(n => !n.homeParent).map(root => {
+				const mine = graph.visible.filter(n => rootOf(n) === root);
+				const drawn = new Map();
+				mine.forEach(n => { if (n.homeEdge) { drawn.set(n.homeEdge, { node: layout.get(n), startsAt: n }); } });
+				const ctx = { setTransform() {}, clearRect() {}, translate() {}, beginPath() {}, moveTo() {}, stroke() {} };
+				return { root: root, renderer: { drawConnection() {} }, graph: graph, drawn: drawn, layoutOf: n => layout.get(n),
+					overlay: { getContext: () => ctx, width: 1, height: 1, parentNode: { appendChild() {} } }, fp: { cx: 0, cy: 0 },
+					nodes: mine.map(n => layout.get(n)) };
+			});
+		};
+		it('each map keeps the hover of its own loop systems, whichever map is set up last', () => {
+			const p = prep(c);
+			const views = viewsOf(p.graph);
+			const calls = [];
+			loopRings.light = (view, n) => calls.push([view, n]);
+			views.forEach(v => loopRings.hoverAll(v));
+			const b = p.graph.byId[5], e = p.graph.byId[7];
+			views[0].layoutOf(b).domNode.handlers.mouseenter();
+			views[1].layoutOf(e).domNode.handlers.mouseenter();
+			assert.strictEqual(calls[0][0], views[0], "B lights H1's map");
+			assert.strictEqual(calls[1][0], views[1], "E lights H2's map");
+			assert.ok(!views[2].layoutOf(p.graph.byId[12]).domNode.handlers.mouseenter, 'G is on no loop');
+		});
+		it('a loop-free last component (Graph) leaves the first one\'s hover alone', () => {
+			const graph = chainGraph.analyse(chainGraph.build(c.map, c.lines, c.holeSides), []);
+			const views = viewsOf(graph);
+			const calls = [];
+			loopRings.light = (view, n) => calls.push([view, n]);
+			views.forEach(v => loopRings.hoverAll(v));
+			views[0].layoutOf(graph.byId[5]).domNode.handlers.mouseenter();
+			assert.strictEqual(calls[0][0], views[0]);
+		});
+		it('lighting a way home marks only that map\'s systems, and clearing clears them', () => {
+			const p = prep(c);
+			const views = viewsOf(p.graph);
+			const b = p.graph.byId[5];
+			loopRings.light(views[0], b);
+			const lit = v => p.graph.visible.filter(n => v.layoutOf(n).domNode.classList.contains('graph-home-node')).map(n => n.systemID);
+			assert.deepStrictEqual(lit(views[0]).sort(), ['31000001', '31000010', '31000020'], 'B, A and home');
+			loopRings.light(views[0], null);
+			assert.deepStrictEqual(lit(views[0]), [], 'cleared');
+			loopRings.light(views[1], b);	// B is not on H2's map: nothing is lit, on either map
+			assert.deepStrictEqual(lit(views[0]), []);
+		});
+	});
 	it('the signatures of a hole from tripwire.client carry their signature ID and type', () => {
 		global.tripwire = { client: {
 			wormholes: { 77: { initialID: 1, secondaryID: 2, parent: 'initial', type: 'H296' } },

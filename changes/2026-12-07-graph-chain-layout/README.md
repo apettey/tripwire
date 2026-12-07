@@ -149,6 +149,8 @@ It names the catalog feature `loopRings` (use: `hover`), added with the PR's Wha
   fallback used to throw too and leave the map blank). In the tree layouts a system's way home stays within its own
   home's map, never over the hole to another home that is drawn there only as a round copy. A seeded test runs 300
   random chains with 1-3 homes through a copy of chain.nodes() and checks the rows the tree layouts get.
+- Review round 8: with several maps (a tab of several homes, or Graph components), each map keeps the hover of its own
+  loop systems and lights and clears only its own systems; before, the last map set up took the hover of all of them.
 
 - `app/js/fork/chain-map-renderer-graph.js` (new): `chainGraph`, the pure logic (tested in
   `app/js-test/fork/chain-map-renderer-graph.test.js`), and `ChainMapRendererGraph`, the renderer.
