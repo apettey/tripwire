@@ -57,7 +57,9 @@ No tip: nothing new to find; the names simply match on both maps.
 - **Import** (`wanderer_model`, `wanderer/apply.php`): a hole's state has `nameA` / `nameB`: the temporary name of the
   system the side leads to when this hole is that system's connection from home (blank when it has none, so a name
   cleared there is a change), else the side's signature's temporary name; a lone wormhole signature's state has
-  `name`. Created and adopted holes fill blank names; a change is
+  `name`. Where a side's name was read from is kept too (`srcA` / `srcB`: 'sys' / 'sig'); read from the other place
+  later (a loop formed, home moved) the name is a first look there, so the chain's shape changing never clears or
+  replaces a name. Created and adopted holes fill blank names; a change is
   written where `wanderer_name_take` says (`wanderer_name_fields`), else only recorded (`rebase`, so a later change of
   it is one). Both ways, a name the push couldn't send yet stays Tripwire's (`unsent`: a signature's `temporary_name`
   holds back only its own side; a system's name the push couldn't write, `sys:<id>`, the side leading there).

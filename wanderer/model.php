@@ -490,8 +490,11 @@ function wanderer_model(array $systems, array $signatures, ?array $structures, $
         foreach ([['A', 0, 'b'], ['B', 1, 'a']] as [$side, $i, $far]) {
             $sk = $h['sigKeys'][$i];
             $name = $sk !== null ? wanderer_name($usable[$sk]['temporary_name'] ?? '', WANDERER_TW_NAME_MAX) : null;
-            if (($parents[$h[$far]] ?? null) === (string) $ck) $name = $tnames[$h[$far]] ?? null;
+            $src = $sk !== null ? 'sig' : null;
+            if (($parents[$h[$far]] ?? null) === (string) $ck) { $name = $tnames[$h[$far]] ?? null; $src = 'sys'; }
+            // (srcA / srcB: where it was read; read from elsewhere now, e.g. a loop formed, it is a first look, not a change)
             $h['state']['name' . $side] = $name;
+            $h['state']['src' . $side] = $src;
         }
     }
     unset($h);
@@ -604,10 +607,14 @@ function wanderer_both_fields($kind, array $row, array $obj, array $fields, arra
  */
 function wanderer_name_fields($kind, array $row, array $obj, array $fields, array $tw) {
     $old = is_array($row['state'] ?? null) ? $row['state'] : [];
+    $fields = array_values(array_diff($fields, ['srcA', 'srcB']));   // (only recorded)
     foreach ($kind === 'whsig' ? ['name' => 1] : ['nameA' => 1, 'nameB' => 2] as $f => $i) {
         if (!in_array($f, $fields, true)) continue;
         $s = $tw['sigs'][(int) ($row['ids'][$i] ?? 0)] ?? null;
-        if (!$s || !wanderer_name_take($s['name'] ?? null, $obj['state'][$f] ?? null, $old[$f] ?? null, array_key_exists($f, $old))) {
+        // (a name read from another place than last time: the system's temporary name or the signature's: a first look)
+        $src = 'src' . substr($f, -1);
+        $hadOld = array_key_exists($f, $old) && ($kind === 'whsig' || ($old[$src] ?? null) === ($obj['state'][$src] ?? null));
+        if (!$s || !wanderer_name_take($s['name'] ?? null, $obj['state'][$f] ?? null, $old[$f] ?? null, $hadOld)) {
             $fields = array_values(array_diff($fields, [$f]));
         }
     }
@@ -795,7 +802,7 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
             }
             // only a chain name changed, and it isn't written: Wanderer's name is still recorded (so a later change of it
             // is one, wanderer_name_take's $old)
-            if (!$fields && $changed && array_diff($changed, ['nameA', 'nameB', 'name']) === []) {
+            if (!$fields && $changed && array_diff($changed, ['nameA', 'nameB', 'name', 'srcA', 'srcB']) === []) {
                 $actions[] = ['op' => 'rebase', 'kind' => $kind, 'key' => $obj['key'], 'row' => $row, 'obj' => $obj];
                 continue;
             }

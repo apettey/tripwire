@@ -1152,7 +1152,9 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   of the system it leads to when the hole is the one that system is reached through from home (Mask Admin > Discord's
   home when it is on the map, else the system marked Home; `wanderer_name_parents`: a loop, or the middle of a group
   with no home, has none; a blank one counts, so clearing it in Wanderer is a change), else its signature's temporary
-  name; a lone wormhole signature its own (clipped to Tripwire's 100). **Push:** a hole side's name goes out as its signature's `temporary_name` (clipped to Wanderer's 12, its system
+  name; a lone wormhole signature its own (clipped to Tripwire's 100). Where a side's name is read from is recorded
+  (`srcA` / `srcB`: the system or the signature); read from the other place later (a loop formed, home moved), it is a
+  first look, not a change, so a name is never cleared or replaced just because the chain's shape changed. **Push:** a hole side's name goes out as its signature's `temporary_name` (clipped to Wanderer's 12, its system
   dialog's limit) and, by `PUT /api/maps/<map>/systems/<solar system id>` `{temporary_name}`, as the temporary name of
   the system the hole leads to (the same rule from home, over the connections Wanderer has or gets: not one a Wanderer
   user deleted, one gone from the map or a gate's pair; a side with no signature ID yet counts too; a system with no

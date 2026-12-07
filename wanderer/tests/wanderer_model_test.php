@@ -697,6 +697,22 @@ check('plan names: first look: a blank filled', $nplan($mr, $old, $ntw(null)), [
 check('plan names: unsent on the other side\'s signature: this side\'s name still comes', $nplan($mr, $nmap, $ntw(null), ['both' => true, 'unsent' => ['51000000-0000-4000-8000-000000000002' => ['temporary_name']]]), ['update:nameA']);
 check('plan names: the system\'s name unsent (push refused it): kept', $nplan($mr, $nmap, $ntw('A'), ['both' => true, 'unsent' => ['sys:31000376' => ['temporary_name']]]), ['rebase']);
 check('plan names: unsent from Tripwire (push refused): kept', $nplan($mr, $nmap, $ntw('A'), ['both' => true, 'unsent' => ['51000000-0000-4000-8000-000000000001' => ['temporary_name']]]), ['rebase']);
+// a name read from somewhere else than last time (a loop formed: Amamake is reached two ways) is a first look, not a clear
+$lk = 'c0000000-0000-4000-8000-000000000002';   // J160941 -> Amamake, LOW-111 on the J160941 side
+$fl = $f; $fl['systems'][2]['temporary_name'] = 'BA';
+$ml = $modelOf($fl);
+check('names: from the system it leads to, and where from', [$ml['holes'][$lk]['state']['nameA'], $ml['holes'][$lk]['state']['srcA'], $ml['holes'][$lk]['state']['srcB']], ['BA', 'sys', null]);
+$lmap = ['hole:' . $lk => ['kind' => 'hole', 'key' => $lk, 'ids' => [910, 911, 912], 'origin' => 'created', 'quiet' => false, 'dismissed' => false, 'state' => $ml['holes'][$lk]['state']]];
+$ltw = ['sigs' => [911 => ['id' => 911, 'signatureID' => 'low111', 'systemID' => 31000376, 'type' => 'wormhole', 'name' => 'BA'],
+    912 => ['id' => 912, 'signatureID' => null, 'systemID' => 30002537, 'type' => 'wormhole', 'name' => null]],
+    'holes' => [910 => ['id' => 910, 'initialID' => 911, 'secondaryID' => 912, 'type' => 'A239', 'parent' => 'initial', 'life' => 'stable', 'mass' => 'destab']], 'notes' => [], 'structures' => []];
+$fl['connections'][] = ['id' => 'c0000000-0000-4000-8000-0000000000bb', 'solar_system_source' => 31000007, 'solar_system_target' => 30002537, 'type' => 0, 'time_status' => 0, 'mass_status' => 0,
+    'ship_size_type' => 2, 'wormhole_type' => null, 'inserted_at' => gmdate('Y-m-d\TH:i:s') . '.000000Z', 'updated_at' => gmdate('Y-m-d\TH:i:s') . '.000000Z'];
+$mloop = $modelOf($fl);
+check('names: a loop formed: read from the signature now', [$mloop['holes'][$lk]['state']['nameA'], $mloop['holes'][$lk]['state']['srcA']], [null, 'sig']);
+$lops = function ($opts) use ($mloop, $lmap, $ltw, $lk) { return array_values(array_map(function ($a) { return $a['op'] . (isset($a['fields']) ? ':' . implode(',', $a['fields']) : ''); },
+    array_filter(wanderer_plan($mloop, $lmap, $ltw, $opts), function ($a) use ($lk) { return $a['key'] === $lk; }))); };
+check('names: a loop formed: the name Tripwire has stays (only recorded)', [$lops([]), $lops(['both' => true])], [['rebase'], ['rebase']]);
 
 // ---- token at rest ----
 $key = sodium_crypto_generichash('wanderer:test', '', SODIUM_CRYPTO_SECRETBOX_KEYBYTES);
