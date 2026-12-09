@@ -346,19 +346,26 @@ const favouritesPanel = {
 	@param distances function(systemID, safe) -> gateDistances (memoised by the caller)
 	@param systems appData.systems-like lookup
 	@param ignore avoid list, see passable
-	@param dropScout leave out EVE-Scout links drawn on the chain (when theraRoute routes them, with its filters) */
+	@param dropScout leave out EVE-Scout links drawn on the chain (when theraRoute routes them, with its filters)
+	The chain's holes are judged with a fresher copy's state from another source when there is one (theraRoute.freshenChain)
+	Settings > Routes use with the Tripwire chain off (routeSources): no chain wormholes (gate routes only, plus what
+	theraRoute finds through the other sources) */
 	context: function(result, startSystemID, exits, distances, systems, ignore, dropScout) {
 		const rows = (result && result.map && result.map.rows) || [];
 		const lines = (result && result.lines) || [];
 		const start = favouritesPanel.toID(startSystemID);
 		const chain = favouritesPanel.chainSystems(rows);
-		return {
+		const ctx = {
 			rows: rows, lines: lines, start: start, chain: chain, exits: exits || [], distances: distances, systems: systems || {}, ignore: ignore || null,
-			connections: rally.systemConnections(rows, lines).filter(function(c) { return !(dropScout && favouritesPanel.isScoutLine(lines[c[3]])); }),
+			connections: typeof routeSources !== "undefined" && routeSources.useChain && !routeSources.useChain() ? []
+				: rally.systemConnections(rows, lines).filter(function(c) { return !(dropScout && favouritesPanel.isScoutLine(lines[c[3]])); }),
 			startOnChain: !!(start && chain[String(start)]),
 			startKSpace: !!(start && favouritesPanel.isKSpace((systems || {})[start])),
 			holeFilters: typeof routeHoleFilters !== "undefined" && routeHoleFilters.contextFor ? routeHoleFilters.contextFor(lines) : null	// avoid EOL / crit / ... holes
 		};
+		// a chain hole's state from a fresher copy on another source (EVE-Scout, a Wanderer map): also for chain-only routes
+		if (typeof theraRoute !== "undefined" && typeof theraRoute.freshenChain === "function") { theraRoute.freshenChain(ctx); }
+		return ctx;
 	},
 
 	/** A chain line for an EVE-Scout connection (upstream's supplier gives them wormhole id 'ES-<id>') */
@@ -474,8 +481,10 @@ const favouritesPanel = {
 	/** Decorate chain.nodes() output in place for the favourites with Route on, and work out both modes for
 	each (the row's tooltip compares them). Returns {<favID>: {mode, shortest, safe}}.
 	@param routeFavorites [{systemID, mode}]
-	@param scout optional function(ctx, favID, mode) -> a route through Thera/Turnur (theraRoute), used when it is shorter */
-	decorate: function(result, routeFavorites, startSystemID, exits, distances, systems, ignore, scout) {
+	@param scout optional function(ctx, favID, mode) -> a route through other sources (Thera/Turnur, Wanderer maps:
+		theraRoute), used when it is better
+	@param dropScout optional: leave out EVE-Scout links drawn on the chain (default: when there is a scout function) */
+	decorate: function(result, routeFavorites, startSystemID, exits, distances, systems, ignore, scout, dropScout) {
 		const lines = (result && result.lines) || [];
 		const own = [favouritesPanel.ROUTE_CLASS, favouritesPanel.SAFE_ROUTE_CLASS];
 		lines.forEach(function(line) {
@@ -484,7 +493,7 @@ const favouritesPanel = {
 			}
 		});
 		if (!(routeFavorites || []).length) { return {}; }
-		const ctx = favouritesPanel.context(result, startSystemID, exits, distances, systems, ignore, !!scout);
+		const ctx = favouritesPanel.context(result, startSystemID, exits, distances, systems, ignore, dropScout === undefined ? !!scout : !!dropScout);
 		const routes = favouritesPanel.planAll(ctx, routeFavorites, scout);
 		routeFavorites.forEach(function(f) {
 			if (f.highlight !== false) { favouritesPanel.highlight(ctx, f.systemID, routes[f.systemID][f.mode === "safe" ? "safe" : "shortest"]); }
@@ -622,16 +631,18 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 					lastTracked = lastOrigin.systemID;
 					fp.lastOrigin = lastOrigin;
 					const routeFavs = on ? fp.routeTargets(favorites, settings, compact) : [];
-					// Thera/Turnur routes on: EVE-Scout links drawn on the chain go through theraRoute (with its filters);
-					// off: they count as chain wormholes and exits, as before
+					// Routes through other sources (Thera/Turnur, linked Wanderer maps) on: theraRoute finds them. Thera/Turnur
+					// on: EVE-Scout links drawn on the chain go through theraRoute (with its filters); off: they count as
+					// chain wormholes and exits, as before (unless Settings > Routes use has EVE-Scout off)
 					const scout = typeof theraRoute !== "undefined" && theraRoute.enabled && theraRoute.enabled() ? theraRoute.favouriteScout : null;
-					const exits = routeFavs.length ? routeDestinations.chainExits(result.map.rows, scout ? result.lines : null) : [];
-					fp.lastRoutes = fp.decorate(result, routeFavs, lastTracked, exits, gateDistances, appData.systems, avoidList(), scout);
+					const dropScout = typeof theraRoute !== "undefined" && theraRoute.dropsScoutLines ? theraRoute.dropsScoutLines() : !!scout;
+					const exits = routeFavs.length ? routeDestinations.chainExits(result.map.rows, dropScout ? result.lines : null) : [];
+					fp.lastRoutes = fp.decorate(result, routeFavs, lastTracked, exits, gateDistances, appData.systems, avoidList(), scout, dropScout);
 					// The character isn't where the routes start: plan from where they are too (Set destination in game)
 					const character = fp.toID(trackedSystem());
 					lastCharacter = String(character);
 					fp.characterRoutes = character && character !== lastOrigin.systemID && routeFavs.length
-						? fp.planAll(fp.context(result, character, exits, gateDistances, appData.systems, avoidList(), !!scout), routeFavs, scout)
+						? fp.planAll(fp.context(result, character, exits, gateDistances, appData.systems, avoidList(), dropScout), routeFavs, scout)
 						: {};
 				} catch (e) { console.error("Favourites panel: route decorate failed", e); }
 				clearTimeout(renderTimer);
@@ -763,14 +774,17 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 			return "<span class='fav-hole-note' title='" + fp.escape(plan.holeNote) + "'>&#9888; " + fp.escape(plan.holeNote) + "</span>";
 		}
 
-		/** Second line of a row routed through Thera/Turnur: the systems and signatures to warp to */
+		/** Second line of a row routed through Thera/Turnur or a Wanderer map: the systems and signatures to warp to, or
+		with a Wanderer map's hole the route with where each hole comes from (routeSources.viaText) */
 		function scoutLine(info) {
 			const plan = info ? info[info.mode] : null;
 			if (!plan || plan.kind !== "scout" || typeof theraRoute === "undefined") { return ""; }
 			// Jump markers on: the route strip shows the hops and the signatures as chips instead
 			if (typeof favouritesRouteStrip !== "undefined" && favouritesRouteStrip.enabled(options)) { return ""; }
-			return "<span class='fav-scout-line' title='" + fp.escape(theraRoute.planDetail(plan, "", systemName, Date.now())) + "'>"
-				+ fp.escape(theraRoute.lineText(plan, systemName)) + "</span>";
+			const wanderer = typeof routeSources !== "undefined" && routeSources.usesWanderer(plan);
+			const text = wanderer ? routeSources.viaText(plan, systemName) : theraRoute.lineText(plan, systemName);
+			return "<span class='fav-scout-line" + (wanderer ? " fav-src-wanderer" : "") + "' title='" + fp.escape(theraRoute.planDetail(plan, "", systemName, Date.now())) + "'>"
+				+ fp.escape(text) + "</span>";
 		}
 
 		function render() {

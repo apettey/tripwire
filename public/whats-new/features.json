@@ -1,6 +1,15 @@
 {
   "features": [
     {
+      "pr": 218,
+      "date": "2026-12-07",
+      "title": "Favourites: routes through your Wanderer maps",
+      "description": "Favourites and saved destinations now find the shortest way through your mask's chain, EVE-Scout's Thera and Turnur connections, and the wormholes on the Wanderer maps your mask links, even parts of those maps that aren't drawn on your chain. Each leg says where its hole comes from, for example \"via J160941 (Wanderer: Otherworld Chain)\", and your Routes avoid filters apply to every source.\n\nChoose the sources in Settings > Routes & Navigation > Routes use. Holes not updated for over 15 minutes are skipped.",
+      "images": [
+        { "src": "whats-new/img/pr-218-favourite-routes.png", "caption": "Amamake in 2 jumps over a linked Wanderer map's holes (blue rings), instead of 13 via Thera" }
+      ]
+    },
+    {
       "pr": 217,
       "date": "2026-12-07",
       "title": "Wanderer sync: chain names both ways",

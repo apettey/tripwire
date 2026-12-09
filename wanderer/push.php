@@ -373,6 +373,11 @@ function wanderer_push_run(PDO $db, array $row, array $opts = []) {
     $counts = $held ? ['created' => 0, 'adopted' => 0, 'updated' => 0, 'removed' => 0, 'dismissed' => 0, 'moved' => 0, 'errors' => 0, 'pending' => 0, 'byKind' => [], 'fatal' => null]
         : wanderer_push_apply($db, $link, $row['baseUrl'], $row['mapSlug'], $token, $actions, $names['actions']);
     $counts['pending'] += $names['pending'];
+    // the map's holes for Favourites routes (wanderer/routes.php), without the connections this run removed (the snapshot
+    // was read before the writes: a hole deleted in Tripwire would else stay "open" there until the next read)
+    $gone = [];
+    if (!$held) foreach ($actions as $a) if ($a['op'] === 'delete' && $a['kind'] === 'conn' && (string) ($a['wid'] ?? '') !== '') $gone[(string) $a['wid']] = true;
+    wanderer_routes_save($db, $row, $snap, $gone);
     // both ways: what didn't go out, so the import doesn't take Wanderer's value over it (Tripwire wins a tie)
     $unsent = !empty($opts['both']) && !$held ? wanderer_push_unsent($desired, wanderer_push_mapping($db, $link), $w) : [];
     // (and the systems whose chain name didn't go out: 'sys:<id>', the import keeps Tripwire's name of the side leading there)

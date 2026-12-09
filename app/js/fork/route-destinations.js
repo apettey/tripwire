@@ -202,11 +202,14 @@ const routeDestinations = {
 		if (routeDestinations.holeFilters) { routes = routeHoleFilters.pickRoutes(routes, routeDestinations.holeFilters); }
 		const best = routes[0] || null;
 		const near = routes.filter(function(r) { return r.jumps <= limit; });
-		// A route through Thera/Turnur (theraRoute), when it has fewer jumps than the best gate route
+		// A route through Thera/Turnur or a linked Wanderer map (theraRoute), when it has fewer jumps than the best gate
+		// route, unless it needs a filtered hole and the gate route doesn't. (A clean one doesn't win on cleanliness alone over
+		// an exit behind a filtered hole: it starts from any chain system, and its way there isn't judged.)
 		const alt = typeof routeDestinations.scoutRoute === "function" && !(best && best.jumps === 0) ? routeDestinations.scoutRoute(id) : null;
+		const altBad = !!(alt && alt.holeBad > 0), bestBad = !!(best && best.bad);
 		return {
 			systemID: id,
-			scout: alt && alt.status === "ok" && (!best || alt.total < best.jumps) ? alt : null,
+			scout: alt && alt.status === "ok" && (!best || (alt.total < best.jumps && !(altBad && !bestBad))) ? alt : null,
 			best: best,
 			routes: routes,
 			onMap: !best || best.jumps === 0 ? [] : (near.length ? near : [best])
@@ -265,6 +268,10 @@ const routeDestinations = {
 				// Each exit is judged by the holes from where you are (as Fight here / Favourites: tracked, else viewing, else
 				// the chain root) to it; with no way from there, by its way to the chain's root
 				const connections = rally.systemConnections(result.map.rows, result.lines);
+				// a chain hole's state from a fresher copy on another source (EVE-Scout, a Wanderer map), as in Favourites
+				if (typeof theraRoute !== "undefined" && typeof theraRoute.freshenChain === "function") {
+					theraRoute.freshenChain({ holeFilters: hf, connections: connections, lines: result.lines });
+				}
 				const here = typeof rally.currentLocations === "function" ? rally.currentLocations() : {};
 				const start = rally.pickStart(rally.systemsOnMap(result.map.rows), here.tracked, here.viewing, rally.rootSystem(result.map.rows));
 				exits.forEach(function(e) {

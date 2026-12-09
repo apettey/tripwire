@@ -194,7 +194,8 @@ const favouritesRouteStrip = {
 	/** Markers for a list of steps: [{kind: "gate" | "wormhole" | "hub", systemID, colour, systemKind, title}].
 	Hub markers (a hop into or out of Thera / Turnur: an EVE-Scout hole, or a mapped wormhole into one of them) are
 	circles in the hub's colour (HUB_COLOURS) with a ring, whatever system they enter.
-	@param steps [{from, to, kind: "gate" | "wormhole" | "scout", lineIndex (wormhole), hubName, sig, sigSystemID, hole (scout)}]
+	@param steps [{from, to, kind: "gate" | "wormhole" | "scout", lineIndex (a chain wormhole), hubName, sig, sigSystemID, hole (scout,
+		and a Wanderer map's wormhole), source ("Tripwire" | "EVE-Scout" | "Wanderer: <map>", routes through other sources), warn}]
 	@param lookup function(systemID) -> system-like object {name, security, class, regionID, factionID} or null
 	@param regionName function(regionID) -> name or ""
 	@param hole function(step) -> {label: "H296" | "K162" | "", name: the chain map's hole name of the system reached ("ABC") | "",
@@ -215,18 +216,22 @@ const favouritesRouteStrip = {
 			// A hole with a name on the chain map (e.g. "ABC"): call the system that, with its J-code after it
 			const name = info.name && info.name !== systemName ? info.name + " (" + systemName + ")" : systemName;
 			const region = system ? regionName(system.regionID) || "" : "";
+			// (a Wanderer map's hole: no chain line, its own source and signature)
+			const wanderer = step.kind === "wormhole" && typeof step.source === "string" && step.source.indexOf("Wanderer") === 0;
 			const how = step.kind === "gate" ? "Gate"
 				: step.kind === "scout" ? hubName + " hole (EVE-Scout)"
-				: "Wormhole" + (info.label ? " " + info.label : "") + (info.thirdParty ? " (EVE-Scout)" : "");
+				: "Wormhole" + (info.label ? " " + info.label : "") + (info.thirdParty ? " (EVE-Scout)" : step.source ? " (" + step.source + ")" : "");
 			let title = "Jump " + (i + 1) + " of " + total + ": " + how + " → " + name + (style.label && style.label !== systemName ? " " + style.label : "")
 				+ (region ? " · " + region : "");
-			if (step.kind === "scout") {
+			if (step.kind === "scout" || (wanderer && (step.sig || step.hole))) {
 				const where = lookup(step.sigSystemID);
-				title += " · warp to " + (step.sig || "?") + " in " + (where && where.name ? where.name : "?") + (step.hole ? " · " + step.hole : "");
+				title += (step.sig || step.kind === "scout" ? " · warp to " + (step.sig || "?") + " in " + (where && where.name ? where.name : "?") : "") + (step.hole ? " · " + step.hole : "");
 			}
-			if (info.warn) { title += " \u00b7 Warning: " + info.warn; }	// a hole the route had to use although it is filtered (routeHoleFilters)
+			const warn = info.warn || step.warn;
+			if (warn) { title += " \u00b7 Warning: " + warn; }	// a hole the route had to use although it is filtered (routeHoleFilters)
 			const colour = kind === "hub" && hubName && rs.HUB_COLOURS[hubName] ? rs.HUB_COLOURS[hubName] : style.colour;
-			return { kind: kind, systemID: step.to, colour: colour, systemKind: kind === "hub" && hubName ? "hub-" + hubName.toLowerCase() : style.kind, title: title, warn: !!info.warn };
+			return { kind: kind, systemID: step.to, colour: colour, systemKind: kind === "hub" && hubName ? "hub-" + hubName.toLowerCase() : style.kind, title: title, warn: !!warn,
+				wanderer: wanderer };
 		});
 	},
 
@@ -269,9 +274,11 @@ const favouritesRouteStrip = {
 		const esc = favouritesRouteStrip.escape;
 		return (chips || []).map(function(c) {
 			const hub = String(c.hubName || "");
-			const title = "In " + c.where + " warp to " + c.sig + (c.into ? " into " + hub : " out of " + hub + " to " + c.to)
+			// (a Wanderer map's hole: source, no hub)
+			const title = "In " + c.where + " warp to " + c.sig + (c.source ? " to " + c.to + " (" + c.source + ")" : c.into ? " into " + hub : " out of " + hub + " to " + c.to)
 				+ (c.hole ? " (" + c.hole + ")" : "") + ". Click to copy the signature ID.";
-			return "<span class='fav-sig fav-sig-" + esc(hub.toLowerCase()) + "' data-sig='" + esc(c.sig) + "' title='" + esc(title) + "'>" + esc(c.sig) + "</span>";
+			const cls = c.source ? "fav-sig-wanderer" : "fav-sig-" + hub.toLowerCase();
+			return "<span class='fav-sig " + esc(cls) + "' data-sig='" + esc(c.sig) + "' title='" + esc(title) + "'>" + esc(c.sig) + "</span>";
 		}).join("");
 	},
 
@@ -292,7 +299,7 @@ const favouritesRouteStrip = {
 				const shown = titles.length > 12 ? titles.slice(0, 6).concat(["…"], titles.slice(-6)) : titles;
 				return "<span class='fav-mk-gap' title='" + esc(m.gap + " more jumps:\n" + shown.join("\n")) + "'>…+" + m.gap + "</span>";
 			}
-			return "<i class='fav-mk fav-mk-" + esc(m.kind) + " fav-mk-" + esc(m.systemKind) + (m.warn ? " fav-mk-warn" : "") + "' style='--fav-mk:" + esc(m.colour) + "' title='" + esc(m.title) + "'></i>";
+			return "<i class='fav-mk fav-mk-" + esc(m.kind) + " fav-mk-" + esc(m.systemKind) + (m.warn ? " fav-mk-warn" : "") + (m.wanderer ? " fav-mk-src-wanderer" : "") + "' style='--fav-mk:" + esc(m.colour) + "' title='" + esc(m.title) + "'></i>";
 		}).join("");
 	}
 };

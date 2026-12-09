@@ -3,6 +3,8 @@ const { include } = require('../helpers/helpers');
 include('public/js/combine');
 include('app/js/guidance');
 include('app/js/systemAnalysis');
+include('app/js/fork/rally');
+include('app/js/fork/route-hole-filters');
 include('app/js/fork/route-destinations');
 
 const sid = name => Number(Object.keys(appData.systems).find(k => appData.systems[k].name === name));
@@ -120,6 +122,25 @@ describe('Route destinations', () => {
 			routeDestinations.scoutRoute = () => { throw new Error('asked'); };
 			assert.equal(routeDestinations.evaluate(exits, RENS, 15).scout, null);
 		});
+		// #209 review round 2: the route filters also decide between a chain exit and a route through other sources
+		it('Not when it needs a filtered hole and the gate route is clean', () => {
+			routeDestinations.scoutRoute = () => ({ status: 'ok', kind: 'scout', total: 2, holeBad: 1 });
+			assert.equal(routeDestinations.evaluate(exits, JITA, 15).scout, null);
+		});
+		// review round 4: not when longer, though (its own way to the chain system it starts from isn't judged: it may need
+		// the same filtered hole)
+		it('A clean one is not shown over an exit whose way needs a filtered hole when it is longer; shown when shorter', () => {
+			const gates = routeDestinations.evaluate(exits, JITA, 15).best.jumps;
+			const holeFilters = routeDestinations.holeFilters;
+			routeDestinations.holeFilters = { 0: { all: [{ key: 'eol' }], avoid: [{ key: 'eol' }] } };
+			const badExits = [Object.assign({}, exits[0], { holes: [0] })];
+			try {
+				routeDestinations.scoutRoute = () => ({ status: 'ok', kind: 'scout', total: gates + 3, holeBad: 0 });
+				assert.equal(routeDestinations.evaluate(badExits, JITA, 15).scout, null);
+				routeDestinations.scoutRoute = () => ({ status: 'ok', kind: 'scout', total: gates - 1, holeBad: 0 });
+				assert.equal(routeDestinations.evaluate(badExits, JITA, 15).scout.total, gates - 1);
+			} finally { routeDestinations.holeFilters = holeFilters; }
+		});
 		it('Shown when there is no gate route', () => {
 			routeDestinations.scoutRoute = () => ({ status: 'ok', kind: 'scout', total: 9 });
 			assert.equal(routeDestinations.evaluate([], JITA, 15).scout.total, 9);
@@ -183,6 +204,27 @@ describe('Route destinations', () => {
 			assert.equal(result.map.rows[2].c[0].v, 'dest-2-' + JITA);
 			assert.deepEqual(result.lines.map(l => l[0]), ['dest-2-' + JITA, 2]);
 			assert.deepEqual(routeDestinations.lastExits, [{ systemID: PERIMETER, nodeID: 2, holeName: 'P' }]);
+		});
+		// #209 review round 3: Destinations judges chain holes with a fresher copy's state, as Favourites
+		it('Decorate has the chain holes freshened (theraRoute.freshenChain) before the exits are judged', () => {
+			const result = { map: { rows: [root(1, '' + J152820), link(2, 1, '' + PERIMETER, 'P')] }, lines: [[2, 1, [], 99]] };
+			const hf = { settings: { eol: true }, holeOf: () => ({}) };
+			const had = global.theraRoute, ctxFor = routeHoleFilters.contextFor, locs = rally.currentLocations;
+			rally.currentLocations = () => ({});
+			let seen = null;
+			global.theraRoute = { freshenChain: ctx => { seen = ctx; } };
+			routeHoleFilters.contextFor = () => hf;
+			try {
+				routeDestinations.decorate(result, [{ systemID: JITA, show: true }], 15);
+				assert.ok(seen, 'freshenChain called');
+				assert.strictEqual(seen.holeFilters, hf);
+				assert.deepEqual(seen.connections.map(c => c[3]), [0]);
+			} finally {
+				if (had === undefined) { delete global.theraRoute; } else { global.theraRoute = had; }
+				if (ctxFor === undefined) { delete routeHoleFilters.contextFor; } else { routeHoleFilters.contextFor = ctxFor; }
+				routeDestinations.holeFilters = null;
+				rally.currentLocations = locs;
+			}
 		});
 		it('Decorate with nothing shown leaves the map alone', () => {
 			const result = { map: { rows: [root(1, '' + PERIMETER)] }, lines: [] };
