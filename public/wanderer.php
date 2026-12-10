@@ -163,7 +163,7 @@ try {
 		if (!in_array($direction, WANDERER_DIRECTIONS, true)) wanderer_fail(400, 'Pick a direction');
 		// what the link syncs: the whole chain (0) or one solar system (wanderer/scope.php)
 		$scope = array_key_exists('scopeSystemID', $input) ? (int) $input['scopeSystemID'] : wanderer_scope($row);
-		if ($scope !== 0 && wanderer_scope(array('scopeSystemID' => $scope)) !== $scope) wanderer_fail(400, 'Pick the system to sync, or the whole chain');
+		if ($scope !== 0 && !wanderer_scope_known($scope)) wanderer_fail(400, 'Pick the system to sync, or the whole chain');
 		if ($newToken === '') {
 			// keep the saved token, but only for the map it was saved for (a token is never sent to another server)
 			if (!$row || !$sameMap) wanderer_fail(400, 'Paste the map\'s API token (Wanderer: map settings > Public API)');

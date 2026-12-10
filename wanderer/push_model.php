@@ -366,8 +366,10 @@ function wanderer_push_drop_solo(array $desired, array $mapping, array $w, array
  * No system is removed while the answer lists no connections at all but the push has seen some (a broken answer), nor
  * the mask's home ($opts['home']: its solar system id; it is left as it is).
  * $opts['scope'] (a link for one system, wanderer/scope.php; $desired from wanderer_scope_push_desired, with keepSolo):
- * that system is needed with no connection or signature too and added again when it is gone, and locked once (a 'lock'
- * sys action) when the push added it; every connection, signature or system mapping outside it is forgotten, never removed.
+ * that system is needed with no connection or signature too and added again when it is gone (its create has 'lock':
+ * locked right after), and locked once (a 'lock' sys action) when that lock failed; every connection, signature or system
+ * mapping outside it is forgotten, never removed; a system the push added or locked for a scope that isn't the link's
+ * any more is unlocked ('unlock' sys action, then forgotten) or forgotten, also on a whole-chain link.
  */
 function wanderer_push_plan(array $desired, array $mapping, array $w, $now = null, array $opts = []) {
     $now = $now ?? time();
@@ -375,6 +377,25 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
     $scope = (int) ($opts['scope'] ?? 0);   // a link for one system (wanderer/scope.php)
     if (!$w['systems'] && array_filter($mapping, function ($r) { return $r['seen'] && !$r['dismissed']; })) {
         return [['op' => 'hold', 'kind' => 'map', 'key' => 'empty']];
+    }
+    // A system the push added or locked for one system (its record's 'added' / 'locked', wanderer/scope.php) that isn't
+    // the link's scope (any more): the push's own lock taken off ('unlock', then forgotten), else forgotten, so it is
+    // ordinary map data again (Wanderer's clean-up takes it as usual) and never removed by the rules below; its signatures
+    // too (a whole-chain link would remove them as solo)
+    $pre = [];
+    $letGo = [];
+    foreach ($mapping as $mk => $row) {
+        $st = is_array($row['state'] ?? null) ? $row['state'] : [];
+        if ($row['kind'] !== 'sys' || (int) $row['key'] === $scope || (empty($st['locked']) && empty($st['added']))) continue;
+        $on = !empty($st['locked']) && !empty($w['systems'][(int) $row['key']]['locked']);
+        $pre[] = ['op' => $on ? 'unlock' : 'forget', 'kind' => 'sys', 'key' => $row['key'], 'row' => $row];
+        $letGo[(int) $row['key']] = true;
+        unset($mapping[$mk]);
+    }
+    foreach ($mapping as $mk => $row) {
+        if ($row['kind'] !== 'sig' || !isset($letGo[(int) explode(':', (string) $row['key'])[0]])) continue;
+        $pre[] = ['op' => 'forget', 'kind' => 'sig', 'key' => $row['key'], 'row' => $row];
+        unset($mapping[$mk]);
     }
     $solo = [];
     if (empty($opts['keepSolo'])) [$desired, $solo] = wanderer_push_drop_solo($desired, $mapping, $w, $opts);
@@ -396,6 +417,7 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
     }
     $sigsHeld = $missingSigs > 0 && (!$w['sigs'] || ($missingSigs >= WANDERER_PUSH_MISSING_MIN && $missingSigs > WANDERER_PUSH_MISSING_SHARE * $seenSigs));
     if ($sigsHeld) $actions[] = ['op' => 'holdsigs', 'kind' => 'map', 'key' => (string) $missingSigs];
+    $actions = array_merge($actions, $pre);   // ('holdsigs' first)
     foreach (['conns' => 'conn', 'sigs' => 'sig'] as $list => $kind) {
         foreach ($desired[$list] as $key => $obj) {
             $mk = $kind . ':' . $key;
@@ -506,7 +528,8 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
         // added but never on the map after every attempt (Wanderer won't take it): not asked again
         if (!$there && $row && !$row['seen'] && (int) $row['attempts'] >= WANDERER_PUSH_ATTEMPTS) continue;
         if (!$there && isset($holding[$id]) && $id !== $scope) continue;
-        if (!$there) $actions[] = ['op' => 'create', 'kind' => 'sys', 'key' => (string) $id, 'obj' => ['key' => (string) $id, 'state' => []], 'row' => $row];
+        // (the one system of a link for one system: locked right after it is added, 'lock')
+        if (!$there) $actions[] = ['op' => 'create', 'kind' => 'sys', 'key' => (string) $id, 'obj' => ['key' => (string) $id, 'state' => []], 'row' => $row] + ($id === $scope ? ['lock' => true] : []);
         elseif (!$row) $actions[] = ['op' => 'adopt', 'kind' => 'sys', 'key' => (string) $id, 'obj' => ['key' => (string) $id, 'state' => []]];
         // (needed and on the map: also a system counted bare before is so no more, its count starts again)
         elseif (!$row['seen'] || (int) ($row['missing'] ?? 0) > 0) $actions[] = ['op' => 'seen', 'kind' => 'sys', 'key' => (string) $id, 'row' => $row, 'wid' => ''];
@@ -553,10 +576,12 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
         $actions[] = ['op' => 'forget', 'kind' => 'sys', 'key' => $row['key'], 'row' => $row];
     }
 
-    // One system the push added, on the map and not locked: locked, so Wanderer's clean-up leaves it while it has no
-    // connection (once: one a Wanderer user unlocks afterwards stays unlocked, 'locked' in its state)
+    // One system the push added ('added' in its record; created), on the map and not locked: locked, so Wanderer's
+    // clean-up leaves it while it has no connection. The push locks it right after adding it; this is for a lock that
+    // failed then. Once: one a Wanderer user unlocks afterwards stays unlocked ('locked' in its record) until the push
+    // has to add it again (a new record)
     $srow = $scope ? ($mapping['sys:' . $scope] ?? null) : null;
-    if ($srow && ($srow['origin'] ?? '') === 'created' && isset($w['systems'][$scope]) && empty($w['systems'][$scope]['locked']) && empty($srow['state']['locked'])) {
+    if ($srow && (($srow['origin'] ?? '') === 'created' || !empty($srow['state']['added'])) && isset($w['systems'][$scope]) && empty($w['systems'][$scope]['locked']) && empty($srow['state']['locked'])) {
         $actions[] = ['op' => 'lock', 'kind' => 'sys', 'key' => (string) $scope, 'row' => $srow];
     }
 

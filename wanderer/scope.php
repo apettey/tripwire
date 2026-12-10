@@ -10,11 +10,29 @@
 //           "Unknown". No other system, no connection, no hole between two systems.
 //   push    only that system's signatures (wanderer_scope_push_desired), and the system itself even with no connection
 //           (no solo systems, push_model.php, doesn't apply to it); the push locks the system when it adds it (Wanderer's
-//           clean-up removes unlocked systems with no connection after about 15 minutes) and adds it again when it is gone.
+//           clean-up removes unlocked systems with no connection after about 15 minutes; also when it adds it again, in
+//           the same run) and adds it again when it is gone.
 //           No other system, no connection, no system chain names (a system's chain name is that of the hole leading to
 //           it, which isn't synced); a signature's temporary name goes as usual.
 // A mapping of the link that is outside the scope (the link synced the whole chain before, or another system) is let go
-// of ('forget'): never removed on either side, it stays as ordinary data (wanderer_scope_row_in, wanderer_scope_push_key_in).
+// of ('forget'): never removed on either side, it stays as ordinary data (wanderer_scope_row_in, wanderer_scope_push_key_in);
+// a system the push locked for the scope is unlocked first (its record 'locked' / 'added'), so Wanderer's clean-up takes
+// it as usual.
+
+/** Whether a solar system id is one of Tripwire's (appData.systems, public/js/combine.js; $systems replaces it in tests) */
+function wanderer_scope_known($id, ?array $systems = null) {
+    static $ids = null;
+    if ($systems === null) {
+        if ($ids === null) {
+            $text = @file_get_contents(__DIR__ . '/../public/js/combine.js');
+            $start = $text === false ? false : strpos($text, '{');
+            $app = $start === false ? null : json_decode(substr($text, $start), true);
+            $ids = is_array($app['systems'] ?? null) ? array_fill_keys(array_map('intval', array_keys($app['systems'])), true) : [];
+        }
+        $systems = $ids;
+    }
+    return wanderer_scope(['scopeSystemID' => $id]) === (int) $id && isset($systems[(int) $id]);
+}
 
 /** A link's scope: the solar system it syncs, or 0 (the whole chain) */
 function wanderer_scope(?array $row) {
@@ -80,8 +98,9 @@ function wanderer_scope_row_in(array $row, array $tw, $scope) {
 
 /**
  * What the push sends for one system: its signatures only (wanderer_push_desired's), the system itself, no connection and
- * no chain names. A signature's linked_system_id only when that system is on the Wanderer map ($w: wanderer_push_index):
- * the push adds no other system.
+ * no chain names. A signature's linked_system_id only when the map has a wormhole connection between the two systems
+ * already ($w: wanderer_push_index): Wanderer adds the system and the connection for a signature linked to one it
+ * lacks, and the push adds neither.
  */
 function wanderer_scope_push_desired(array $desired, $scope, array $w) {
     $scope = (int) $scope;
@@ -91,7 +110,7 @@ function wanderer_scope_push_desired(array $desired, $scope, array $w) {
     foreach ($desired['sigs'] as $key => $s) {
         if ((int) $s['systemID'] !== $scope) continue;
         $linked = $s['state']['linked_system_id'] ?? null;
-        if ($linked !== null && !isset($w['systems'][(int) $linked])) $s['state']['linked_system_id'] = null;
+        if ($linked !== null && !isset($w['conns'][min($scope, (int) $linked) . ':' . max($scope, (int) $linked)])) $s['state']['linked_system_id'] = null;
         $out['sigs'][$key] = $s;
         if (isset($desired['tw']['sig:' . $key])) $out['tw']['sig:' . $key] = $desired['tw']['sig:' . $key];
     }

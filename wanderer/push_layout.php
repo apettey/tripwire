@@ -306,14 +306,16 @@ function wanderer_push_layout(array $actions, array $desired, array $mapping, ar
         // What to write: new systems at their spot, the push's systems moved (or only recorded where they are)
         foreach ($members as $id) {
             if (!isset($placed[$id]) || $class[$id] === 'ghost') continue;
-            $rec = ['x' => $placed[$id][0], 'y' => $placed[$id][1], 'r' => $p['label']] + (!empty($state[$id]['locked']) ? ['locked' => true] : []);   // (one system's lock, wanderer/scope.php)
+            $rec = ['x' => $placed[$id][0], 'y' => $placed[$id][1], 'r' => $p['label']];
             if ($class[$id] === 'new') {
                 $actions[$create[$id]]['pos'] = $placed[$id];
                 $actions[$create[$id]]['obj']['state'] = $rec;
             } elseif ($class[$id] === 'move') {
                 $row = $mapping['sys:' . $id];
                 $op = $placed[$id] === $w['pos'][$id] ? 'place' : 'move';
-                $out[] = ['op' => $op, 'kind' => 'sys', 'key' => (string) $id, 'row' => $row, 'pos' => $placed[$id], 'state' => $rec];
+                // (a link for one system's record of the system it added and locked stays, wanderer/scope.php)
+                $keep = array_intersect_key(is_array($row['state'] ?? null) ? $row['state'] : [], ['added' => 1, 'locked' => 1]);
+                $out[] = ['op' => $op, 'kind' => 'sys', 'key' => (string) $id, 'row' => $row, 'pos' => $placed[$id], 'state' => $rec + $keep];
             }
         }
     }

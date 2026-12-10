@@ -160,7 +160,9 @@ $w = ['systems' => [J2 => ['marked' => false, 'locked' => false]], 'conns' => []
 $sd = wanderer_scope_push_desired($desired, HOLE, $w);
 check('push one system: its signatures only', array_keys($sd['sigs']), [HOLE . ':abc123', HOLE . ':def456', HOLE . ':dat001']);
 check('push one system: no connections, no names, just the system', [$sd['conns'], $sd['names'], $sd['systems']], [[], [], [HOLE => true]]);
-check('push one system: a link to a system on the map stays, one off it goes', [$sd['sigs'][HOLE . ':abc123']['state']['linked_system_id'], $sd['sigs'][HOLE . ':def456']['state']['linked_system_id']], [J2, null]);
+check('push one system: no link to another system without a connection there (Wanderer would add the connection)', [$sd['sigs'][HOLE . ':abc123']['state']['linked_system_id'], $sd['sigs'][HOLE . ':def456']['state']['linked_system_id']], [null, null]);
+$wc = $w; $wc['conns'] = [min(HOLE, J2) . ':' . max(HOLE, J2) => ['id' => 'c-1', 'source' => HOLE, 'target' => J2, 'have' => []]];
+check('push one system: a link along a connection the map has stays', wanderer_scope_push_desired($desired, HOLE, $wc)['sigs'][HOLE . ':abc123']['state']['linked_system_id'], J2);
 check('push one system: the hole side keeps its type and chain name', [$sd['sigs'][HOLE . ':abc123']['state']['type'], $sd['sigs'][HOLE . ':abc123']['state']['temporary_name']], ['N062', 'A']);
 check('push one system: stats', $sd['stats'], ['holes' => 0, 'signatures' => 3, 'skipped' => 0, 'solo' => 0]);
 check('push one system: Tripwire rows of the sent signatures only', array_keys($sd['tw']), ['sig:' . HOLE . ':abc123', 'sig:' . HOLE . ':def456', 'sig:' . HOLE . ':dat001']);
@@ -169,6 +171,8 @@ check('push one system: Tripwire rows of the sent signatures only', array_keys($
 $bare = wanderer_scope_push_desired(wanderer_push_desired([], [], $types, time()), HOLE, $w);
 $p = wanderer_push_plan($bare, [], $w, time(), ['scope' => HOLE, 'keepSolo' => true]);
 check('push one system: added with no connection or signature', ops($p), ['create sys ' . HOLE]);
+check('push one system: locked right after it is added', $p[0]['lock'] ?? false, true);
+check('whole chain: a system the push adds is not locked', array_column(wanderer_push_plan(wanderer_push_desired($twSigs, $twHoles, $types, time()), [], $w, time()), 'lock'), []);
 check('whole chain: a bare system is not added (no solo systems)', ops(wanderer_push_plan(wanderer_push_desired([], [], $types, time()), [], $w, time())), []);
 $lay = wanderer_push_layout($p, $bare, [], $w, 0, ['scope' => HOLE]);
 check('push one system: placed clear of what is on the map', [isset($lay[0]['pos']), wanderer_layout_free([[0, 0]], $lay[0]['pos'][0], $lay[0]['pos'][1])], [true, true]);
@@ -207,11 +211,39 @@ $once = $pmap; $once['sys:' . HOLE]['state']['locked'] = true;
 check('lock: not again once a Wanderer user unlocked it', in_array('lock sys ' . HOLE, ops(wanderer_push_plan($sd2, $once, $wFull, time(), ['scope' => HOLE, 'keepSolo' => true])), true), false);
 $adopted = $pmap; $adopted['sys:' . HOLE]['origin'] = 'adopted';
 check('lock: not a system Wanderer users had (adopted)', in_array('lock sys ' . HOLE, ops(wanderer_push_plan($sd2, $adopted, $wFull, time(), ['scope' => HOLE, 'keepSolo' => true])), true), false);
+$readded = $adopted; $readded['sys:' . HOLE]['state']['added'] = true;
+check('lock: a system Wanderer users had that the push added again (its lock failed then)', in_array('lock sys ' . HOLE, ops(wanderer_push_plan($sd2, $readded, $wFull, time(), ['scope' => HOLE, 'keepSolo' => true])), true), true);
+$gone2 = $wFull; unset($gone2['systems'][HOLE], $gone2['pos'][HOLE]);
+$again = wanderer_push_plan($sd2, $adopted, $gone2, time(), ['scope' => HOLE, 'keepSolo' => true]);
+check('lock: a system Wanderer users had, gone and added again by the push: locked with it', array_values(array_map(function ($a) { return [$a['op'], $a['lock'] ?? false]; }, array_filter($again, function ($a) { return $a['kind'] === 'sys' && $a['key'] === (string) HOLE; }))), [['create', true]]);
 check('lock: never for a whole-chain link', in_array('lock sys ' . HOLE, ops(wanderer_push_plan($desired, $pmap, $wFull, time())), true), false);
-// the layout keeps the lock record of a system it places
-$lp = wanderer_push_layout([['op' => 'create', 'kind' => 'sys', 'key' => (string) HOLE, 'obj' => ['key' => (string) HOLE, 'state' => []], 'row' => null]], $bare,
-    ['sys:' . HOLE => prow('sys', (string) HOLE, '', 'created', ['locked' => true], false)], $w, 0, ['scope' => HOLE]);
-check('layout: a re-added system keeps its lock record', $lp[0]['obj']['state']['locked'] ?? null, true);
+// the layout: a system added again starts a new record (a Wanderer user's unlock is forgotten, the push locks it again);
+// one it moves keeps its record
+$lp = wanderer_push_layout([['op' => 'create', 'kind' => 'sys', 'key' => (string) HOLE, 'obj' => ['key' => (string) HOLE, 'state' => []], 'row' => null, 'lock' => true]], $bare,
+    ['sys:' . HOLE => prow('sys', (string) HOLE, '', 'created', ['locked' => true, 'added' => true], false)], $w, 0, ['scope' => HOLE]);
+check('layout: a system added again: a new record', [isset($lp[0]['obj']['state']['locked']), $lp[0]['lock']], [false, true]);
+$wm = ['systems' => [HOLE => ['marked' => false, 'locked' => true]], 'conns' => [], 'others' => [], 'links' => [], 'sigs' => [], 'sigsAt' => [], 'pos' => [HOLE => [999, 999]], 'home' => null];
+$mv = wanderer_push_layout([], $bare, ['sys:' . HOLE => prow('sys', (string) HOLE, '', 'created', ['x' => 999, 'y' => 999, 'r' => HOLE, 'locked' => true, 'added' => true])], $wm, 0, ['scope' => HOLE]);
+check('layout: a system it keeps or moves keeps its lock record', array_map(function ($a) { return array_intersect_key($a['state'] ?? [], ['added' => 1, 'locked' => 1]); }, $mv), array_fill(0, count($mv), ['added' => true, 'locked' => true]));
+
+// the scope leaves a system the push added and locked (another system, or the whole chain): its lock taken off, the
+// system and its signatures let go of, nothing removed
+$lmap = ['sys:' . LONE => prow('sys', (string) LONE, '', 'created', ['x' => 0, 'y' => 0, 'r' => LONE, 'added' => true, 'locked' => true]),
+    'sig:' . LONE . ':gas001' => prow('sig', LONE . ':gas001', 'w-gas')];
+$lw = ['systems' => [LONE => ['marked' => true, 'locked' => true], J2 => ['marked' => false, 'locked' => false]], 'conns' => [], 'others' => [], 'links' => [],
+    'sigs' => [LONE . ':gas001' => ['id' => 'w-gas', 'have' => []]], 'sigsAt' => [LONE => 1], 'pos' => [LONE => [0, 0], J2 => [210, 0]], 'home' => null];
+$toJ2 = wanderer_push_plan(wanderer_scope_push_desired(wanderer_push_desired([], [], $types, time()), J2, $lw), $lmap, $lw, time(), ['scope' => J2, 'keepSolo' => true]);
+check('scope moved: the old system unlocked, its signature let go of', array_values(array_filter(ops($toJ2), function ($o) { return strpos($o, (string) LONE) !== false; })),
+    ['unlock sys ' . LONE, 'forget sig ' . LONE . ':gas001']);
+$whole2 = wanderer_push_plan(wanderer_push_desired([], [], $types, time()), $lmap, $lw, time());
+check('back to the whole chain: unlocked and let go of, not removed as solo', ops($whole2), ['unlock sys ' . LONE, 'forget sig ' . LONE . ':gas001']);
+$unl = $lw; $unl['systems'][LONE]['locked'] = false;
+check('a Wanderer user unlocked it already: only let go of', ops(wanderer_push_plan(wanderer_push_desired([], [], $types, time()), $lmap, $unl, time())), ['forget sys ' . LONE, 'forget sig ' . LONE . ':gas001']);
+$bareW = $unl; $bareW['systems'][LONE]['marked'] = false; $bareW['sigs'] = []; $bareW['sigsAt'] = [];
+check('whole chain without such a record: as before (a bare system the push added goes, missing first)', ops(wanderer_push_plan(wanderer_push_desired([], [], $types, time()), ['sys:' . LONE => prow('sys', (string) LONE, '', 'created')], $bareW, time())), ['miss sys ' . LONE]);
+
+// known systems (the server's check of the form)
+check('known system', [wanderer_scope_known(HOLE, [HOLE => true]), wanderer_scope_known(J2, [HOLE => true]), wanderer_scope_known(5, [5 => true]), wanderer_scope_known(31002238)], [true, false, false, true]);
 
 // gone from the map (Wanderer's clean-up, or a Wanderer user) while its signatures were seen there: added again
 $gone = $wFull; unset($gone['systems'][HOLE], $gone['pos'][HOLE]); $gone['sigs'] = [];
