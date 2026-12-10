@@ -36,7 +36,9 @@ No tip: mask admins see the new field when they add or change a link.
 - **Import** (`wanderer_model` / `wanderer_plan` with `scope`): only the system's signatures, note and structures. Each
   side of a Wanderer connection in the system becomes a lone wormhole signature (keyed by its Wanderer signature id, its
   own temporary name), so a Tripwire hole with that signature ID is adopted with its far side as it is, and nothing is
-  created in another system. The system's signatures count even when it has no connection (no solo rule for it).
+  created in another system. The system's signatures count even when it has no connection (no solo rule for it). When
+  the system leaves the Wanderer map (Wanderer's clean-up of an unlocked system with no connection, e.g. on an import
+  link, which doesn't lock it), its signatures are let go of (missing first), never removed from Tripwire.
 - **Push** (`wanderer_push_plan` with `scope`, `wanderer/push.php`): the system's signatures only, the system needed with
   no connection (and added again when it goes), laid out by the #214 layout clear of the map, and locked in the same run
   with `PUT /systems/<id> {locked: true}` (Wanderer removes unlocked systems with no connection after about 15 minutes;
@@ -49,9 +51,14 @@ No tip: mask admins see the new field when they add or change a link.
   old scope is unlocked first (`{locked: false}`, only while the push's own lock is on) and let go of with its
   signatures, also when going back to the whole chain (whose no-solo rule would otherwise remove them), so Wanderer's
   own clean-up takes it if it has no connection. Back to the whole chain, the sync adopts what matches again.
-  Disconnect, or a save that starts the link afresh (another map or direction without a push half kept), takes the
-  push's lock off the same way before the link's push records go (`wanderer_push_release_locks`, best effort).
+  A save that moves or clears the scope (also on a paused link), Disconnect, or a save that starts the link afresh
+  takes the push's lock off right away, after the mask's lock is let go of (`wanderer_push_locked_systems` /
+  `wanderer_push_unlock_systems`, with the token being saved). One Wanderer refuses to unlock is named in the answer
+  ("Couldn't unlock ... on the Wanderer map: unlock it there") and in the audit; a record still there keeps it for the
+  push to try again.
 - **Test connection** reports whether the system is on the map and its signature count.
+- **Usage:** `forkUsage.track("wandererSync", "one_system")` when a save sets a link to a (new) system; added to the
+  feature catalog's `use` actions for `wandererSync`.
 - Upstream files touched: none (all Wanderer files are fork-owned). Fork files: `wanderer/scope.php` (new),
   `wanderer/model.php`, `wanderer/sync.php`, `wanderer/push_model.php`, `wanderer/push.php`, `wanderer/push_layout.php`,
   `wanderer/both.php`, `wanderer/wanderer.inc.php`, `public/wanderer.php`, `app/js/fork/wanderer-sync.js`,
@@ -59,8 +66,8 @@ No tip: mask admins see the new field when they add or change a link.
 - Tests: `wanderer/tests/wanderer_scope_test.php` (new: the import model and plan, the push's desired objects, plan,
   layout, lock and unlock, scope changes letting go, the known-system check), `wanderer_scope_sync_test.php` (new: push
   runs adding, locking, re-adding after clean-up, a Wanderer user's unlock kept, back to the whole chain unlocking and
-  removing nothing, releasing the lock for Disconnect; an import run of one system and back to the whole chain; a run
-  both ways; Test connection), `wanderer_push_model_test.php` (the index's `locked`),
+  removing nothing, unlocking (refused too) for a save or Disconnect; an import run of one system and back to the whole
+  chain; a run both ways; Test connection), `wanderer_push_model_test.php` (the index's `locked`),
   `app/js-test/fork/wanderer-sync.test.js` (the field, picking the system, title, status, test message).
 - Checked on the dev stack (test mask, link both ways): a whole-chain link switched to J115405 let go of its holes and
   the other systems' rows, and took over the J115405 hole sides; switched to J120335 (a Tripwire relic site, no

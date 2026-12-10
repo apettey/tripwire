@@ -406,6 +406,12 @@ describe('wanderer-sync (Mask Admin > Wanderer)', () => {
 			assert.strictEqual(wandererSync.scopeText(link()), 'The whole chain');
 		});
 
+		it('says when the push\'s lock could not be taken off', () => {
+			assert.strictEqual(wandererSync.unlockText({ unlockFailed: ['J120335'] }), " Couldn't unlock J120335 on the Wanderer map: unlock it there, or Wanderer keeps it.");
+			assert.strictEqual(wandererSync.unlockText({ unlockFailed: [] }), '');
+			assert.strictEqual(wandererSync.unlockText({}), '');
+		});
+
 		it('says in the test whether the system is on the map', () => {
 			const base = { ok: true, mapName: 'M', systems: 6, connections: 3, structures: 1, structuresReadable: true };
 			assert.strictEqual(wandererSync.testMessage(Object.assign({ scope: { systemID: 31002238, onMap: true, signatures: 2 } }, base)).text,

@@ -590,7 +590,7 @@ function wanderer_model(array $systems, array $signatures, ?array $structures, $
     if ($scope) {
         $sigNames = [];
         foreach ($usable as $key => $s) $sigNames[(string) $key] = wanderer_name($s['temporary_name'] ?? '', WANDERER_TW_NAME_MAX);
-        return wanderer_scope_model($out, $scope, $sigNames);
+        return wanderer_scope_model($out, $scope, $sigNames) + ['scopeOnMap' => isset($onMap[$scope])];
     }
     return $out;
 }
@@ -971,6 +971,12 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
         // is let go of at once, never removed (wanderer/scope.php)
         if (!empty($opts['scope']) && !wanderer_scope_row_in($row, $tw, $opts['scope'])) {
             $actions[] = ['op' => 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row];
+            continue;
+        }
+        // ... and its system gone from the map (Wanderer's clean-up of an unlocked system with no connection, or a
+        // Wanderer user): its signatures are let go of (missing first), never removed, as the solo rule below does
+        if (!empty($opts['scope']) && isset($model['scopeOnMap']) && !$model['scopeOnMap'] && ($row['kind'] === 'sig' || $row['kind'] === 'whsig')) {
+            $actions[] = ['op' => (int) ($row['missing'] ?? 0) < 1 ? 'miss' : 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row];
             continue;
         }
         $still = !empty($row['dismissed']) ? false : $exists($row);

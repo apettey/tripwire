@@ -41,7 +41,7 @@ require_once('../db.inc.php');
 require_once('../lib.inc.php');
 require_once('../maskadmin/maskadmin.inc.php');
 require_once('../wanderer/sync.php');
-require_once('../wanderer/push.php');   // (wanderer_push_release_locks)
+require_once('../wanderer/push.php');   // (wanderer_push_locked_systems, wanderer_push_unlock_systems)
 
 header('Content-Type: application/json');
 header('Cache-Control: no-store');
@@ -222,6 +222,9 @@ try {
 		// (the mask's lock, for a new link or another map / direction: no run of its links is writing meanwhile, and the cap
 		// and "one link per map" hold with two admins saving at once. Never wanderer_fail() while it is held: exit() skips
 		// finally, and the lock would stay with the persistent database connection)
+		// (a link for one system, wanderer/scope.php: the systems the push locked that the link no longer syncs, unlocked once
+		// the save is done: all of them when its push records go, else all but the scope it keeps; on the map they were on)
+		$unlock = $row && wanderer_direction($row) !== 'pull' ? wanderer_push_locked_systems($mysql, $linkID, $fresh && !$keepPush ? 0 : $scope) : array();
 		$locked = !$row || $fresh;
 		if ($locked && !wanderer_lock($mysql, $mask, 10)) wanderer_fail(409, 'A sync is running: try again in a few seconds');
 		$refused = null;
@@ -240,8 +243,7 @@ try {
 			} else {
 				if ($fresh) {
 					if (!$keepImport) $mysql->prepare('DELETE FROM fork_wanderer_objects WHERE linkID = ?')->execute(array($linkID));
-					// (a link for one system: the push's lock taken off first, wanderer/scope.php)
-					if (!$keepPush) { wanderer_push_release_locks($mysql, $current); $mysql->prepare('DELETE FROM fork_wanderer_pushed WHERE linkID = ?')->execute(array($linkID)); }
+					if (!$keepPush) $mysql->prepare('DELETE FROM fork_wanderer_pushed WHERE linkID = ?')->execute(array($linkID));
 					wanderer_history_forget($mysql, $linkID);   // (about another map or direction)
 				}
 				// (failed runs in a row start over; an outage already told in Discord stays told until a run works, or the
@@ -262,11 +264,14 @@ try {
 			if (!$saved) wanderer_fail(404, 'That Wanderer link is gone: reload the page');
 			if ($saved['baseUrl'] !== $check['base'] || $saved['mapSlug'] !== $slug || wanderer_direction($saved) !== $direction) wanderer_fail(409, 'Someone changed this link meanwhile: reload the page');
 		}
+		// (the old map, with the token being saved when it is the same map)
+		$stuck = $unlock ? wanderer_push_unlock_systems($mysql, $linkID, $row['baseUrl'], $row['mapSlug'], $sameMap ? $newToken : wanderer_unseal($row['token']), $unlock) : array();
 		maskadmin_audit($mysql, $mask, $actor, 'wanderer', 0, '', ($row ? ($sameMap ? 'changed the link to ' : 'linked another map: ') : 'linked ') . preg_replace('~^https://~', '', $check['base']) . '/' . $slug
 			. ($direction === 'push' ? ' (Tripwire -> Wanderer)' : ($direction === 'both' ? ' (both ways)' : ' (Wanderer -> Tripwire)')) . ($enabled ? '' : ', paused')
 			. ($scope ? ', only system ' . wanderer_scope_name($scope) : ($row && wanderer_scope($row) ? ', the whole chain again' : ''))
-			. ($row && (int) $row['alertDiscord'] !== $alert ? ($alert ? ', Discord alerts on' : ', Discord alerts off') : (!$row && !$alert ? ', Discord alerts off' : '')));
-		wanderer_answer($mysql, $mask, $csrf, array('saved' => true, 'linkID' => $linkID));
+			. ($row && (int) $row['alertDiscord'] !== $alert ? ($alert ? ', Discord alerts on' : ', Discord alerts off') : (!$row && !$alert ? ', Discord alerts off' : ''))
+			. ($stuck ? ', could not unlock ' . implode(', ', array_map('wanderer_scope_name', $stuck)) . ' on the Wanderer map' : ''));
+		wanderer_answer($mysql, $mask, $csrf, array('saved' => true, 'linkID' => $linkID, 'unlockFailed' => array_map('wanderer_scope_name', $stuck)));
 		exit();
 	}
 
@@ -298,13 +303,13 @@ try {
 		if ($remove && wanderer_direction($row) === 'push') wanderer_fail(400, 'A Tripwire -> Wanderer link leaves what it wrote on the Wanderer map: remove it there');
 		// the mask's lock first: a run in progress finishes before anything is removed, and none starts meanwhile (a run
 		// re-reads the link under the lock, so it won't write for a link that is gone)
+		$unlock = wanderer_push_locked_systems($mysql, $linkID);   // (a link for one system: unlocked below, wanderer/scope.php)
 		if (!wanderer_lock($mysql, $mask, 15)) wanderer_fail(409, 'A sync is running: try again in a few seconds');
 		$removed = 0;
 		try {
 			$mysql->prepare('UPDATE fork_wanderer_maps SET enabled = 0 WHERE linkID = ?')->execute(array($linkID));
 			if ($remove) $removed = wanderer_remove_created($mysql, $mask, $linkID);
 			$mysql->prepare('DELETE FROM fork_wanderer_objects WHERE linkID = ?')->execute(array($linkID));
-			wanderer_push_release_locks($mysql, $row);   // (a link for one system: the push's lock taken off, wanderer/scope.php)
 			$mysql->prepare('DELETE FROM fork_wanderer_pushed WHERE linkID = ?')->execute(array($linkID));
 			wanderer_history_forget($mysql, $linkID);
 			$mysql->prepare('DELETE FROM fork_wanderer_maps WHERE linkID = ?')->execute(array($linkID));
@@ -313,8 +318,10 @@ try {
 		} finally {
 			wanderer_unlock($mysql, $mask);
 		}
-		maskadmin_audit($mysql, $mask, $actor, 'wanderer', 0, '', 'unlinked ' . $row['mapSlug'] . ($remove ? ', removed ' . $removed . ' synced object(s)' : ', kept the imported data'));
-		wanderer_answer($mysql, $mask, $csrf, array('disconnected' => true, 'removed' => $removed));
+		$stuck = $unlock ? wanderer_push_unlock_systems($mysql, $linkID, $row['baseUrl'], $row['mapSlug'], wanderer_unseal($row['token']), $unlock) : array();
+		maskadmin_audit($mysql, $mask, $actor, 'wanderer', 0, '', 'unlinked ' . $row['mapSlug'] . ($remove ? ', removed ' . $removed . ' synced object(s)' : ', kept the imported data')
+			. ($stuck ? ', could not unlock ' . implode(', ', array_map('wanderer_scope_name', $stuck)) . ' on the Wanderer map' : ''));
+		wanderer_answer($mysql, $mask, $csrf, array('disconnected' => true, 'removed' => $removed, 'unlockFailed' => array_map('wanderer_scope_name', $stuck)));
 		exit();
 	}
 

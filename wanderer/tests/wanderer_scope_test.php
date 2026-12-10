@@ -139,6 +139,17 @@ check('whole chain: the same mapping is planned as before (nothing forgotten for
 // second run: the site missing again is removed; the far-away rows are gone already
 $mapping2 = ['sig:s-old' => maprow('sig', 's-old', [4], 'created', ['sig' => 'old001'], 1)];
 check('scope: in-scope removal is a delete', in_array('delete sig s-old', ops(wanderer_plan($m, $mapping2, $tw, ['scope' => HOLE, 'now' => time()])), true), true);
+// the one system gone from the map (Wanderer's clean-up of an unlocked system with no connection): its signatures are
+// let go of, never removed from Tripwire
+$sysGone = $systems; $sysGone['data']['systems'] = array_values(array_filter($systems['data']['systems'], function ($s) { return $s['solar_system_id'] !== HOLE; }));
+$mGone = wanderer_model($sysGone, $signatures, $structures, 'Map', ['scope' => HOLE]);
+check('system gone: the model says so', [$mGone['scopeOnMap'], $m['scopeOnMap']], [false, true]);
+$sMap = ['sig:s-e' => maprow('sig', 's-e', [5], 'adopted', $m['sigs']['s-e']['state']), 'whsig:s-a' => maprow('whsig', 's-a', [10, 1, 2], 'adopted', $m['whsigs']['s-a']['state'])];
+$sigOps = function (array $plan) { return array_values(array_filter(ops($plan), function ($o) { return strpos($o, ' sig ') !== false || strpos($o, ' whsig ') !== false; })); };
+check('system gone: its signatures missing first', $sigOps(wanderer_plan($mGone, $sMap, $tw, ['scope' => HOLE, 'now' => time()])), ['miss sig s-e', 'miss whsig s-a']);
+$sMap2 = array_map(function ($r) { $r['missing'] = 1; return $r; }, $sMap);
+check('system gone: then let go of, not removed', $sigOps(wanderer_plan($mGone, $sMap2, $tw, ['scope' => HOLE, 'now' => time()])), ['forget sig s-e', 'forget whsig s-a']);
+
 // row in / out of scope
 check('import row in scope', [wanderer_scope_row_in(maprow('sig', 'x', [5]), $tw, HOLE), wanderer_scope_row_in(maprow('sig', 'x', [3]), $tw, HOLE),
     wanderer_scope_row_in(maprow('whsig', 'x', [10, 1, 2]), $tw, HOLE), wanderer_scope_row_in(maprow('whsig', 'x', [10, 2, 1]), $tw, HOLE),

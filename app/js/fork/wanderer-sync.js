@@ -77,6 +77,12 @@ const wandererSync = {
 		return { id: Number(id), error: "" };
 	},
 
+	/** After a save or Disconnect: the systems the push locked that Wanderer wouldn't unlock (#221), or "" */
+	unlockText: function(data) {
+		const names = data && Array.isArray(data.unlockFailed) ? data.unlockFailed : [];
+		return names.length ? " Couldn't unlock " + names.join(", ") + " on the Wanderer map: unlock it there, or Wanderer keeps it." : "";
+	},
+
 	/** What a link syncs, in plain words: the whole chain, or one system and what that means for its direction */
 	scopeText: function(link) {
 		const w = wandererSync;
@@ -594,7 +600,7 @@ const wandererSync = {
 			w.run($box, Object.assign({ mode: "save" }, f), "Saving...", function(data) {
 				w.data = data;
 				w.render();
-				w.result(w.$box(data.linkID), first ? w.savedText(f.direction) : "Saved.");
+				w.result(w.$box(data.linkID), (first ? w.savedText(f.direction) : "Saved.") + w.unlockText(data));
 				if (first && typeof forkUsage !== "undefined") {
 					if (f.direction === "push") { forkUsage.track("wandererSync", "connected_push"); }
 					else if (f.direction === "both") { forkUsage.track("wandererSync", "connected_both"); }
@@ -689,7 +695,7 @@ const wandererSync = {
 				w.$window().find("h3").first().after("<p class='ws-result ws-disconnected' aria-live='polite'></p>");
 				w.$window().find(".ws-disconnected").text(name + ": " + (remove ? "disconnected; removed " + data.removed + " synced item(s)."
 					: (wasPush ? "disconnected. What was sent stays on the Wanderer map." : "disconnected. The imported data stays as ordinary Tripwire data"
-						+ (wasBoth ? "; what was sent stays on the Wanderer map." : "."))));
+						+ (wasBoth ? "; what was sent stays on the Wanderer map." : "."))) + w.unlockText(data));
 				if (typeof forkUsage !== "undefined") { forkUsage.track("wandererSync", "disconnected"); }
 			});
 		});

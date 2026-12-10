@@ -62,8 +62,10 @@ const ONE = 31000200;    // J120335: not on the Wanderer map, no connection
 
 $F = fixture();
 $writes = [];
+$refuse = false;
 wanderer_resolver(function ($host) { return ['203.0.113.20']; });
-wanderer_transport(function ($url, $headers, $pin, $method = 'GET', $body = null) use (&$F, &$writes) {
+wanderer_transport(function ($url, $headers, $pin, $method = 'GET', $body = null) use (&$F, &$writes, &$refuse) {
+    if ($refuse && $method === 'PUT') return [503, '{"error":"unavailable"}', null];
     if (!in_array('Authorization: Bearer ' . $F['token'], $headers, true)) return [401, '{"error":"Unauthorized (invalid token for map)"}', null];
     $path = parse_url($url, PHP_URL_PATH);
     parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
@@ -155,12 +157,28 @@ try {
     $db->prepare('UPDATE fork_wanderer_maps SET scopeSystemID = ? WHERE maskID = ?')->execute([ONE, $mask]);
     wanderer_push_mask($db, linkRow($db, $mask), 'interval');
     check('scope again, the system gone: added and locked', [wsys($F, ONE)['visible'], wsys($F, ONE)['locked']], [true, true]);
+    $L = linkRow($db, $mask);
+    check('locked systems: the scope\'s, unless kept', [wanderer_push_locked_systems($db, $L['linkID']), wanderer_push_locked_systems($db, $L['linkID'], ONE)], [[ONE], []]);
+    // Wanderer refusing: reported, the record keeps 'locked' (a push run tries again)
+    $refuse = true;
     $writes = [];
-    check('release: one lock taken off', wanderer_push_release_locks($db, linkRow($db, $mask)), 1);
-    check('release: the request, the system unlocked', [$writes, wsys($F, ONE)['locked']], [['PUT systems/' . ONE . ' {"locked":false}'], false]);
-    $db->prepare('DELETE FROM fork_wanderer_pushed WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?) AND kind = "sys"')->execute([$mask]);   // (as the endpoint does after)
+    check('unlock refused: reported', wanderer_push_unlock_systems($db, $L['linkID'], $L['baseUrl'], $L['mapSlug'], $F['token'], [ONE]), [ONE]);
+    check('unlock refused: still locked, record kept', [wsys($F, ONE)['locked'], wanderer_push_locked_systems($db, $L['linkID'])], [true, [ONE]]);
+    $refuse = false;
+    // the scope moved on a paused link (the save unlocks it, no run needed): unlocked, the record keeps 'added' only
     $writes = [];
-    check('release: a link with no lock record: nothing', [wanderer_push_release_locks($db, linkRow($db, $mask)), $writes], [0, []]);
+    check('unlock: done', wanderer_push_unlock_systems($db, $L['linkID'], $L['baseUrl'], $L['mapSlug'], $F['token'], [ONE]), []);
+    check('unlock: the request, the system unlocked', [$writes, wsys($F, ONE)['locked']], [['PUT systems/' . ONE . ' {"locked":false}'], false]);
+    check('unlock: the record keeps \'added\', not \'locked\'', array_intersect_key(wanderer_push_mapping($db, $L['linkID'])['sys:' . ONE]['state'], ['added' => 1, 'locked' => 1]), ['added' => true]);
+    // the next push run on another scope lets go of it (no second unlock) and its signature
+    $db->prepare('UPDATE fork_wanderer_maps SET scopeSystemID = ? WHERE maskID = ?')->execute([HOME, $mask]);
+    $writes = [];
+    wanderer_push_mask($db, linkRow($db, $mask), 'interval');
+    check('scope moved: no second unlock, the old system and its site let go of, nothing removed', [array_values(array_filter($writes, function ($w) { return strpos($w, 'systems/' . ONE) !== false || strpos($w, 'DELETE') === 0; })),
+        array_values(array_filter(pushed($db, $mask), function ($p) { return strpos($p, (string) ONE) !== false; })), wsys($F, ONE)['visible'], wsig($F, ONE, 'QRS-123') !== null], [[], [], true, true]);
+    // Disconnect: the records gone after the unlock (as the endpoint does): nothing left to unlock
+    $db->prepare('DELETE FROM fork_wanderer_pushed WHERE linkID = ?')->execute([$L['linkID']]);
+    check('no records: nothing to unlock', wanderer_push_locked_systems($db, $L['linkID']), []);
 
     // ---- import of one system: its signatures only, no holes; Tripwire's chain elsewhere untouched ----
     cleanup($db, $mask);
