@@ -1,0 +1,222 @@
+<?php
+// Fork-owned: a Wanderer link for one system (wanderer/scope.php, #221): the import's model and plan, and the push's
+// desired objects, plan and layout, with a scope; and that what the link synced outside the scope is let go of, never
+// removed. No database, no network.
+//   docker compose -f docker-compose.dev.yml exec -T app php wanderer/tests/wanderer_scope_test.php
+if (php_sapi_name() !== 'cli') { http_response_code(404); exit(); }
+
+require_once(__DIR__ . '/../wanderer.inc.php');
+require_once(__DIR__ . '/../push_model.php');
+require_once(__DIR__ . '/../push_layout.php');
+
+$failures = 0;
+$count = 0;
+function check($name, $actual, $expected) {
+    global $failures, $count;
+    $count++;
+    if ($actual !== $expected) {
+        $failures++;
+        fwrite(STDERR, "FAIL $name\n  expected: " . var_export($expected, true) . "\n  actual:   " . var_export($actual, true) . "\n");
+    }
+}
+function ops(array $actions) { return array_map(function ($a) { return $a['op'] . ' ' . $a['kind'] . ' ' . $a['key']; }, $actions); }
+
+const HOLE = 31000100;   // the one system
+const J2 = 31000200;
+const J3 = 31000300;
+const LONE = 31000400;   // a system on the map with no connection
+$iso = gmdate('Y-m-d\TH:i:s', time() - 3600) . '.000000Z';
+
+// ---- helpers ----
+check('scope of a link', [wanderer_scope(['scopeSystemID' => HOLE]), wanderer_scope(['scopeSystemID' => 0]), wanderer_scope(null), wanderer_scope(['scopeSystemID' => 5])], [HOLE, 0, 0, 0]);
+check('scope: a string id (as MySQL returns it)', wanderer_scope(['scopeSystemID' => (string) HOLE]), HOLE);
+check('push key in scope', [wanderer_scope_push_key_in('sys', (string) HOLE, HOLE), wanderer_scope_push_key_in('sys', (string) J2, HOLE),
+    wanderer_scope_push_key_in('sig', HOLE . ':abc123', HOLE), wanderer_scope_push_key_in('sig', J2 . ':abc123', HOLE), wanderer_scope_push_key_in('conn', HOLE . ':' . J2, HOLE)],
+    [true, false, true, false, false]);
+
+// ---- Import: the model of one system ----
+function sys($id, array $extra = []) { return ['solar_system_id' => $id, 'original_name' => 'J' . $id] + $extra; }
+function wsig($id, $sys, $eve, $group, array $extra = []) {
+    global $iso;
+    return ['id' => $id, 'solar_system_id' => $sys, 'eve_id' => $eve, 'kind' => 'Cosmic Signature', 'group' => $group, 'name' => '', 'inserted_at' => $iso, 'updated_at' => $iso] + $extra;
+}
+$systems = ['data' => ['systems' => [sys(HOLE, ['temporary_name' => 'HQ', 'description' => 'our home']), sys(J2, ['temporary_name' => 'A']), sys(J3), sys(LONE, ['tag' => 'X'])],
+    'connections' => [
+        ['id' => 'c-1', 'solar_system_source' => HOLE, 'solar_system_target' => J2, 'type' => 0, 'time_status' => 0, 'mass_status' => 1, 'inserted_at' => $iso, 'updated_at' => $iso],
+        ['id' => 'c-2', 'solar_system_source' => J3, 'solar_system_target' => HOLE, 'type' => 0, 'time_status' => 1, 'inserted_at' => $iso, 'updated_at' => $iso],
+        ['id' => 'c-3', 'solar_system_source' => J2, 'solar_system_target' => J3, 'type' => 0, 'inserted_at' => $iso, 'updated_at' => $iso],
+    ]]];
+$signatures = ['data' => [
+    wsig('s-a', HOLE, 'ABC-123', 'Wormhole', ['type' => 'N062', 'linked_system_id' => J2, 'temporary_name' => 'A']),   // HOLE -> J2, N062 here
+    wsig('s-b', J2, 'XYZ-789', 'Wormhole', ['type' => 'K162', 'linked_system_id' => HOLE]),
+    wsig('s-c', HOLE, 'KKK-162', 'Wormhole', ['type' => 'K162', 'linked_system_id' => J3]),                                // J3 -> HOLE, K162 here
+    wsig('s-d', J3, 'DEF-456', 'Wormhole', ['type' => 'H296', 'linked_system_id' => HOLE]),
+    wsig('s-e', HOLE, 'DAT-001', 'Data Site', ['name' => 'Unsecured Perimeter Amplifier']),
+    wsig('s-f', HOLE, 'LON-001', 'Wormhole', ['custom_info' => '{"destType":"c3"}']),                                   // a lone wormhole signature
+    wsig('s-g', J2, 'REL-001', 'Relic Site'),
+    wsig('s-h', LONE, 'GAS-001', 'Gas Site'),
+]];
+$structures = ['data' => [['id' => 'st-1', 'solar_system_id' => HOLE, 'name' => 'Our Astrahus', 'structure_type_id' => '35832', 'status' => 'Powered'],
+    ['id' => 'st-2', 'solar_system_id' => J2, 'name' => 'Theirs', 'structure_type_id' => '35832', 'status' => 'Powered']]];
+
+$whole = wanderer_model($systems, $signatures, $structures, 'Map', ['home' => HOLE]);
+check('whole chain: holes and everything else, as before', [array_keys($whole['holes']), array_keys($whole['sigs']), array_keys($whole['notes'])],
+    [['c-1', 'c-2', 'c-3'], ['s-e', 's-g'], [HOLE, LONE]]);   // (J2's only note line, its temporary name, is carried by the hole)
+check('whole chain: a signature in a system with no connection is solo', array_keys($whole['solo']), ['s-h']);
+
+$m = wanderer_model($systems, $signatures, $structures, 'Map', ['home' => HOLE, 'scope' => HOLE]);
+check('one system: no holes', $m['holes'], []);
+check('one system: its sites only', array_keys($m['sigs']), ['s-e']);
+check('one system: its wormhole signatures, each a lone one under its Wanderer id (hole sides too)', array_keys($m['whsigs']), ['s-a', 's-c', 's-f']);
+check('one system: the side that has the type: that type, this side', array_intersect_key($m['whsigs']['s-a']['state'], array_flip(['sig', 'type', 'parent', 'dest', 'mass', 'life', 'name'])),
+    ['sig' => 'abc123', 'type' => 'N062', 'parent' => 'initial', 'dest' => WANDERER_UNKNOWN_GENERIC, 'life' => 'stable', 'mass' => 'destab', 'name' => 'A']);
+check('one system: a K162 side: the far side has the type', array_intersect_key($m['whsigs']['s-c']['state'], array_flip(['sig', 'type', 'parent', 'life', 'eol'])),
+    ['sig' => 'kkk162', 'type' => 'H296', 'parent' => 'secondary', 'life' => 'critical', 'eol' => '1h']);
+check('one system: a hole side has the same state keys as a lone wormhole signature', array_keys($m['whsigs']['s-a']['state']), array_keys($m['whsigs']['s-f']['state']));
+check('one system: a lone wormhole signature as before', $m['whsigs']['s-f'], $whole['whsigs']['s-f']);
+check('one system: its note only, with its temporary name (no hole carries it in)', [array_keys($m['notes']), strpos($m['notes'][(string) HOLE]['state']['html'], 'Temporary name: HQ') !== false],
+    [[HOLE], true]);
+check('one system: its structures only', array_keys($m['structures']), ['st-1']);
+check('one system: nothing solo, dropped or connected (the plan\'s solo rules don\'t apply)', [$m['solo'], $m['dropped'], $m['connected']], [[], [], []]);
+check('one system: the map\'s counts stay the map\'s', $m['stats']['connections'], 3);
+
+// the one system has no connection on the map while others do: its signatures still come in (not solo)
+$m2 = wanderer_model($systems, $signatures, $structures, 'Map', ['scope' => LONE]);
+check('one system with no connection: its signatures come in', [array_keys($m2['sigs']), array_keys($m2['notes'])], [['s-h'], [LONE]]);
+// a K162 seen from the far side
+$m3 = wanderer_model($systems, $signatures, null, 'Map', ['scope' => J2]);
+check('one system J2: the K162 of HOLE\'s N062', [$m3['whsigs']['s-b']['state']['type'], $m3['whsigs']['s-b']['state']['parent']], ['N062', 'secondary']);
+check('one system J2: a connection side with no signature (to J3) brings nothing', array_keys($m3['whsigs']), ['s-b']);
+// a signature linked to a system on the map with no connection there (Wanderer lost it): a lone one all the same
+$sigs4 = $signatures;
+$sigs4['data'][] = wsig('s-i', HOLE, 'LNK-001', 'Wormhole', ['linked_system_id' => LONE]);
+check('one system: a signature linked to a system with no connection comes in', isset(wanderer_model($systems, $sigs4, null, 'Map', ['scope' => HOLE])['whsigs']['s-i']), true);
+check('whole chain: it is left out as before', isset(wanderer_model($systems, $sigs4, null, 'Map')['whsigs']['s-i']), false);
+// a side paired from an unlinked signature (wanderer_model's pairing) and an ambiguous one
+$sysP = ['data' => ['systems' => [sys(HOLE), sys(J2), sys(J3)], 'connections' => [
+    ['id' => 'c-1', 'solar_system_source' => HOLE, 'solar_system_target' => J2, 'type' => 0, 'inserted_at' => $iso],
+    ['id' => 'c-2', 'solar_system_source' => J3, 'solar_system_target' => J2, 'type' => 0, 'inserted_at' => $iso]]]];
+$sigP = ['data' => [wsig('p-1', HOLE, 'PPP-001', 'Wormhole', ['temporary_name' => 'B']), wsig('p-2', J2, 'QQQ-001', 'Wormhole'), wsig('p-3', J2, 'QQQ-002', 'Wormhole')]];
+$mp = wanderer_model($sysP, $sigP, null, 'Map', ['scope' => HOLE]);
+check('one system: a paired side comes in once, as a lone wormhole signature', [array_keys($mp['whsigs']), $mp['whsigs']['p-1']['state']['sig'], $mp['whsigs']['p-1']['state']['name']], [['p-1'], 'ppp001', 'B']);
+$mp2 = wanderer_model($sysP, $sigP, null, 'Map', ['scope' => J2]);
+check('one system: ambiguous ones (not known which side) come in as lone wormhole signatures', array_keys($mp2['whsigs']), ['p-2', 'p-3']);
+
+// ---- Import: the plan of one system ----
+$tw = ['userDeleted' => null, 'notes' => [], 'structures' => [7 => ['id' => 7, 'systemID' => J2, 'typeID' => 35832, 'name' => 'Theirs', 'gone' => false]],
+    'sigs' => [
+        1 => ['id' => 1, 'signatureID' => 'abc123', 'systemID' => HOLE, 'type' => 'wormhole', 'name' => 'A'],
+        2 => ['id' => 2, 'signatureID' => 'xyz789', 'systemID' => J2, 'type' => 'wormhole', 'name' => null],
+        3 => ['id' => 3, 'signatureID' => 'rel001', 'systemID' => J2, 'type' => 'relic', 'name' => null],
+        4 => ['id' => 4, 'signatureID' => 'old001', 'systemID' => HOLE, 'type' => 'data', 'name' => null],
+        5 => ['id' => 5, 'signatureID' => 'dat001', 'systemID' => HOLE, 'type' => 'data', 'name' => null],
+    ],
+    'holes' => [10 => ['id' => 10, 'initialID' => 1, 'secondaryID' => 2, 'type' => 'N062', 'parent' => 'initial', 'life' => 'stable', 'mass' => 'destab']]];
+function maprow($kind, $key, array $ids, $origin = 'created', array $state = [], $missing = 0) {
+    return ['kind' => $kind, 'key' => $key, 'ids' => $ids, 'origin' => $origin, 'quiet' => false, 'dismissed' => false, 'missing' => $missing, 'missingSince' => null, 'expiresAt' => null, 'state' => $state];
+}
+// what a whole-chain import left (the hole HOLE-J2, a relic in J2, a structure in J2, J2's note, a site in HOLE Wanderer
+// no longer has, the HOLE site Wanderer still has)
+$mapping = [
+    'hole:c-1' => maprow('hole', 'c-1', [10, 1, 2]),
+    'sig:s-g' => maprow('sig', 's-g', [3]),
+    'structure:st-2' => maprow('structure', 'st-2', [7]),
+    'note:' . J2 => maprow('note', (string) J2, [99]),
+    'sig:s-old' => maprow('sig', 's-old', [4], 'created', ['sig' => 'old001', 'type' => 'data', 'name' => null, 'lifeLength' => WANDERER_SITE_LIFE]),
+    'sig:s-e' => maprow('sig', 's-e', [5], 'created', $m['sigs']['s-e']['state']),
+];
+$plan = wanderer_plan($m, $mapping, $tw, ['scope' => HOLE, 'now' => time()]);
+$byKey = [];
+foreach ($plan as $a) $byKey[$a['kind'] . ':' . $a['key']][] = $a['op'];
+check('scope set: the old hole, J2\'s site, structure and note are let go of, never removed', [$byKey['hole:c-1'] ?? null, $byKey['sig:s-g'] ?? null, $byKey['structure:st-2'] ?? null, $byKey['note:' . J2] ?? null],
+    [['forget'], ['forget'], ['forget'], ['forget']]);
+check('scope set: no removal of anything outside the system', array_values(array_filter(ops($plan), function ($o) { return strpos($o, 'delete') === 0; })), []);
+check('scope set: a site of the system gone from Wanderer goes as usual (missing first)', $byKey['sig:s-old'] ?? null, ['miss']);
+check('scope set: the hole side is taken over as a lone wormhole signature, Tripwire\'s hole and far side as they are', array_values(array_map(function ($a) { return [$a['op'], $a['target']]; },
+    array_filter($plan, function ($a) { return $a['kind'] === 'whsig' && $a['key'] === 's-a'; }))), [['adopt', ['sig' => 1, 'hole' => 10, 'origin' => 'created']]]);
+$planWhole = wanderer_plan($whole, $mapping, $tw, ['now' => time()]);
+check('whole chain: the same mapping is planned as before (nothing forgotten for a scope)', in_array('forget hole c-1', ops($planWhole), true), false);
+// second run: the site missing again is removed; the far-away rows are gone already
+$mapping2 = ['sig:s-old' => maprow('sig', 's-old', [4], 'created', ['sig' => 'old001'], 1)];
+check('scope: in-scope removal is a delete', in_array('delete sig s-old', ops(wanderer_plan($m, $mapping2, $tw, ['scope' => HOLE, 'now' => time()])), true), true);
+// row in / out of scope
+check('import row in scope', [wanderer_scope_row_in(maprow('sig', 'x', [5]), $tw, HOLE), wanderer_scope_row_in(maprow('sig', 'x', [3]), $tw, HOLE),
+    wanderer_scope_row_in(maprow('whsig', 'x', [10, 1, 2]), $tw, HOLE), wanderer_scope_row_in(maprow('whsig', 'x', [10, 2, 1]), $tw, HOLE),
+    wanderer_scope_row_in(maprow('hole', 'x', [10, 1, 2]), $tw, HOLE), wanderer_scope_row_in(maprow('note', (string) HOLE, [1]), $tw, HOLE),
+    wanderer_scope_row_in(maprow('structure', 'x', [7]), $tw, J2), wanderer_scope_row_in(maprow('sig', 'x', [404]), $tw, HOLE)],
+    [true, false, true, false, false, true, true, false]);
+
+// ---- Push: one system ----
+function sigRow($id, $sid, $sys, $type = 'wormhole', $name = null) {
+    return ['id' => $id, 'signatureID' => $sid, 'systemID' => $sys, 'type' => $type, 'name' => $name, 'lifeLeft' => date('Y-m-d H:i:s', time() + 86400)];
+}
+$twSigs = [1 => sigRow(1, 'abc123', HOLE, 'wormhole', 'A'), 2 => sigRow(2, 'xyz789', J2), 3 => sigRow(3, 'def456', HOLE), 4 => sigRow(4, 'ghi111', J3),
+    5 => sigRow(5, 'dat001', HOLE, 'data', 'Unsecured Perimeter Amplifier'), 6 => sigRow(6, 'rel001', J2, 'relic')];
+$twHoles = [10 => ['id' => 10, 'initialID' => 1, 'secondaryID' => 2, 'type' => 'N062', 'parent' => 'initial', 'life' => 'stable', 'mass' => 'stable'],
+    11 => ['id' => 11, 'initialID' => 3, 'secondaryID' => 4, 'type' => 'H296', 'parent' => 'initial', 'life' => 'stable', 'mass' => 'stable']];
+$types = json_decode(file_get_contents(__DIR__ . '/../../api/wormhole-types.json'), true);
+$desired = wanderer_push_desired($twSigs, $twHoles, $types, time());
+$w = ['systems' => [J2 => ['marked' => false, 'locked' => false]], 'conns' => [], 'others' => [], 'links' => [], 'sigs' => [], 'sigsAt' => [], 'pos' => [J2 => [0, 0]], 'home' => null];
+$sd = wanderer_scope_push_desired($desired, HOLE, $w);
+check('push one system: its signatures only', array_keys($sd['sigs']), [HOLE . ':abc123', HOLE . ':def456', HOLE . ':dat001']);
+check('push one system: no connections, no names, just the system', [$sd['conns'], $sd['names'], $sd['systems']], [[], [], [HOLE => true]]);
+check('push one system: a link to a system on the map stays, one off it goes', [$sd['sigs'][HOLE . ':abc123']['state']['linked_system_id'], $sd['sigs'][HOLE . ':def456']['state']['linked_system_id']], [J2, null]);
+check('push one system: the hole side keeps its type and chain name', [$sd['sigs'][HOLE . ':abc123']['state']['type'], $sd['sigs'][HOLE . ':abc123']['state']['temporary_name']], ['N062', 'A']);
+check('push one system: stats', $sd['stats'], ['holes' => 0, 'signatures' => 3, 'skipped' => 0, 'solo' => 0]);
+check('push one system: Tripwire rows of the sent signatures only', array_keys($sd['tw']), ['sig:' . HOLE . ':abc123', 'sig:' . HOLE . ':def456', 'sig:' . HOLE . ':dat001']);
+
+// a system with no signatures and no connection: still added
+$bare = wanderer_scope_push_desired(wanderer_push_desired([], [], $types, time()), HOLE, $w);
+$p = wanderer_push_plan($bare, [], $w, time(), ['scope' => HOLE, 'keepSolo' => true]);
+check('push one system: added with no connection or signature', ops($p), ['create sys ' . HOLE]);
+check('whole chain: a bare system is not added (no solo systems)', ops(wanderer_push_plan(wanderer_push_desired([], [], $types, time()), [], $w, time())), []);
+$lay = wanderer_push_layout($p, $bare, [], $w, 0, ['scope' => HOLE]);
+check('push one system: placed clear of what is on the map', [isset($lay[0]['pos']), wanderer_layout_free([[0, 0]], $lay[0]['pos'][0], $lay[0]['pos'][1])], [true, true]);
+
+// its signatures with the system; whole-chain rows of the link are let go of, not removed
+function prow($kind, $key, $wid, $origin = 'created', array $state = [], $seen = true) {
+    return ['kind' => $kind, 'key' => $key, 'wid' => $wid, 'origin' => $origin, 'seen' => $seen, 'attempts' => 0, 'missing' => 0, 'missingSince' => null, 'dismissed' => false, 'state' => $state];
+}
+$wFull = ['systems' => [HOLE => ['marked' => false, 'locked' => false], J2 => ['marked' => false, 'locked' => false], J3 => ['marked' => false, 'locked' => false]],
+    'conns' => [min(HOLE, J2) . ':' . max(HOLE, J2) => ['id' => 'c-1', 'source' => HOLE, 'target' => J2, 'have' => []]], 'others' => [], 'links' => [HOLE => 1, J2 => 1],
+    'sigs' => [J2 . ':rel001' => ['id' => 'w-rel', 'have' => []], HOLE . ':gone01' => ['id' => 'w-gone', 'have' => []]], 'sigsAt' => [J2 => 1, HOLE => 1],
+    'pos' => [HOLE => [0, 0], J2 => [210, 0], J3 => [420, 0]], 'home' => null];
+$pmap = [
+    'sys:' . HOLE => prow('sys', (string) HOLE, '', 'created', ['x' => 0, 'y' => 0, 'r' => HOLE]),
+    'sys:' . J2 => prow('sys', (string) J2, '', 'created', ['x' => 210, 'y' => 0, 'r' => HOLE]),
+    'sys:' . J3 => prow('sys', (string) J3, '', 'created', ['x' => 420, 'y' => 0, 'r' => HOLE]),
+    'conn:' . min(HOLE, J2) . ':' . max(HOLE, J2) => prow('conn', min(HOLE, J2) . ':' . max(HOLE, J2), 'c-1'),
+    'sig:' . J2 . ':rel001' => prow('sig', J2 . ':rel001', 'w-rel'),
+    'sig:' . HOLE . ':gone01' => prow('sig', HOLE . ':gone01', 'w-gone'),   // gone from Tripwire, in the system
+];
+$sd2 = wanderer_scope_push_desired($desired, HOLE, $wFull);
+$p2 = wanderer_push_plan($sd2, $pmap, $wFull, time(), ['scope' => HOLE, 'keepSolo' => true]);
+$o2 = ops($p2);
+check('scope set: other systems, the connection and J2\'s signature are let go of', array_values(array_intersect($o2, ['forget sys ' . J2, 'forget sys ' . J3, 'forget conn ' . min(HOLE, J2) . ':' . max(HOLE, J2), 'forget sig ' . J2 . ':rel001'])),
+    ['forget conn ' . min(HOLE, J2) . ':' . max(HOLE, J2), 'forget sig ' . J2 . ':rel001', 'forget sys ' . J2, 'forget sys ' . J3]);
+check('scope set: removed from Wanderer: only the system\'s own signature Tripwire no longer has', array_values(array_filter($o2, function ($o) { return strpos($o, 'delete') === 0; })), ['delete sig ' . HOLE . ':gone01']);
+check('scope set: the system\'s signatures go out', array_values(array_filter($o2, function ($o) { return strpos($o, 'create sig') === 0; })),
+    ['create sig ' . HOLE . ':abc123', 'create sig ' . HOLE . ':def456', 'create sig ' . HOLE . ':dat001']);
+check('whole chain: the same rows are removed or kept as before', in_array('forget sys ' . J2, ops(wanderer_push_plan($desired, $pmap, $wFull, time())), true), false);
+
+// the lock: once, for a system the push added, on the map and not locked
+check('lock: the push\'s system on the map, unlocked', in_array('lock sys ' . HOLE, $o2, true), true);
+$locked = $wFull; $locked['systems'][HOLE]['locked'] = true;
+check('lock: not when locked on the map already', in_array('lock sys ' . HOLE, ops(wanderer_push_plan($sd2, $pmap, $locked, time(), ['scope' => HOLE, 'keepSolo' => true])), true), false);
+$once = $pmap; $once['sys:' . HOLE]['state']['locked'] = true;
+check('lock: not again once a Wanderer user unlocked it', in_array('lock sys ' . HOLE, ops(wanderer_push_plan($sd2, $once, $wFull, time(), ['scope' => HOLE, 'keepSolo' => true])), true), false);
+$adopted = $pmap; $adopted['sys:' . HOLE]['origin'] = 'adopted';
+check('lock: not a system Wanderer users had (adopted)', in_array('lock sys ' . HOLE, ops(wanderer_push_plan($sd2, $adopted, $wFull, time(), ['scope' => HOLE, 'keepSolo' => true])), true), false);
+check('lock: never for a whole-chain link', in_array('lock sys ' . HOLE, ops(wanderer_push_plan($desired, $pmap, $wFull, time())), true), false);
+// the layout keeps the lock record of a system it places
+$lp = wanderer_push_layout([['op' => 'create', 'kind' => 'sys', 'key' => (string) HOLE, 'obj' => ['key' => (string) HOLE, 'state' => []], 'row' => null]], $bare,
+    ['sys:' . HOLE => prow('sys', (string) HOLE, '', 'created', ['locked' => true], false)], $w, 0, ['scope' => HOLE]);
+check('layout: a re-added system keeps its lock record', $lp[0]['obj']['state']['locked'] ?? null, true);
+
+// gone from the map (Wanderer's clean-up, or a Wanderer user) while its signatures were seen there: added again
+$gone = $wFull; unset($gone['systems'][HOLE], $gone['pos'][HOLE]); $gone['sigs'] = [];
+$pmap3 = ['sys:' . HOLE => prow('sys', (string) HOLE, ''), 'sig:' . HOLE . ':abc123' => prow('sig', HOLE . ':abc123', 'w-a', 'created', $sd2['sigs'][HOLE . ':abc123']['state'])];
+check('gone from the map: the one system is added again', in_array('create sys ' . HOLE, ops(wanderer_push_plan($sd2, $pmap3, $gone, time(), ['scope' => HOLE, 'keepSolo' => true])), true), true);
+
+echo ($failures ? "FAILED $failures of $count\n" : "OK $count checks\n");
+exit($failures ? 1 : 0);

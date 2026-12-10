@@ -44,3 +44,7 @@ div.ui-dialog[aria-describedby='dialog-admin'] .window [data-window='wanderer'] 
 #dialog-admin .ws-form .ws-both-only { display: none; }
 #dialog-admin .ws-form.ws-both .ws-both-only { display: inline; }
 #dialog-admin .ws-form.ws-both .ws-not-both { display: none; }
+/* One system (.ws-one, #221): the system field shows */
+#dialog-admin .ws-form .ws-one-only { display: none; }
+#dialog-admin .ws-form.ws-one .ws-one-only { display: inline; }
+#dialog-admin .ws-form .ws-scope-system { width: 120px; }

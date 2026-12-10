@@ -101,8 +101,8 @@ $snapSystems = ['data' => ['systems' => [
 ]]];
 $snapSigs = ['data' => [['id' => 's-1', 'solar_system_id' => HOME, 'eve_id' => 'ABC-123'], ['id' => 's-x', 'solar_system_id' => J2, 'eve_id' => 'ZZZ-999', 'deleted' => true]]];
 $w = wanderer_push_index($snapSystems, $snapSigs);
-check('index: visible systems, marked by status / lock / names', $w['systems'], [HOME => ['marked' => true, 'tname' => null, 'markedOther' => true],
-    J2 => ['marked' => false, 'tname' => null, 'markedOther' => false], JITA => ['marked' => false, 'tname' => null, 'markedOther' => false]]);
+check('index: visible systems, marked by status / lock / names', $w['systems'], [HOME => ['marked' => true, 'locked' => false, 'tname' => null, 'markedOther' => true],
+    J2 => ['marked' => false, 'locked' => false, 'tname' => null, 'markedOther' => false], JITA => ['marked' => false, 'locked' => false, 'tname' => null, 'markedOther' => false]]);
 check('index: wormhole connections by pair, either way round', $w['conns'], [HOME . ':' . J2 => ['id' => 'c-1', 'source' => J2, 'target' => HOME, 'have' => []]]);
 check('index: links of any type count for a system', [$w['links'][JITA], $w['links'][HOME]], [1, 1]);
 check('index: signatures by system and ID, not deleted ones', $w['sigs'], [HOME . ':abc123' => ['id' => 's-1', 'have' => []]]);

@@ -1,0 +1,62 @@
+# Wanderer sync: a link for one system
+
+**Date:** 2026-12-10
+
+## Description
+
+A Wanderer link can now sync just one wormhole system instead of the whole chain (Mask Admin > Wanderer > Sync: "One
+system only"). Only that system and its signatures go between Tripwire and Wanderer, in the link's direction; the push
+adds the system to the Wanderer map even when it has no connection, and nothing else on either side is touched (#221).
+
+## Before / After
+
+| Before | After |
+| --- | --- |
+| ![before](before.png) | ![after](after.png) |
+
+Mask Admin > Wanderer, changing a link on the dev stack. Before: address, map, token, direction, interval. After: the
+new "Sync" row (The whole chain / One system only, with the system autocomplete), and "Test connection" saying whether
+the system is on the map and with how many signatures.
+
+## Settings
+
+No per-user toggle: it is a per-link option a mask admin picks in Mask Admin > Wanderer. The default is "The whole
+chain", so every existing link works exactly as before.
+
+## Tip
+
+No tip: mask admins see the new field when they add or change a link.
+
+## Change
+
+- **The option.** `fork_wanderer_maps.scopeSystemID` (int, 0 = the whole chain; added on first use like the other
+  columns), saved by `public/wanderer.php` (0 or a solar system id, else 400; a save without it keeps the link's; in the
+  audit text), shown in the link's title ("J115405 only") and a "Syncs" status row; the "Not connected" row is hidden
+  for it. `wanderer/scope.php` (new, pure) holds the rules.
+- **Import** (`wanderer_model` / `wanderer_plan` with `scope`): only the system's signatures, note and structures. Each
+  side of a Wanderer connection in the system becomes a lone wormhole signature (keyed by its Wanderer signature id, its
+  own temporary name), so a Tripwire hole with that signature ID is adopted with its far side as it is, and nothing is
+  created in another system. The system's signatures count even when it has no connection (no solo rule for it).
+- **Push** (`wanderer_push_plan` with `scope`, `wanderer/push.php`): the system's signatures only, the system needed with
+  no connection (and added again when it goes), laid out by the #214 layout clear of the map, then locked once with
+  `PUT /systems/<id> {locked: true}` (Wanderer removes unlocked systems with no connection after about 15 minutes); a
+  signature's `linked_system_id` only to a system on the map; no connections and no system chain names. A signature's
+  temporary name still goes both ways (#217).
+- **Changing the scope** lets go of ("forget") every mapping outside it on both sides: nothing the sync wrote before is
+  removed from Tripwire or Wanderer; it stays as ordinary data and expires as usual. Back to the whole chain, the sync
+  adopts what matches again.
+- **Test connection** reports whether the system is on the map and its signature count.
+- Upstream files touched: none (all Wanderer files are fork-owned). Fork files: `wanderer/scope.php` (new),
+  `wanderer/model.php`, `wanderer/sync.php`, `wanderer/push_model.php`, `wanderer/push.php`, `wanderer/push_layout.php`,
+  `wanderer/both.php`, `wanderer/wanderer.inc.php`, `public/wanderer.php`, `app/js/fork/wanderer-sync.js`,
+  `app/css/fork/wanderer-sync.css`, `docker/README.md`.
+- Tests: `wanderer/tests/wanderer_scope_test.php` (new: the import model and plan, the push's desired objects, plan,
+  layout and lock, scope changes letting go), `wanderer_push_model_test.php` (the index's `locked`),
+  `app/js-test/fork/wanderer-sync.test.js` (the field, picking the system, title, status, test message).
+- Checked on the dev stack (test mask, link both ways): a whole-chain link switched to J115405 let go of its holes and
+  the other systems' rows, and took over the J115405 hole sides; switched to J120335 (a Tripwire relic site, no
+  connection, not on the map), the push added J120335 and the site, then locked it; the map's other 6 systems and 4
+  connections were untouched, and Tripwire kept every signature.
+- Known limits: the system is locked one run after it is added; deleting a synced wormhole signature of the system
+  deletes its Tripwire hole (far side too), as for any lone wormhole signature; favourite routes (#218) still use the
+  whole map's holes; the system's temporary name isn't synced as a chain name (it shows in the "From Wanderer" note).

@@ -45,13 +45,23 @@ function wanderer_is_list(array $a) {
     return $a === [] || array_keys($a) === range(0, count($a) - 1);
 }
 
-/** "Test connection": the map's name and counts, or the error. Never writes. */
-function wanderer_test($base, $slug, $token) {
+/** "Test connection": the map's name and counts, or the error. Never writes. $scope: a link for one system
+ *  (wanderer/scope.php): also whether that system is on the map and how many signatures it has there ('scope'). */
+function wanderer_test($base, $slug, $token, $scope = 0) {
     $snap = wanderer_fetch_snapshot($base, $slug, $token);
     if (!$snap['ok']) return ['ok' => false, 'error' => $snap['error']];
     $model = wanderer_model($snap['systems'], $snap['signatures'], $snap['structures']);
     $name = wanderer_fetch_name($base, $slug, $token);
-    return ['ok' => true, 'mapName' => $name ?? $slug, 'systems' => $model['stats']['systems'], 'connections' => $model['stats']['connections'],
+    $one = null;
+    if ($scope) {
+        $sm = wanderer_model($snap['systems'], $snap['signatures'], null, '', ['scope' => $scope]);
+        $onMap = false;
+        foreach (wanderer_data($snap['systems'])['systems'] ?? [] as $s) {
+            if (is_array($s) && (int) ($s['solar_system_id'] ?? 0) === (int) $scope && ($s['visible'] ?? true) !== false) $onMap = true;
+        }
+        $one = ['systemID' => (int) $scope, 'onMap' => $onMap, 'signatures' => count($sm['whsigs']) + count($sm['sigs'])];
+    }
+    return ['ok' => true, 'scope' => $one, 'mapName' => $name ?? $slug, 'systems' => $model['stats']['systems'], 'connections' => $model['stats']['connections'],
         'signatures' => count($model['whsigs']) + count($model['sigs']) + 2 * count($model['holes']), 'structures' => count($model['structures']),
         'structuresReadable' => $snap['structures'] !== null];
 }
@@ -97,7 +107,7 @@ function wanderer_sync_mask(PDO $db, array $row, $reason = 'interval', ?array $p
         wanderer_routes_save($db, $row, $snap);   // (its holes for Favourites routes, wanderer/routes.php)
         $name = $row['mapName'];
         if ($name === '') $name = wanderer_fetch_name($row['baseUrl'], $row['mapSlug'], $token) ?? $row['mapSlug'];
-        $model = wanderer_model($snap['systems'], $snap['signatures'], $snap['structures'], $name, ['home' => wanderer_push_home($db, $mask)]);
+        $model = wanderer_model($snap['systems'], $snap['signatures'], $snap['structures'], $name, ['home' => wanderer_push_home($db, $mask), 'scope' => wanderer_scope($row)]);
         $mapping = wanderer_mapping($db, $link);
         $seeded = !empty($push['first']) && wanderer_both_seed($db, $row, $snap, $mapping);
         if ($snap['structures'] === null) {
@@ -112,7 +122,7 @@ function wanderer_sync_mask(PDO $db, array $row, $reason = 'interval', ?array $p
             if ($keptIndex === null) $keptIndex = wanderer_kept_index($db, $mask, $link);
             return wanderer_kept_by_other($db, $mask, $link, $m, $keptIndex);
         };
-        $actions = wanderer_plan($model, $mapping, $tw, ['approve' => $approve, 'both' => $push !== null, 'sent' => $sent, 'unsent' => $push['unsent'] ?? [], 'soloRemoved' => $push['soloRemoved'] ?? [], 'kept' => $kept]);
+        $actions = wanderer_plan($model, $mapping, $tw, ['approve' => $approve, 'both' => $push !== null, 'sent' => $sent, 'unsent' => $push['unsent'] ?? [], 'soloRemoved' => $push['soloRemoved'] ?? [], 'kept' => $kept, 'scope' => wanderer_scope($row)]);
         $quiet = $row['firstImportAt'] === null;
         $counts = wanderer_apply($db, $mask, $link, $actions, $quiet, $name);
         if ($push !== null) wanderer_both_seen($db, $row, $snap);

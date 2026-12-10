@@ -20,6 +20,8 @@
 // wanderer_plan() compares that with what the last sync stored (fork_wanderer_objects) and what Tripwire has now, and
 // says what to create, adopt, update, delete or leave alone. wanderer/apply.php does it.
 
+require_once(__DIR__ . '/scope.php');   // (a link for one system: wanderer_model's $opts['scope'])
+
 const WANDERER_GROUPS = [
     // Wanderer stores the group as the game client pasted it (English, Russian, French, German)
     'wormhole' => ['wormhole', 'червоточина', 'trou de ver', 'wurmloch'],
@@ -364,7 +366,8 @@ function wanderer_data($json) {
  * The objects of a snapshot. $systems: answer of /systems ({data: {systems, connections}}); $signatures: answer of
  * /signatures ({data: [...]}); $structures: answer of /structures ({data: [...]}) or null (not read). $opts['home']: the
  * mask's home system (the chain names' root when it is on the map). A hole's state has nameA / nameB (the chain names of
- * its sides, see "Chain names"), a lone wormhole signature's 'name'.
+ * its sides, see "Chain names"), a lone wormhole signature's 'name'. $opts['scope']: a solar system id: only that
+ * system's objects (wanderer/scope.php, wanderer_scope_model).
  */
 function wanderer_model(array $systems, array $signatures, ?array $structures, $mapName = '', array $opts = []) {
     $sysData = wanderer_data($systems);
@@ -514,7 +517,9 @@ function wanderer_model(array $systems, array $signatures, ?array $structures, $
         $sk = $h['sigKeys'][$i];
         if ($sk !== null && ($n = wanderer_name($usable[$sk]['temporary_name'] ?? '', WANDERER_TW_NAME_MAX)) !== null) $leading[$h[$far]][] = $n;
     }
-    foreach (array_keys($out['notes']) as $sysID) {
+    // (one system, $opts['scope']: no hole carries a chain name in, so its note keeps the temporary name)
+    $scope = (int) ($opts['scope'] ?? 0);
+    foreach ($scope ? [] : array_keys($out['notes']) as $sysID) {
         $sysID = (int) $sysID;
         if (!isset($onMap[$sysID], $tnames[$sysID])) continue;
         $chain = isset($parents[$sysID]);
@@ -530,14 +535,16 @@ function wanderer_model(array $systems, array $signatures, ?array $structures, $
         // in a system with no wormhole connection (a solo system, gates don't count): not synced; the push doesn't send
         // Tripwire's signatures to such a system either. (Not when the answer has no wormhole connection at all: Wanderer
         // lists [] on its own errors, and a map without any is taken as it was before)
-        if ($connected && !isset($connected[$s['_sys']])) { $out['solo'][$key] = true; $out['stats']['solo']++; continue; }
+        // (the one system of a scoped link is synced with no connection too)
+        if ($connected && !isset($connected[$s['_sys']]) && $s['_sys'] !== $scope) { $out['solo'][$key] = true; $out['stats']['solo']++; continue; }
         $group = wanderer_group($s['group'] ?? '');
         $info = wanderer_custom_info($s['custom_info'] ?? null);
         if ($group === 'wormhole') {
             // linked to a system on the map but no connection to it: the answer is inconsistent (Wanderer lost the
             // connection list?), so not a new hole of its own; it is picked up again once the connection is back
             $linked = (int) ($s['linked_system_id'] ?? 0);
-            if ($linked > 0 && isset($onMap[$linked])) continue;
+            // (one system: a lone wormhole signature all the same, the key it has as a hole's side too)
+            if ($linked > 0 && isset($onMap[$linked]) && $s['_sys'] !== $scope) continue;
             $code = wanderer_hole_code($s['type'] ?? '');
             $dest = strtolower((string) ($info['destType'] ?? ($info['k162Type'] ?? '')));
             [$life, $eol] = wanderer_life($info['time_status'] ?? 0);
@@ -580,6 +587,11 @@ function wanderer_model(array $systems, array $signatures, ?array $structures, $
         ]];
     }
     $out['connected'] = $connected;
+    if ($scope) {
+        $sigNames = [];
+        foreach ($usable as $key => $s) $sigNames[(string) $key] = wanderer_name($s['temporary_name'] ?? '', WANDERER_TW_NAME_MAX);
+        return wanderer_scope_model($out, $scope, $sigNames);
+    }
     return $out;
 }
 
@@ -687,6 +699,8 @@ function wanderer_blank_type($type) {
  * forgotten, after the same two snapshots, and not counted for the holds).
  * $opts['soloRemoved'] ([Wanderer signature id => true], both ways: wanderer_push_run's): signatures the push took off the
  * map this run because their system has no connection any more: let go of at once (Tripwire keeps them), not removed.
+ * $opts['scope'] (a solar system id, wanderer/scope.php): a mapping outside that system that the model no longer has
+ * is forgotten at once (Tripwire keeps the object), not removed.
  * $opts['both'] (a link both ways, wanderer/both.php): a field Tripwire has already as Wanderer now does is not written,
  * and an update with nothing left only takes Wanderer's state as the sync's ('rebase'): what the push just sent comes
  * back from Wanderer as a change, and must not be written again (or, for a hole's life, rewritten from Wanderer's coarser
@@ -953,6 +967,12 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
     // once it was missing from two snapshots in a row; removals that look like a broken answer are held (WANDERER_HOLD_*)
     $pending = [];
     foreach ($leaving as $mk => $row) {
+        // a link for one system ($opts['scope']): what it synced outside that system (before the scope was set or moved)
+        // is let go of at once, never removed (wanderer/scope.php)
+        if (!empty($opts['scope']) && !wanderer_scope_row_in($row, $tw, $opts['scope'])) {
+            $actions[] = ['op' => 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row];
+            continue;
+        }
         $still = !empty($row['dismissed']) ? false : $exists($row);
         $taken = false;
         if ($still) {

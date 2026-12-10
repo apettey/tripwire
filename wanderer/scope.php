@@ -1,0 +1,107 @@
+<?php
+// Fork-owned: a Wanderer link for one system (fork_wanderer_maps.scopeSystemID; #221). Pure (no database, no network;
+// tests: wanderer/tests/wanderer_scope_test.php). 0 is the whole chain: then nothing here is used and the link works as
+// it always did.
+//
+// A link with a scope syncs that one solar system, in its direction (import, push, both ways):
+//   import  only that system's signatures, its "From Wanderer" note and its structures (wanderer_scope_model). A wormhole
+//           signature comes in as a lone wormhole signature (kind whsig, keyed by its Wanderer signature id), also one on
+//           a Wanderer connection: Tripwire's hole with that signature ID keeps its far side, a new one leads to
+//           "Unknown". No other system, no connection, no hole between two systems.
+//   push    only that system's signatures (wanderer_scope_push_desired), and the system itself even with no connection
+//           (no solo systems, push_model.php, doesn't apply to it); the push locks the system when it adds it (Wanderer's
+//           clean-up removes unlocked systems with no connection after about 15 minutes) and adds it again when it is gone.
+//           No other system, no connection, no system chain names (a system's chain name is that of the hole leading to
+//           it, which isn't synced); a signature's temporary name goes as usual.
+// A mapping of the link that is outside the scope (the link synced the whole chain before, or another system) is let go
+// of ('forget'): never removed on either side, it stays as ordinary data (wanderer_scope_row_in, wanderer_scope_push_key_in).
+
+/** A link's scope: the solar system it syncs, or 0 (the whole chain) */
+function wanderer_scope(?array $row) {
+    $id = (int) ($row['scopeSystemID'] ?? 0);
+    return $id >= 30000000 && $id < 33000000 ? $id : 0;
+}
+
+/**
+ * The import's objects of one system, from wanderer_model()'s (built with $opts['scope'], so the system's signatures are
+ * not left out as solo). $sigNames: [Wanderer signature id => its temporary name] (a hole side's own name: the model
+ * may have read the side's name from the system it leads to). Holes become lone wormhole signatures of their side in the
+ * system; 'dropped' ones (wanderer_model's pairing) that a hole doesn't carry do too. Nothing is 'solo' or 'dropped', and
+ * 'connected' is empty (so the plan's solo rules don't apply).
+ */
+function wanderer_scope_model(array $model, $scope, array $sigNames = []) {
+    $scope = (int) $scope;
+    $in = function ($o) use ($scope) { return (int) ($o['systemID'] ?? 0) === $scope; };
+    $out = $model;
+    $out['holes'] = [];
+    $out['whsigs'] = array_filter($model['whsigs'], $in);
+    $out['sigs'] = array_filter($model['sigs'], $in);
+    $out['notes'] = array_filter($model['notes'], $in);
+    $out['structures'] = array_filter($model['structures'], $in);
+    $out['dropped'] = $out['solo'] = $out['connected'] = [];
+    foreach ($model['holes'] as $h) {
+        foreach ([[0, 'a', 'A', 'initial'], [1, 'b', 'B', 'secondary']] as [$i, $end, $side, $mine]) {
+            $key = $h['sigKeys'][$i] ?? null;
+            if ((int) $h[$end] !== $scope || $key === null) continue;
+            $st = $h['state'];
+            // (which side the type is on, from this side: 'initial' this one, 'secondary' the far one, so a K162 here)
+            $parent = $st['parent'] === null ? null : ($st['parent'] === $mine ? 'initial' : 'secondary');
+            $out['whsigs'][(string) $key] = ['key' => (string) $key, 'systemID' => $scope, 'lifeTime' => $h['lifeTime'] ?? null, 'statusFrom' => $h['statusFrom'] ?? null,
+                'state' => ['sig' => $st['sig' . $side], 'type' => $st['type'], 'parent' => $parent, 'dest' => WANDERER_UNKNOWN_GENERIC,
+                    'life' => $st['life'], 'eol' => $st['eol'], 'lifeLength' => $st['lifeLength'], 'mass' => $st['mass'], 'timeStatus' => $st['timeStatus'],
+                    'name' => $sigNames[(string) $key] ?? null]];
+        }
+    }
+    foreach ($model['dropped'] as $key => $d) {
+        if (!$in($d['obj']) || isset($out['whsigs'][(string) $key])) continue;
+        $out['whsigs'][(string) $key] = $d['obj'];
+    }
+    ksort($out['whsigs']);
+    return $out;
+}
+
+/**
+ * Whether an import mapping row (wanderer_mapping) is inside the scope: a signature or lone wormhole signature whose
+ * Tripwire signature (the side in Wanderer's system) is in the system, the system's note, a structure in it. A hole
+ * between two systems never is. $tw: wanderer_plan's.
+ */
+function wanderer_scope_row_in(array $row, array $tw, $scope) {
+    $scope = (int) $scope;
+    $ids = $row['ids'] ?? [];
+    switch ($row['kind']) {
+        case 'note': return (int) $row['key'] === $scope;
+        case 'structure': return (int) ($tw['structures'][(int) ($ids[0] ?? 0)]['systemID'] ?? 0) === $scope;
+        case 'sig': $id = (int) ($ids[0] ?? 0); break;
+        case 'whsig': $id = (int) ($ids[1] ?? 0); break;
+        default: return false;
+    }
+    return isset($tw['sigs'][$id]) && (int) $tw['sigs'][$id]['systemID'] === $scope;
+}
+
+/**
+ * What the push sends for one system: its signatures only (wanderer_push_desired's), the system itself, no connection and
+ * no chain names. A signature's linked_system_id only when that system is on the Wanderer map ($w: wanderer_push_index):
+ * the push adds no other system.
+ */
+function wanderer_scope_push_desired(array $desired, $scope, array $w) {
+    $scope = (int) $scope;
+    $out = $desired;
+    $out['conns'] = $out['names'] = $out['sigs'] = $out['tw'] = [];
+    $out['systems'] = [$scope => true];
+    foreach ($desired['sigs'] as $key => $s) {
+        if ((int) $s['systemID'] !== $scope) continue;
+        $linked = $s['state']['linked_system_id'] ?? null;
+        if ($linked !== null && !isset($w['systems'][(int) $linked])) $s['state']['linked_system_id'] = null;
+        $out['sigs'][$key] = $s;
+        if (isset($desired['tw']['sig:' . $key])) $out['tw']['sig:' . $key] = $desired['tw']['sig:' . $key];
+    }
+    $out['stats'] = ['holes' => 0, 'signatures' => count($out['sigs']), 'skipped' => (int) ($desired['stats']['skipped'] ?? 0), 'solo' => 0];
+    return $out;
+}
+
+/** Whether a push mapping row (kind sys / conn / sig, its key) is inside the scope: the system, its signatures */
+function wanderer_scope_push_key_in($kind, $key, $scope) {
+    if ($kind === 'sys') return (int) $key === (int) $scope;
+    if ($kind === 'sig') return (int) explode(':', (string) $key)[0] === (int) $scope;
+    return false;
+}

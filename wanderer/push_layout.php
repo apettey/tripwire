@@ -306,7 +306,7 @@ function wanderer_push_layout(array $actions, array $desired, array $mapping, ar
         // What to write: new systems at their spot, the push's systems moved (or only recorded where they are)
         foreach ($members as $id) {
             if (!isset($placed[$id]) || $class[$id] === 'ghost') continue;
-            $rec = ['x' => $placed[$id][0], 'y' => $placed[$id][1], 'r' => $p['label']];
+            $rec = ['x' => $placed[$id][0], 'y' => $placed[$id][1], 'r' => $p['label']] + (!empty($state[$id]['locked']) ? ['locked' => true] : []);   // (one system's lock, wanderer/scope.php)
             if ($class[$id] === 'new') {
                 $actions[$create[$id]]['pos'] = $placed[$id];
                 $actions[$create[$id]]['obj']['state'] = $rec;

@@ -17,7 +17,9 @@
 //				POST JSON {mode, ...}          -> save {linkID? (none: a new link), baseUrl, mapSlug, token?, direction,
 //				                                  intervalMin, enabled, live, alertDiscord?, alertWebhookID? (0: the
 //				                                  mask's first webhook that works; both only from the corporation's
-//				                                  Tripwire admins, as Mask Admin > Discord)}, test {linkID?, baseUrl, mapSlug, token?}
+//				                                  Tripwire admins, as Mask Admin > Discord), scopeSystemID? (0 or none:
+//				                                  the whole chain; a solar system id: that system only, wanderer/scope.php;
+//				                                  none on a change keeps it)}, test {linkID?, baseUrl, mapSlug, token?, scopeSystemID?}
 //				                                  (the only request that calls Wanderer; read-only), sync-now {linkID},
 //				                                  remove-held {linkID, count} (approve held removals), disconnect
 //				                                  {linkID, remove: bool; not for a push link: a push link's data on the
@@ -159,6 +161,9 @@ try {
 		if (($dup = $linkedAlready()) !== null) wanderer_fail(409, $dup);
 		$direction = isset($input['direction']) && is_string($input['direction']) ? $input['direction'] : wanderer_direction($row);
 		if (!in_array($direction, WANDERER_DIRECTIONS, true)) wanderer_fail(400, 'Pick a direction');
+		// what the link syncs: the whole chain (0) or one solar system (wanderer/scope.php)
+		$scope = array_key_exists('scopeSystemID', $input) ? (int) $input['scopeSystemID'] : wanderer_scope($row);
+		if ($scope !== 0 && wanderer_scope(array('scopeSystemID' => $scope)) !== $scope) wanderer_fail(400, 'Pick the system to sync, or the whole chain');
 		if ($newToken === '') {
 			// keep the saved token, but only for the map it was saved for (a token is never sent to another server)
 			if (!$row || !$sameMap) wanderer_fail(400, 'Paste the map\'s API token (Wanderer: map settings > Public API)');
@@ -170,7 +175,7 @@ try {
 			// Wanderer refusing (no subscription, bad token, map not found...) is a normal answer, not a Tripwire error:
 			// 200 with test.ok false and the reason. A 5xx here looked like Tripwire itself was down (a 502 in the
 			// browser console and to the proxy in front of Tripwire).
-			$result = wanderer_test($check['base'], $slug, $newToken);
+			$result = wanderer_test($check['base'], $slug, $newToken, $scope);
 			echo json_encode(array('test' => $result));
 			exit();
 		}
@@ -222,9 +227,9 @@ try {
 			elseif ($locked && ($dup = $linkedAlready()) !== null) $refused = array(409, $dup);
 			elseif (!$row && count(wanderer_mask_links($mysql, $mask)) >= WANDERER_MAX_LINKS) $refused = array(409, 'This mask has ' . WANDERER_MAX_LINKS . ' Wanderer maps linked, the most it may: disconnect one first');
 			elseif (!$row) {
-				$mysql->prepare('INSERT INTO fork_wanderer_maps (maskID, baseUrl, mapSlug, direction, token, tokenHint, intervalMin, enabled, live, alertDiscord, alertWebhookID, createdBy, updatedBy, updatedAt, nextRunAt, requestedAt)
-						VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), NULL, IF(? = 1, UTC_TIMESTAMP(), NULL))')
-					->execute(array($mask, $check['base'], $slug, $direction, $sealed, $hint, $interval, $enabled, $live, $alert, $alertHook, mb_substr($characterName, 0, 100), mb_substr($characterName, 0, 100), $enabled));
+				$mysql->prepare('INSERT INTO fork_wanderer_maps (maskID, baseUrl, mapSlug, direction, scopeSystemID, token, tokenHint, intervalMin, enabled, live, alertDiscord, alertWebhookID, createdBy, updatedBy, updatedAt, nextRunAt, requestedAt)
+						VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), NULL, IF(? = 1, UTC_TIMESTAMP(), NULL))')
+					->execute(array($mask, $check['base'], $slug, $direction, $scope, $sealed, $hint, $interval, $enabled, $live, $alert, $alertHook, mb_substr($characterName, 0, 100), mb_substr($characterName, 0, 100), $enabled));
 				$linkID = (int) $mysql->lastInsertId();
 			} else {
 				if ($fresh) {
@@ -234,9 +239,9 @@ try {
 				}
 				// (failed runs in a row start over; an outage already told in Discord stays told until a run works, or the
 				// link is pointed at another map or direction)
-				$mysql->prepare('UPDATE fork_wanderer_maps SET baseUrl = ?, mapSlug = ?, direction = ?, token = ?, tokenHint = ?, intervalMin = ?, enabled = ?, live = ?, alertDiscord = IF(? = 1, alertDiscord, ?), alertWebhookID = IF(? = 1, alertWebhookID, ?), updatedBy = ?, updatedAt = UTC_TIMESTAMP(),
+				$mysql->prepare('UPDATE fork_wanderer_maps SET baseUrl = ?, mapSlug = ?, direction = ?, scopeSystemID = ?, token = ?, tokenHint = ?, intervalMin = ?, enabled = ?, live = ?, alertDiscord = IF(? = 1, alertDiscord, ?), alertWebhookID = IF(? = 1, alertWebhookID, ?), updatedBy = ?, updatedAt = UTC_TIMESTAMP(),
 						failures = 0, lastError = \'\', nextRunAt = NULL, requestedAt = IF(? = 1, UTC_TIMESTAMP(), NULL)' . ($fresh ? ', mapName = \'\', firstImportAt = NULL, lastEventID = \'\', lastCounts = NULL, mode = \'polling\', sseStatus = \'\', removeHeld = NULL, plannedAt = NULL, homeSystemID = 0, unconnected = 0, alertedAt = NULL' : '') . ' WHERE linkID = ? AND baseUrl = ? AND mapSlug = ? AND direction = ?')
-					->execute(array($check['base'], $slug, $direction, $sealed, $hint, $interval, $enabled, $live, $keepAlert, $alert, $keepAlert, $alertHook, mb_substr($characterName, 0, 100), $enabled, $linkID,
+					->execute(array($check['base'], $slug, $direction, $scope, $sealed, $hint, $interval, $enabled, $live, $keepAlert, $alert, $keepAlert, $alertHook, mb_substr($characterName, 0, 100), $enabled, $linkID,
 						$row['baseUrl'], $row['mapSlug'], wanderer_direction($row)));   // (only the link as it was read: see below)
 			}
 		} finally {
@@ -252,6 +257,7 @@ try {
 		}
 		maskadmin_audit($mysql, $mask, $actor, 'wanderer', 0, '', ($row ? ($sameMap ? 'changed the link to ' : 'linked another map: ') : 'linked ') . preg_replace('~^https://~', '', $check['base']) . '/' . $slug
 			. ($direction === 'push' ? ' (Tripwire -> Wanderer)' : ($direction === 'both' ? ' (both ways)' : ' (Wanderer -> Tripwire)')) . ($enabled ? '' : ', paused')
+			. ($scope ? ', only system ' . $scope : ($row && wanderer_scope($row) ? ', the whole chain again' : ''))
 			. ($row && (int) $row['alertDiscord'] !== $alert ? ($alert ? ', Discord alerts on' : ', Discord alerts off') : (!$row && !$alert ? ', Discord alerts off' : '')));
 		wanderer_answer($mysql, $mask, $csrf, array('saved' => true, 'linkID' => $linkID));
 		exit();

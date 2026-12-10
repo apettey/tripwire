@@ -258,7 +258,7 @@ function wanderer_push_index(array $systems, array $signatures) {
             || trim((string) ($s['description'] ?? '')) !== '' || wanderer_labels($s['labels'] ?? '') !== [];
         // (tname: its temporary name; markedOther: marked by anything else, for a name the push set, wanderer_push_names_unmark)
         $tname = wanderer_name($s['temporary_name'] ?? '', 100);
-        $out['systems'][$id] = ['marked' => $marked, 'tname' => $tname, 'markedOther' => $marked && ($tname === null || !empty($s['locked']) || (int) ($s['status'] ?? 0) !== 0
+        $out['systems'][$id] = ['marked' => $marked, 'locked' => !empty($s['locked']), 'tname' => $tname, 'markedOther' => $marked && ($tname === null || !empty($s['locked']) || (int) ($s['status'] ?? 0) !== 0
             || trim((string) ($s['tag'] ?? '')) !== '' || ($custom !== '' && $custom !== (string) ($s['original_name'] ?? ''))
             || trim((string) ($s['description'] ?? '')) !== '' || wanderer_labels($s['labels'] ?? '') !== [])];
         if (is_numeric($s['position_x'] ?? null) && is_numeric($s['position_y'] ?? null)) $out['pos'][$id] = [(int) round($s['position_x']), (int) round($s['position_y'])];
@@ -365,10 +365,14 @@ function wanderer_push_drop_solo(array $desired, array $mapping, array $w, array
  * removes some of them this run, it waits for the next run; with others' connections or signatures it is only forgotten.
  * No system is removed while the answer lists no connections at all but the push has seen some (a broken answer), nor
  * the mask's home ($opts['home']: its solar system id; it is left as it is).
+ * $opts['scope'] (a link for one system, wanderer/scope.php; $desired from wanderer_scope_push_desired, with keepSolo):
+ * that system is needed with no connection or signature too and added again when it is gone, and locked once (a 'lock'
+ * sys action) when the push added it; every connection, signature or system mapping outside it is forgotten, never removed.
  */
 function wanderer_push_plan(array $desired, array $mapping, array $w, $now = null, array $opts = []) {
     $now = $now ?? time();
     $both = !empty($opts['both']);
+    $scope = (int) ($opts['scope'] ?? 0);   // a link for one system (wanderer/scope.php)
     if (!$w['systems'] && array_filter($mapping, function ($r) { return $r['seen'] && !$r['dismissed']; })) {
         return [['op' => 'hold', 'kind' => 'map', 'key' => 'empty']];
     }
@@ -472,6 +476,8 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
     // Gone from Tripwire: removed from Wanderer (what the push wrote or found), or just forgotten when Wanderer has it no more
     foreach ($mapping as $mk => $row) {
         if ($row['kind'] === 'sys') continue;
+        // one system: what the link sent outside it (before the scope was set or moved) is let go of, never removed
+        if ($scope && !wanderer_scope_push_key_in($row['kind'], $row['key'], $scope)) { $actions[] = ['op' => 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row]; continue; }
         $list = $row['kind'] === 'conn' ? 'conns' : 'sigs';
         if (isset($desired[$list][$row['key']])) continue;
         $there = $w[$list][$row['key']] ?? null;
@@ -491,12 +497,15 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
     // Systems: the needed ones on the map (added when missing). One the push no longer needs (its hole removed or gone
     // in Tripwire, or its signatures now in a system with no connection): removed when the push created it and it is
     // bare, else only forgotten (see above)
+    // One system: on the map with no connection or signature too, and added again whatever took it off (also Wanderer's
+    // clean-up of unlocked systems with no connection)
+    if ($scope) $needed[$scope] = true;
     foreach (array_keys($needed) as $id) {
         $row = $mapping['sys:' . $id] ?? null;
         $there = isset($w['systems'][$id]);
         // added but never on the map after every attempt (Wanderer won't take it): not asked again
         if (!$there && $row && !$row['seen'] && (int) $row['attempts'] >= WANDERER_PUSH_ATTEMPTS) continue;
-        if (!$there && isset($holding[$id])) continue;
+        if (!$there && isset($holding[$id]) && $id !== $scope) continue;
         if (!$there) $actions[] = ['op' => 'create', 'kind' => 'sys', 'key' => (string) $id, 'obj' => ['key' => (string) $id, 'state' => []], 'row' => $row];
         elseif (!$row) $actions[] = ['op' => 'adopt', 'kind' => 'sys', 'key' => (string) $id, 'obj' => ['key' => (string) $id, 'state' => []]];
         // (needed and on the map: also a system counted bare before is so no more, its count starts again)
@@ -513,6 +522,8 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
     foreach ($mapping as $mk => $row) {
         $id = (int) $row['key'];
         if ($row['kind'] !== 'sys' || isset($needed[$id]) || isset($holding[$id])) continue;
+        // (one system: another system the link added before is let go of, never removed)
+        if ($scope) { $actions[] = ['op' => 'forget', 'kind' => 'sys', 'key' => $row['key'], 'row' => $row]; continue; }
         if ($sigsHeld) continue;
         if ($id === (int) ($opts['home'] ?? 0)) continue;   // the mask's home stays on the map (and the push's) without a connection   // its signatures aren't known this time: decided next run
         // (not one a Wanderer user moved: pinned, or dragged since the push placed it, wanderer_push_dragged)
@@ -540,6 +551,13 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
             }
         }
         $actions[] = ['op' => 'forget', 'kind' => 'sys', 'key' => $row['key'], 'row' => $row];
+    }
+
+    // One system the push added, on the map and not locked: locked, so Wanderer's clean-up leaves it while it has no
+    // connection (once: one a Wanderer user unlocks afterwards stays unlocked, 'locked' in its state)
+    $srow = $scope ? ($mapping['sys:' . $scope] ?? null) : null;
+    if ($srow && ($srow['origin'] ?? '') === 'created' && isset($w['systems'][$scope]) && empty($w['systems'][$scope]['locked']) && empty($srow['state']['locked'])) {
+        $actions[] = ['op' => 'lock', 'kind' => 'sys', 'key' => (string) $scope, 'row' => $srow];
     }
 
     // Writes in an order Wanderer can take: systems, then connections, then signatures; removals last, systems after
