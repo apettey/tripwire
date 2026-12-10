@@ -243,7 +243,18 @@ $bareW = $unl; $bareW['systems'][LONE]['marked'] = false; $bareW['sigs'] = []; $
 check('whole chain without such a record: as before (a bare system the push added goes, missing first)', ops(wanderer_push_plan(wanderer_push_desired([], [], $types, time()), ['sys:' . LONE => prow('sys', (string) LONE, '', 'created')], $bareW, time())), ['miss sys ' . LONE]);
 
 // known systems (the server's check of the form)
-check('known system', [wanderer_scope_known(HOLE, [HOLE => true]), wanderer_scope_known(J2, [HOLE => true]), wanderer_scope_known(5, [5 => true]), wanderer_scope_known(31002238)], [true, false, false, true]);
+check('known system', [wanderer_scope_known(HOLE, [HOLE => 'X']), wanderer_scope_known(J2, [HOLE => 'X']), wanderer_scope_known(5, [5 => 'C3']), wanderer_scope_known(31002238), wanderer_scope_known(31999999)], [true, false, false, true, false]);
+check('a system\'s name for the audit', [wanderer_scope_name(31002238), wanderer_scope_name(31999999)], ['J115405', '31999999']);
+
+// back to the whole chain while Tripwire's chain needs the old system (a hole LONE - J2): unlocked this run, adopted the
+// next (not adopted and let go of in the same run, which would lose the record of the lock if the unlock failed)
+$chainSigs = [21 => sigRow(21, 'lon111', LONE), 22 => sigRow(22, 'jjj222', J2)];
+$chainHoles = [30 => ['id' => 30, 'initialID' => 21, 'secondaryID' => 22, 'type' => 'N062', 'parent' => 'initial', 'life' => 'stable', 'mass' => 'stable']];
+$chainD = wanderer_push_desired($chainSigs, $chainHoles, $types, time());
+$chainP = ops(wanderer_push_plan($chainD, $lmap, $lw, time()));
+check('whole chain needing the unlocked system: unlocked, not adopted this run', [in_array('unlock sys ' . LONE, $chainP, true), in_array('adopt sys ' . LONE, $chainP, true)], [true, false]);
+$chainP2 = ops(wanderer_push_plan($chainD, [], $unl, time()));
+check('the next run (unlocked, record gone): adopted', in_array('adopt sys ' . LONE, $chainP2, true), true);
 
 // gone from the map (Wanderer's clean-up, or a Wanderer user) while its signatures were seen there: added again
 $gone = $wFull; unset($gone['systems'][HOLE], $gone['pos'][HOLE]); $gone['sigs'] = [];

@@ -11,7 +11,7 @@ if (php_sapi_name() !== 'cli') { http_response_code(404); exit(); }
 
 chdir(__DIR__ . '/../..');
 require_once('config.php');
-require_once(__DIR__ . '/../push.php');
+require_once(__DIR__ . '/../both.php');
 require_once(__DIR__ . '/../../docker/dev/wanderer-writes.inc.php');
 
 $mask = '999990221.0';
@@ -149,6 +149,19 @@ try {
     check('whole chain: the system and its site stay on the map, unlocked', [wsys($F, ONE)['visible'], wsys($F, ONE)['locked'], wsig($F, ONE, 'QRS-123') !== null], [true, false, true]);
     check('whole chain: the one system\'s records let go of', array_values(array_filter(pushed($db, $mask), function ($p) { return strpos($p, (string) ONE) !== false; })), []);
 
+    // ---- Disconnect (or a save starting the link afresh): the push's lock taken off before its records go ----
+    foreach ($F['systems'] as &$s) if ($s['solar_system_id'] === ONE) $s['visible'] = false;
+    unset($s);
+    $db->prepare('UPDATE fork_wanderer_maps SET scopeSystemID = ? WHERE maskID = ?')->execute([ONE, $mask]);
+    wanderer_push_mask($db, linkRow($db, $mask), 'interval');
+    check('scope again, the system gone: added and locked', [wsys($F, ONE)['visible'], wsys($F, ONE)['locked']], [true, true]);
+    $writes = [];
+    check('release: one lock taken off', wanderer_push_release_locks($db, linkRow($db, $mask)), 1);
+    check('release: the request, the system unlocked', [$writes, wsys($F, ONE)['locked']], [['PUT systems/' . ONE . ' {"locked":false}'], false]);
+    $db->prepare('DELETE FROM fork_wanderer_pushed WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?) AND kind = "sys"')->execute([$mask]);   // (as the endpoint does after)
+    $writes = [];
+    check('release: a link with no lock record: nothing', [wanderer_push_release_locks($db, linkRow($db, $mask)), $writes], [0, []]);
+
     // ---- import of one system: its signatures only, no holes; Tripwire's chain elsewhere untouched ----
     cleanup($db, $mask);
     $own = $sig('own001', J2, 'data', 'A pilot\'s own site in J2');
@@ -164,6 +177,38 @@ try {
     check('import: the signatures of the system came in', (int) q($db, 'SELECT COUNT(*) n FROM signatures WHERE maskID = ? AND systemID = ?', [$mask, HOME])[0]['n'] >= 5, true);
     check('import: a pilot\'s own site elsewhere untouched', q($db, 'SELECT name FROM signatures WHERE id = ?', [$own])[0]['name'], 'A pilot\'s own site in J2');
     check('import: records for the one system only', array_values(array_filter(array_column(q($db, 'SELECT kind FROM fork_wanderer_objects WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?)', [$mask]), 'kind'), function ($k) { return $k === 'hole'; })), []);
+
+    // ---- the import back to the whole chain: the one system's wormhole signatures become sides of the chain's holes,
+    // nothing of the system is lost ----
+    $homeSigs = function () use ($db, $mask) { $ids = array_column(q($db, 'SELECT signatureID FROM signatures WHERE maskID = ? AND systemID = ? AND signatureID IS NOT NULL ORDER BY signatureID', [$mask, HOME]), 'signatureID'); return $ids; };
+    $before = $homeSigs();
+    $db->prepare('UPDATE fork_wanderer_maps SET scopeSystemID = 0 WHERE maskID = ?')->execute([$mask]);
+    $r = wanderer_sync_mask($db, linkRow($db, $mask), 'requested');
+    check('whole chain import ok', $r['ok'], true);
+    check('whole chain import: the system\'s signatures all stay', array_values(array_intersect($before, $homeSigs())), $before);
+    check('whole chain import: its holes now lead to the chain\'s systems', (int) q($db, 'SELECT COUNT(*) n FROM wormholes w JOIN signatures a ON a.id = w.initialID JOIN signatures b ON b.id = w.secondaryID WHERE w.maskID = ? AND a.systemID > 30000000 AND b.systemID > 30000000', [$mask])[0]['n'] >= 2, true);
+    check('whole chain import: a pilot\'s own site untouched', q($db, 'SELECT name FROM signatures WHERE id = ?', [$own])[0]['name'], 'A pilot\'s own site in J2');
+
+    // ---- both ways, one system: the system's signatures both ways, nothing else; a second run writes nothing ----
+    cleanup($db, $mask);
+    $F = fixture();
+    $hole($sig('abc123', HOME, 'wormhole', 'A'), $sig('xyz789', J2), 'D383', 'initial');
+    $j2site = $sig('jsi222', J2, 'data', 'Site in J2');
+    $sig('nws111', HOME, 'gas', 'Tripwire gas');
+    $connsBefore = count($F['connections']);
+    $db->prepare('INSERT INTO fork_wanderer_maps (maskID, baseUrl, mapSlug, direction, scopeSystemID, token, tokenHint, intervalMin, enabled, live, updatedAt) VALUES (?, ?, ?, "both", ?, ?, ?, 2, 1, 0, UTC_TIMESTAMP())')
+        ->execute([$mask, 'https://wanderer.test', 'otherworld-chain', HOME, wanderer_seal($F['token']), '1234']);
+    $writes = [];
+    $r = wanderer_both_mask($db, linkRow($db, $mask), 'requested');
+    check('both ways ok', $r['ok'] ?? null, true);
+    check('both ways: Tripwire\'s new site in the system sent', wsig($F, HOME, 'NWS-111') !== null, true);
+    check('both ways: nothing sent for another system, no connection added', [wsig($F, J2, 'JSI-222'), count($F['connections'])], [null, $connsBefore]);
+    check('both ways: the system\'s Wanderer signatures came in', (int) q($db, 'SELECT COUNT(*) n FROM signatures WHERE maskID = ? AND systemID = ? AND signatureID IN ("ghi789", "jkl012")', [$mask, HOME])[0]['n'], 2);
+    check('both ways: no hole between two systems created', (int) q($db, 'SELECT COUNT(*) n FROM wormholes w JOIN signatures a ON a.id = w.initialID JOIN signatures b ON b.id = w.secondaryID WHERE w.maskID = ? AND a.systemID > 30000000 AND b.systemID > 30000000', [$mask])[0]['n'], 1);
+    check('both ways: J2 left alone', q($db, 'SELECT name FROM signatures WHERE id = ?', [$j2site])[0]['name'], 'Site in J2');
+    $writes = [];
+    wanderer_both_mask($db, linkRow($db, $mask), 'interval');
+    check('both ways: the second run writes nothing to Wanderer', $writes, []);
 } finally {
     cleanup($db, $mask);
     wanderer_transport(null, true);

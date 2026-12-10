@@ -384,12 +384,14 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
     // too (a whole-chain link would remove them as solo)
     $pre = [];
     $letGo = [];
+    $releasing = [];   // (unlocked this run: not adopted in the same run, its record is let go of after the unlock)
     foreach ($mapping as $mk => $row) {
         $st = is_array($row['state'] ?? null) ? $row['state'] : [];
         if ($row['kind'] !== 'sys' || (int) $row['key'] === $scope || (empty($st['locked']) && empty($st['added']))) continue;
         $on = !empty($st['locked']) && !empty($w['systems'][(int) $row['key']]['locked']);
         $pre[] = ['op' => $on ? 'unlock' : 'forget', 'kind' => 'sys', 'key' => $row['key'], 'row' => $row];
         $letGo[(int) $row['key']] = true;
+        if ($on) $releasing[(int) $row['key']] = true;
         unset($mapping[$mk]);
     }
     foreach ($mapping as $mk => $row) {
@@ -525,6 +527,7 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
     foreach (array_keys($needed) as $id) {
         $row = $mapping['sys:' . $id] ?? null;
         $there = isset($w['systems'][$id]);
+        if (isset($releasing[$id])) continue;   // (the next run takes it, unlocked)
         // added but never on the map after every attempt (Wanderer won't take it): not asked again
         if (!$there && $row && !$row['seen'] && (int) $row['attempts'] >= WANDERER_PUSH_ATTEMPTS) continue;
         if (!$there && isset($holding[$id]) && $id !== $scope) continue;

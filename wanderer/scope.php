@@ -19,19 +19,29 @@
 // a system the push locked for the scope is unlocked first (its record 'locked' / 'added'), so Wanderer's clean-up takes
 // it as usual.
 
-/** Whether a solar system id is one of Tripwire's (appData.systems, public/js/combine.js; $systems replaces it in tests) */
-function wanderer_scope_known($id, ?array $systems = null) {
-    static $ids = null;
-    if ($systems === null) {
-        if ($ids === null) {
-            $text = @file_get_contents(__DIR__ . '/../public/js/combine.js');
-            $start = $text === false ? false : strpos($text, '{');
-            $app = $start === false ? null : json_decode(substr($text, $start), true);
-            $ids = is_array($app['systems'] ?? null) ? array_fill_keys(array_map('intval', array_keys($app['systems'])), true) : [];
-        }
-        $systems = $ids;
+/** Tripwire's solar systems: id => name (appData.systems, public/js/combine.js; read once) */
+function wanderer_scope_systems() {
+    static $names = null;
+    if ($names === null) {
+        $text = @file_get_contents(__DIR__ . '/../public/js/combine.js');
+        $start = $text === false ? false : strpos($text, '{');
+        $app = $start === false ? null : json_decode(substr($text, $start), true);
+        $names = [];
+        foreach (is_array($app['systems'] ?? null) ? $app['systems'] : [] as $id => $s) $names[(int) $id] = is_array($s) ? (string) ($s['name'] ?? $id) : (string) $id;
     }
+    return $names;
+}
+
+/** Whether a solar system id is one of Tripwire's ($systems: id => name, replaces wanderer_scope_systems() in tests) */
+function wanderer_scope_known($id, ?array $systems = null) {
+    $systems = $systems ?? wanderer_scope_systems();
     return wanderer_scope(['scopeSystemID' => $id]) === (int) $id && isset($systems[(int) $id]);
+}
+
+/** A system's name for people (Mask Admin's audit), else its id */
+function wanderer_scope_name($id, ?array $systems = null) {
+    $systems = $systems ?? wanderer_scope_systems();
+    return isset($systems[(int) $id]) ? $systems[(int) $id] : (string) (int) $id;
 }
 
 /** A link's scope: the solar system it syncs, or 0 (the whole chain) */

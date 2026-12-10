@@ -31,7 +31,7 @@ No tip: mask admins see the new field when they add or change a link.
 
 - **The option.** `fork_wanderer_maps.scopeSystemID` (int, 0 = the whole chain; added on first use like the other
   columns), saved by `public/wanderer.php` (0 or a solar system id, else 400; a save without it keeps the link's; in the
-  audit text; the server checks it is one of Tripwire's systems), shown in the link's title ("J115405 only") and a "Syncs" status row; the "Not connected" row is hidden
+  audit text by name; the server takes a number only and checks it is one of Tripwire's systems), shown in the link's title ("J115405 only") and a "Syncs" status row; the "Not connected" row is hidden
   for it. `wanderer/scope.php` (new, pure) holds the rules.
 - **Import** (`wanderer_model` / `wanderer_plan` with `scope`): only the system's signatures, note and structures. Each
   side of a Wanderer connection in the system becomes a lone wormhole signature (keyed by its Wanderer signature id, its
@@ -49,6 +49,8 @@ No tip: mask admins see the new field when they add or change a link.
   old scope is unlocked first (`{locked: false}`, only while the push's own lock is on) and let go of with its
   signatures, also when going back to the whole chain (whose no-solo rule would otherwise remove them), so Wanderer's
   own clean-up takes it if it has no connection. Back to the whole chain, the sync adopts what matches again.
+  Disconnect, or a save that starts the link afresh (another map or direction without a push half kept), takes the
+  push's lock off the same way before the link's push records go (`wanderer_push_release_locks`, best effort).
 - **Test connection** reports whether the system is on the map and its signature count.
 - Upstream files touched: none (all Wanderer files are fork-owned). Fork files: `wanderer/scope.php` (new),
   `wanderer/model.php`, `wanderer/sync.php`, `wanderer/push_model.php`, `wanderer/push.php`, `wanderer/push_layout.php`,
@@ -57,7 +59,8 @@ No tip: mask admins see the new field when they add or change a link.
 - Tests: `wanderer/tests/wanderer_scope_test.php` (new: the import model and plan, the push's desired objects, plan,
   layout, lock and unlock, scope changes letting go, the known-system check), `wanderer_scope_sync_test.php` (new: push
   runs adding, locking, re-adding after clean-up, a Wanderer user's unlock kept, back to the whole chain unlocking and
-  removing nothing; an import run of one system; Test connection), `wanderer_push_model_test.php` (the index's `locked`),
+  removing nothing, releasing the lock for Disconnect; an import run of one system and back to the whole chain; a run
+  both ways; Test connection), `wanderer_push_model_test.php` (the index's `locked`),
   `app/js-test/fork/wanderer-sync.test.js` (the field, picking the system, title, status, test message).
 - Checked on the dev stack (test mask, link both ways): a whole-chain link switched to J115405 let go of its holes and
   the other systems' rows, and took over the J115405 hole sides; switched to J120335 (a Tripwire relic site, no

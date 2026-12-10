@@ -41,6 +41,7 @@ require_once('../db.inc.php');
 require_once('../lib.inc.php');
 require_once('../maskadmin/maskadmin.inc.php');
 require_once('../wanderer/sync.php');
+require_once('../wanderer/push.php');   // (wanderer_push_release_locks)
 
 header('Content-Type: application/json');
 header('Cache-Control: no-store');
@@ -162,7 +163,12 @@ try {
 		$direction = isset($input['direction']) && is_string($input['direction']) ? $input['direction'] : wanderer_direction($row);
 		if (!in_array($direction, WANDERER_DIRECTIONS, true)) wanderer_fail(400, 'Pick a direction');
 		// what the link syncs: the whole chain (0) or one solar system (wanderer/scope.php)
-		$scope = array_key_exists('scopeSystemID', $input) ? (int) $input['scopeSystemID'] : wanderer_scope($row);
+		$scope = wanderer_scope($row);
+		if (array_key_exists('scopeSystemID', $input)) {
+			$given = $input['scopeSystemID'];
+			if (!is_int($given) && !(is_string($given) && ctype_digit($given))) wanderer_fail(400, 'Pick the system to sync, or the whole chain');
+			$scope = (int) $given;
+		}
 		if ($scope !== 0 && !wanderer_scope_known($scope)) wanderer_fail(400, 'Pick the system to sync, or the whole chain');
 		if ($newToken === '') {
 			// keep the saved token, but only for the map it was saved for (a token is never sent to another server)
@@ -234,7 +240,8 @@ try {
 			} else {
 				if ($fresh) {
 					if (!$keepImport) $mysql->prepare('DELETE FROM fork_wanderer_objects WHERE linkID = ?')->execute(array($linkID));
-					if (!$keepPush) $mysql->prepare('DELETE FROM fork_wanderer_pushed WHERE linkID = ?')->execute(array($linkID));
+					// (a link for one system: the push's lock taken off first, wanderer/scope.php)
+					if (!$keepPush) { wanderer_push_release_locks($mysql, $current); $mysql->prepare('DELETE FROM fork_wanderer_pushed WHERE linkID = ?')->execute(array($linkID)); }
 					wanderer_history_forget($mysql, $linkID);   // (about another map or direction)
 				}
 				// (failed runs in a row start over; an outage already told in Discord stays told until a run works, or the
@@ -257,7 +264,7 @@ try {
 		}
 		maskadmin_audit($mysql, $mask, $actor, 'wanderer', 0, '', ($row ? ($sameMap ? 'changed the link to ' : 'linked another map: ') : 'linked ') . preg_replace('~^https://~', '', $check['base']) . '/' . $slug
 			. ($direction === 'push' ? ' (Tripwire -> Wanderer)' : ($direction === 'both' ? ' (both ways)' : ' (Wanderer -> Tripwire)')) . ($enabled ? '' : ', paused')
-			. ($scope ? ', only system ' . $scope : ($row && wanderer_scope($row) ? ', the whole chain again' : ''))
+			. ($scope ? ', only system ' . wanderer_scope_name($scope) : ($row && wanderer_scope($row) ? ', the whole chain again' : ''))
 			. ($row && (int) $row['alertDiscord'] !== $alert ? ($alert ? ', Discord alerts on' : ', Discord alerts off') : (!$row && !$alert ? ', Discord alerts off' : '')));
 		wanderer_answer($mysql, $mask, $csrf, array('saved' => true, 'linkID' => $linkID));
 		exit();
@@ -297,6 +304,7 @@ try {
 			$mysql->prepare('UPDATE fork_wanderer_maps SET enabled = 0 WHERE linkID = ?')->execute(array($linkID));
 			if ($remove) $removed = wanderer_remove_created($mysql, $mask, $linkID);
 			$mysql->prepare('DELETE FROM fork_wanderer_objects WHERE linkID = ?')->execute(array($linkID));
+			wanderer_push_release_locks($mysql, $row);   // (a link for one system: the push's lock taken off, wanderer/scope.php)
 			$mysql->prepare('DELETE FROM fork_wanderer_pushed WHERE linkID = ?')->execute(array($linkID));
 			wanderer_history_forget($mysql, $linkID);
 			$mysql->prepare('DELETE FROM fork_wanderer_maps WHERE linkID = ?')->execute(array($linkID));

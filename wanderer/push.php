@@ -63,6 +63,25 @@ function wanderer_push_tw_rows(PDO $db, $maskID) {
     return [$sigs, $holes];
 }
 
+/**
+ * Before a link's push records go (Disconnect, or a save that starts it afresh: another map or direction): the locks the
+ * push put on the one system of a link for one system (wanderer/scope.php; a record with 'locked') are taken off, so the
+ * system is ordinary map data that Wanderer's clean-up takes as usual. Best effort (a failure is logged): returns how
+ * many were unlocked. $row: the link as it was (its map and token).
+ */
+function wanderer_push_release_locks(PDO $db, array $row) {
+    $token = wanderer_unseal($row['token'] ?? '');
+    if ($token === null || $token === '') return 0;
+    $done = 0;
+    foreach (wanderer_push_mapping($db, (int) $row['linkID']) as $m) {
+        if ($m['kind'] !== 'sys' || empty($m['state']['locked'])) continue;
+        $r = wanderer_request('PUT', $row['baseUrl'], '/api/maps/' . rawurlencode($row['mapSlug']) . '/systems/' . (int) $m['key'], $token, ['locked' => false]);
+        if ($r['error'] === null) $done++;
+        else wanderer_log('link ' . (int) $row['linkID'] . ': unlocking system ' . (int) $m['key'] . ' failed: ' . $r['error'] . ' (HTTP ' . (int) $r['status'] . ')');
+    }
+    return $done;
+}
+
 /** A link's rows of fork_wanderer_pushed: "kind:key" => [...] (wanderer_push_plan's $mapping; not the chain names' records) */
 function wanderer_push_mapping(PDO $db, $linkID) {
     $stmt = $db->prepare("SELECT kind, pushKey, wandererID, origin, seen, attempts, missing, missingSince, dismissed, state FROM fork_wanderer_pushed WHERE linkID = ? AND kind <> 'tname'");
