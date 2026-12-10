@@ -376,6 +376,9 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
     $both = !empty($opts['both']);
     $scope = (int) ($opts['scope'] ?? 0);   // a link for one system (wanderer/scope.php)
     if (!$w['systems'] && array_filter($mapping, function ($r) { return $r['seen'] && !$r['dismissed']; })) {
+        // (a link for one system, on a map that may hold just that system: only that system is added again, nothing else
+        // is written or removed; on a broken answer that is a harmless upsert of a system the map has)
+        if ($scope) return [['op' => 'create', 'kind' => 'sys', 'key' => (string) $scope, 'obj' => ['key' => (string) $scope, 'state' => []], 'row' => $mapping['sys:' . $scope] ?? null, 'lock' => true]];
         return [['op' => 'hold', 'kind' => 'map', 'key' => 'empty']];
     }
     // A system the push added or locked for one system (its record's 'added' / 'locked', wanderer/scope.php) that isn't

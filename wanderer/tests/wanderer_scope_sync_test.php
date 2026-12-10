@@ -65,7 +65,7 @@ $writes = [];
 $refuse = false;
 wanderer_resolver(function ($host) { return ['203.0.113.20']; });
 wanderer_transport(function ($url, $headers, $pin, $method = 'GET', $body = null) use (&$F, &$writes, &$refuse) {
-    if ($refuse && $method === 'PUT') return [503, '{"error":"unavailable"}', null];
+    if ($refuse && $method === 'PUT') return $refuse === 404 ? [404, '{"error":"Not found"}', null] : [503, '{"error":"unavailable"}', null];
     if (!in_array('Authorization: Bearer ' . $F['token'], $headers, true)) return [401, '{"error":"Unauthorized (invalid token for map)"}', null];
     $path = parse_url($url, PHP_URL_PATH);
     parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
@@ -143,6 +143,18 @@ try {
     check('gone from the map: added again and locked in the same run', [in_array('POST systems', $writes, true), end($writes), wsys($F, ONE)['visible'], wsys($F, ONE)['locked']],
         [true, 'PUT systems/' . ONE . ' {"locked":true}', true, true]);
 
+    // ---- a map holding only the one system, which goes (a Wanderer user deletes it): added again and locked ----
+    $hidden = [];
+    foreach ($F['systems'] as &$s) if ($s['visible']) { $hidden[] = $s['solar_system_id']; $s['visible'] = false; }
+    unset($s);
+    $writes = [];
+    $r = wanderer_push_mask($db, linkRow($db, $mask), 'interval');
+    check('empty map: the system added again and locked, nothing else', [$r['ok'], $writes, wsys($F, ONE)['visible'], wsys($F, ONE)['locked']],
+        [true, ['POST systems', 'PUT systems/' . ONE . ' {"locked":true}'], true, true]);
+    foreach ($F['systems'] as &$s) if (in_array($s['solar_system_id'], $hidden, true)) $s['visible'] = true;
+    unset($s);
+    wanderer_push_mask($db, linkRow($db, $mask), 'interval');   // (its site again)
+
     // ---- back to the whole chain: unlocked and let go of, nothing removed ----
     $db->prepare('UPDATE fork_wanderer_maps SET scopeSystemID = 0 WHERE maskID = ?')->execute([$mask]);
     $writes = [];
@@ -164,6 +176,9 @@ try {
     $writes = [];
     check('unlock refused: reported', wanderer_push_unlock_systems($db, $L['linkID'], $L['baseUrl'], $L['mapSlug'], $F['token'], [ONE]), [ONE]);
     check('unlock refused: still locked, record kept', [wsys($F, ONE)['locked'], wanderer_push_locked_systems($db, $L['linkID'])], [true, [ONE]]);
+    $refuse = 404;
+    check('unlock of a system no longer on the map (404): nothing to report', wanderer_push_unlock_systems($db, $L['linkID'], $L['baseUrl'], $L['mapSlug'], $F['token'], [ONE]), []);
+    $db->prepare('UPDATE fork_wanderer_pushed SET state = JSON_SET(state, "$.locked", true) WHERE linkID = ? AND kind = "sys"')->execute([$L['linkID']]);
     $refuse = false;
     // the scope moved on a paused link (the save unlocks it, no run needed): unlocked, the record keeps 'added' only
     $writes = [];
@@ -195,6 +210,20 @@ try {
     check('import: the signatures of the system came in', (int) q($db, 'SELECT COUNT(*) n FROM signatures WHERE maskID = ? AND systemID = ?', [$mask, HOME])[0]['n'] >= 5, true);
     check('import: a pilot\'s own site elsewhere untouched', q($db, 'SELECT name FROM signatures WHERE id = ?', [$own])[0]['name'], 'A pilot\'s own site in J2');
     check('import: records for the one system only', array_values(array_filter(array_column(q($db, 'SELECT kind FROM fork_wanderer_objects WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?)', [$mask]), 'kind'), function ($k) { return $k === 'hole'; })), []);
+
+    // ---- the one system leaves the map (Wanderer's clean-up: an import link doesn't lock it): its signatures stay in
+    // Tripwire, let go of after two runs ----
+    $countHome = function () use ($db, $mask) { return (int) q($db, 'SELECT COUNT(*) n FROM signatures WHERE maskID = ? AND systemID = ?', [$mask, HOME])[0]['n']; };
+    $had = $countHome();
+    foreach ($F['systems'] as &$s) if ($s['solar_system_id'] === HOME) $s['visible'] = false;
+    unset($s);
+    wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
+    wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
+    check('system gone: its signatures stay in Tripwire', $countHome(), $had);
+    check('system gone: its signature records let go of', array_values(array_filter(array_column(q($db, 'SELECT kind FROM fork_wanderer_objects WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?)', [$mask]), 'kind'), function ($k) { return $k === 'sig' || $k === 'whsig'; })), []);
+    foreach ($F['systems'] as &$s) if ($s['solar_system_id'] === HOME) $s['visible'] = true;
+    unset($s);
+    wanderer_sync_mask($db, linkRow($db, $mask), 'interval');   // (taken up again)
 
     // ---- the import back to the whole chain: the one system's wormhole signatures become sides of the chain's holes,
     // nothing of the system is lost ----

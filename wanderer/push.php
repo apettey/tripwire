@@ -86,7 +86,8 @@ function wanderer_push_unlock_systems(PDO $db, $linkID, $base, $slug, $token, ar
     foreach (array_slice($ids, 0, 5) as $id) {
         $r = $token !== null && $token !== '' ? wanderer_request('PUT', $base, '/api/maps/' . rawurlencode($slug) . '/systems/' . (int) $id, $token, ['locked' => false])
             : ['error' => 'no token', 'status' => 0];
-        if ($r['error'] !== null) {
+        // (404: not on the map any more, nothing to unlock)
+        if ($r['error'] !== null && (int) $r['status'] !== 404) {
             $failed[] = (int) $id;
             wanderer_log('link ' . (int) $linkID . ': unlocking system ' . (int) $id . ' failed: ' . $r['error'] . ' (HTTP ' . (int) $r['status'] . ')');
             continue;

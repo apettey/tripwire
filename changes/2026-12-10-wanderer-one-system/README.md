@@ -52,8 +52,9 @@ No tip: mask admins see the new field when they add or change a link.
   signatures, also when going back to the whole chain (whose no-solo rule would otherwise remove them), so Wanderer's
   own clean-up takes it if it has no connection. Back to the whole chain, the sync adopts what matches again.
   A save that moves or clears the scope (also on a paused link), Disconnect, or a save that starts the link afresh
-  takes the push's lock off right away, after the mask's lock is let go of (`wanderer_push_locked_systems` /
-  `wanderer_push_unlock_systems`, with the token being saved). One Wanderer refuses to unlock is named in the answer
+  takes the push's lock off right away (the systems read under the mask's lock, unlocked after it is let go of (`wanderer_push_locked_systems` /
+  `wanderer_push_unlock_systems`, with the token being saved; a system no longer on the map, 404, needs none). One
+  Wanderer refuses to unlock is named in the answer
   ("Couldn't unlock ... on the Wanderer map: unlock it there") and in the audit; a record still there keeps it for the
   push to try again.
 - **Test connection** reports whether the system is on the map and its signature count.
@@ -73,7 +74,10 @@ No tip: mask admins see the new field when they add or change a link.
   the other systems' rows, and took over the J115405 hole sides; switched to J120335 (a Tripwire relic site, no
   connection, not on the map), the push added J120335 and the site, then locked it; the map's other 6 systems and 4
   connections were untouched, and Tripwire kept every signature.
-- Known limits: a wormhole signature in Tripwire is always one side of a hole, so when Wanderer drops a synced
+- On a map that held only the one system, now with none (a Wanderer user deleted it), the push adds that system again
+  (and locks it) instead of holding as a whole-chain link does on an empty answer; nothing else is written or removed.
+- Known limits: an import-only link on a map whose only system was the one system, removed, reports "Wanderer returned
+  no systems" until the system is back on the map (as a whole-chain link on an empty map); a wormhole signature in Tripwire is always one side of a hole, so when Wanderer drops a synced
   wormhole signature of the system the import removes that hole with its far side (as for any lone wormhole signature,
   and as deleting it in Tripwire does); favourite routes (#218) still use the whole map's holes; the system's temporary
   name isn't synced as a chain name (it shows in the "From Wanderer" note).

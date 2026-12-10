@@ -20,7 +20,8 @@
 //				                                  Tripwire admins, as Mask Admin > Discord), scopeSystemID? (0 or none:
 //				                                  the whole chain; a solar system id: that system only, wanderer/scope.php;
 //				                                  none on a change keeps it)}, test {linkID?, baseUrl, mapSlug, token?, scopeSystemID?}
-//				                                  (the only request that calls Wanderer; read-only), sync-now {linkID},
+//				                                  (read-only; save and disconnect call Wanderer only to unlock the system a
+//				                                  link for one system locked, after the mask's lock), sync-now {linkID},
 //				                                  remove-held {linkID, count} (approve held removals), disconnect
 //				                                  {linkID, remove: bool; not for a push link: a push link's data on the
 //				                                  Wanderer map stays}
@@ -229,6 +230,8 @@ try {
 		if ($locked && !wanderer_lock($mysql, $mask, 10)) wanderer_fail(409, 'A sync is running: try again in a few seconds');
 		$refused = null;
 		try {
+			// (read again under the lock: a run that was going on may have locked a system meanwhile)
+			if ($row && $locked && wanderer_direction($row) !== 'pull') $unlock = wanderer_push_locked_systems($mysql, $linkID, $fresh && !$keepPush ? 0 : $scope);
 			// the link as it is now (another admin may have changed or disconnected it since it was read)
 			$current = $row ? wanderer_link_row($mysql, $linkID, $mask) : null;
 			if ($row && !$current) $refused = array(404, 'That Wanderer link is gone: reload the page');
@@ -303,10 +306,11 @@ try {
 		if ($remove && wanderer_direction($row) === 'push') wanderer_fail(400, 'A Tripwire -> Wanderer link leaves what it wrote on the Wanderer map: remove it there');
 		// the mask's lock first: a run in progress finishes before anything is removed, and none starts meanwhile (a run
 		// re-reads the link under the lock, so it won't write for a link that is gone)
-		$unlock = wanderer_push_locked_systems($mysql, $linkID);   // (a link for one system: unlocked below, wanderer/scope.php)
 		if (!wanderer_lock($mysql, $mask, 15)) wanderer_fail(409, 'A sync is running: try again in a few seconds');
 		$removed = 0;
 		try {
+			// (a link for one system: what the push locked, read under the lock and unlocked below, wanderer/scope.php)
+			$unlock = wanderer_push_locked_systems($mysql, $linkID);
 			$mysql->prepare('UPDATE fork_wanderer_maps SET enabled = 0 WHERE linkID = ?')->execute(array($linkID));
 			if ($remove) $removed = wanderer_remove_created($mysql, $mask, $linkID);
 			$mysql->prepare('DELETE FROM fork_wanderer_objects WHERE linkID = ?')->execute(array($linkID));

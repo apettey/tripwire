@@ -267,6 +267,14 @@ check('whole chain needing the unlocked system: unlocked, not adopted this run',
 $chainP2 = ops(wanderer_push_plan($chainD, [], $unl, time()));
 check('the next run (unlocked, record gone): adopted', in_array('adopt sys ' . LONE, $chainP2, true), true);
 
+// a map that held only the one system, now with no system at all: the one system added again, nothing else (a
+// whole-chain link holds: maybe a broken answer)
+$emptyW = ['systems' => [], 'conns' => [], 'others' => [], 'links' => [], 'sigs' => [], 'sigsAt' => [], 'pos' => [], 'home' => null];
+$seenMap = ['sys:' . HOLE => prow('sys', (string) HOLE, '', 'created', ['added' => true, 'locked' => true]), 'sig:' . HOLE . ':abc123' => prow('sig', HOLE . ':abc123', 'w-a')];
+$ep = wanderer_push_plan($sd2, $seenMap, $emptyW, time(), ['scope' => HOLE, 'keepSolo' => true]);
+check('empty map, one system: only the system added again, locked', [ops($ep), $ep[0]['lock'] ?? false], [['create sys ' . HOLE], true]);
+check('empty map, whole chain: held', ops(wanderer_push_plan($desired, $seenMap, $emptyW, time())), ['hold map empty']);
+
 // gone from the map (Wanderer's clean-up, or a Wanderer user) while its signatures were seen there: added again
 $gone = $wFull; unset($gone['systems'][HOLE], $gone['pos'][HOLE]); $gone['sigs'] = [];
 $pmap3 = ['sys:' . HOLE => prow('sys', (string) HOLE, ''), 'sig:' . HOLE . ':abc123' => prow('sig', HOLE . ':abc123', 'w-a', 'created', $sd2['sigs'][HOLE . ':abc123']['state'])];
