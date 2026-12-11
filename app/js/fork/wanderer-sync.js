@@ -331,7 +331,9 @@ const wandererSync = {
 		const push = w.isPush(link);
 		const both = w.isBoth(link);
 		const one = w.scopeOf(link);
-		return "<table class='ws-form" + (push ? " ws-push" : "") + (both ? " ws-both" : "") + (one ? " ws-one" : "") + "'>"
+		// (data-scope-was: the system the form is drawn with, sent with a save: the server refuses it when the link's
+		// system changed since, #221; not the link as the poll has it now)
+		return "<table class='ws-form" + (push ? " ws-push" : "") + (both ? " ws-both" : "") + (one ? " ws-one" : "") + "' data-scope-was='" + one + "'>"
 			+ "<tr><th><label for='ws-url-" + k + "'>Wanderer address</label></th><td><input type='text' id='ws-url-" + k + "' class='ws-url' maxlength='255' value='" + w.escape(link ? link.baseUrl : d.baseUrl) + "'>"
 			+ " <span class='ws-dim'>wanderer.ltd or your own Wanderer</span></td></tr>"
 			+ "<tr><th><label for='ws-slug-" + k + "'>Map</label></th><td><input type='text' id='ws-slug-" + k + "' class='ws-slug' maxlength='200' value='" + w.escape(link ? link.mapSlug : "") + "' placeholder='my-map'>"
@@ -537,7 +539,7 @@ const wandererSync = {
 		const f = { baseUrl: $box.find(".ws-url").val(), mapSlug: $box.find(".ws-slug").val(), token: $box.find(".ws-token").val(), direction: wandererSync.direction($box.find(".ws-direction").val()),
 			intervalMin: parseInt($box.find(".ws-interval").val(), 10), live: $box.find(".ws-live").is(":checked"), enabled: $box.find(".ws-enabled").is(":checked") };
 		// (the system the form was shown with: the server refuses the save when another admin changed it since, #221)
-		if (link) { f.linkID = link.linkID; f.scopeWas = wandererSync.scopeOf(link); }
+		if (link) { f.linkID = link.linkID; f.scopeWas = parseInt($box.find(".ws-form").attr("data-scope-was"), 10) || 0; }
 		// one system or the whole chain (#221)
 		const scope = wandererSync.pickScope($box.find(".ws-scope").val(), $box.find(".ws-scope-system").val(),
 			(typeof appData !== "undefined" && appData.systems) || {}, typeof routeDestinations !== "undefined" ? routeDestinations.findByName : null);

@@ -188,7 +188,7 @@ try {
     check('unlock refused: reported', wanderer_push_unlock_systems($db, $L['linkID'], $L['baseUrl'], $L['mapSlug'], $F['token'], [ONE]), [ONE]);
     check('unlock refused: still locked, record kept', [wsys($F, ONE)['locked'], wanderer_push_locked_systems($db, $L['linkID'])], [true, [ONE]]);
     $refuse = 404;
-    check('unlock of a system no longer on the map (404): nothing to report', wanderer_push_unlock_systems($db, $L['linkID'], $L['baseUrl'], $L['mapSlug'], $F['token'], [ONE]), []);
+    check('a 404 (from a server in between) is taken as nothing to unlock', wanderer_push_unlock_systems($db, $L['linkID'], $L['baseUrl'], $L['mapSlug'], $F['token'], [ONE]), []);
     $db->prepare('UPDATE fork_wanderer_pushed SET state = JSON_SET(state, "$.locked", true) WHERE linkID = ? AND kind = "sys"')->execute([$L['linkID']]);
     $refuse = false;
     // the scope moved on a paused link (the save unlocks it, no run needed): unlocked, the record keeps 'added' only

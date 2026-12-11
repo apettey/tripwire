@@ -200,7 +200,7 @@ describe('wanderer-sync (Mask Admin > Wanderer)', () => {
 
 		it('offers the direction in the form, with the push words when pushing', () => {
 			const html = wandererSync.formHtml({ link: pushLink(), intervals: [1, 2, 5] });
-			assert.ok(html.indexOf("<table class='ws-form ws-push'>") === 0);
+			assert.ok(html.indexOf("<table class='ws-form ws-push' ") === 0);
 			assert.ok(html.indexOf("<option value='push' selected>") > 0);
 			const fresh = wandererSync.formHtml({ link: null });
 			assert.ok(fresh.indexOf("<option value='pull' selected>") > 0, 'import by default');
@@ -255,7 +255,7 @@ describe('wanderer-sync (Mask Admin > Wanderer)', () => {
 
 		it('offers both ways in the form, with the import rows and both-ways words', () => {
 			const html = wandererSync.formHtml({ link: bothLink(), intervals: [1, 2, 5] });
-			assert.ok(html.indexOf("<table class='ws-form ws-both'>") === 0);
+			assert.ok(html.indexOf("<table class='ws-form ws-both' ") === 0);
 			assert.ok(html.indexOf("<option value='both' selected>") > 0);
 			assert.ok(html.indexOf("<option value='pull' selected>") < 0);
 			assert.ok(html.indexOf("this mask's map and Wanderer in step") > 0);
@@ -392,6 +392,7 @@ describe('wanderer-sync (Mask Admin > Wanderer)', () => {
 
 		it('shows the scope in the form, the title and the status', () => {
 			const one = wandererSync.formHtml({ link: link({ scopeSystemID: 31002238 }), intervals: [2], defaults: { baseUrl: 'https://wanderer.ltd', intervalMin: 2 } });
+			assert.ok(one.includes("data-scope-was='31002238'"), 'the form keeps the system it is drawn with, for the save');
 			assert.ok(one.includes("class='ws-form ws-one'"));
 			assert.ok(one.includes("<option value='one' selected>"));
 			assert.ok(one.includes("value='J115405'"));
