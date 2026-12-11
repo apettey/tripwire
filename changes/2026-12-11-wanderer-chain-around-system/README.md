@@ -85,6 +85,7 @@ system's chain.
   - `wanderer/scope.php`, `wanderer/model.php`, `wanderer/push_model.php`, `wanderer/push.php`, `wanderer/both.php`,
     `wanderer/sync.php`;
   - `public/wanderer.php`, `app/js/fork/wanderer-sync.js`;
+  - docs: `docker/README.md` (the Wanderer sync section) and the column comment in `docker/sql/wanderer.sql`;
   - comments in `wanderer/apply.php`, `wanderer/push_layout.php`, `wanderer/wanderer.inc.php` and
     `app/css/fork/wanderer-sync.css`.
 - **Tests:**
