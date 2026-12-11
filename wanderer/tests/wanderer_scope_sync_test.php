@@ -285,10 +285,19 @@ try {
     check('both ways: nothing sent for another system, no connection added', [wsig($F, J2, 'JSI-222'), count($F['connections'])], [null, $connsBefore]);
     check('both ways: the system\'s Wanderer signatures came in', (int) q($db, 'SELECT COUNT(*) n FROM signatures WHERE maskID = ? AND systemID = ? AND signatureID IN ("ghi789", "jkl012")', [$mask, HOME])[0]['n'], 2);
     check('both ways: no hole between two systems created', (int) q($db, 'SELECT COUNT(*) n FROM wormholes w JOIN signatures a ON a.id = w.initialID JOIN signatures b ON b.id = w.secondaryID WHERE w.maskID = ? AND a.systemID > 30000000 AND b.systemID > 30000000', [$mask])[0]['n'], 1);
+    $noteRows = q($db, 'SELECT state FROM fork_wanderer_objects WHERE kind = "note" AND wandererKey = ? AND linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?)', [(string) HOME, $mask]);
+    check('both ways: the system locked by Wanderer users (the fixture\'s), its note says so', [wanderer_push_locked_systems($db, linkRow($db, $mask)['linkID']), strpos(implode('', array_column($noteRows, 'state')), 'Locked on') !== false], [[], true]);
     check('both ways: J2 left alone', q($db, 'SELECT name FROM signatures WHERE id = ?', [$j2site])[0]['name'], 'Site in J2');
     $writes = [];
     wanderer_both_mask($db, linkRow($db, $mask), 'interval');
     check('both ways: the second run writes nothing to Wanderer', $writes, []);
+    // the users unlock it: the push takes it over with its own lock, which the note doesn't tell
+    foreach ($F['systems'] as &$s) if ($s['solar_system_id'] === HOME) $s['locked'] = false;
+    unset($s);
+    wanderer_both_mask($db, linkRow($db, $mask), 'interval');
+    wanderer_both_mask($db, linkRow($db, $mask), 'interval');
+    $noteRows = q($db, 'SELECT state FROM fork_wanderer_objects WHERE kind = "note" AND wandererKey = ? AND linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?)', [(string) HOME, $mask]);
+    check('both ways: the push\'s own lock, not told in the note', [wsys($F, HOME)['locked'], wanderer_push_locked_systems($db, linkRow($db, $mask)['linkID']), strpos(implode('', array_column($noteRows, 'state')), 'Locked on') === false], [true, [HOME], true]);
 
     // ---- an import of one system switched to both ways: the connection sides it brought in (their far side "Unknown"
     // in Tripwire) keep their link in Wanderer ----

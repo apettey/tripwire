@@ -75,7 +75,8 @@ No tip: mask admins see the new field when they add or change a link.
   (`wanderer_push_keep_links`): Tripwire not knowing takes nothing away from Wanderer. Needed after a link for one
   system goes back to the whole chain both ways (its connection sides lead to "Unknown" in Tripwire); a pure
   improvement otherwise, so not behind a setting.
-- Both ways, the system's "From Wanderer" note doesn't say it is locked: that is the push's own lock.
+- Both ways, the system's "From Wanderer" note doesn't say it is locked while the lock is the push's own (it does for
+  a lock Wanderer users set).
 - **Test connection** reports whether the system is on the map and its signature count.
 - **Usage:** `forkUsage.track("wandererSync", "one_system")` when a save sets a link to a (new) system; added to the
   feature catalog's `use` actions for `wandererSync`.

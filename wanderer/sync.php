@@ -103,7 +103,9 @@ function wanderer_sync_mask(PDO $db, array $row, $reason = 'interval', ?array $p
         wanderer_routes_save($db, $row, $snap);   // (its holes for Favourites routes, wanderer/routes.php)
         $name = $row['mapName'];
         if ($name === '') $name = wanderer_fetch_name($row['baseUrl'], $row['mapSlug'], $token) ?? $row['mapSlug'];
-        $model = wanderer_model($snap['systems'], $snap['signatures'], $snap['structures'], $name, ['home' => wanderer_push_home($db, $mask), 'scope' => wanderer_scope($row), 'pushLocks' => $push !== null]);
+        $model = wanderer_model($snap['systems'], $snap['signatures'], $snap['structures'], $name, ['home' => wanderer_push_home($db, $mask), 'scope' => wanderer_scope($row),
+            // (both ways: the push's own lock on the one system, which the note doesn't tell; one Wanderer users set, it does)
+            'pushLocks' => $push !== null && wanderer_scope($row) && function_exists('wanderer_push_locked_systems') && in_array(wanderer_scope($row), wanderer_push_locked_systems($db, $link), true)]);
         $mapping = wanderer_mapping($db, $link);
         $seeded = !empty($push['first']) && wanderer_both_seed($db, $row, $snap, $mapping);
         if ($snap['structures'] === null) {
