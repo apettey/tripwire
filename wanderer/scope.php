@@ -89,7 +89,8 @@ function wanderer_scope_tw_component(array $sigs, array $holes, $root) {
  * The import's objects of the chain around $scope, from wanderer_model()'s whole-chain ones (built with $opts['scope'],
  * so the root's signatures are not left out as solo; its holes are Wanderer's wormhole connections). Adds 'outside'
  * (["kind:key" => true]: the objects of the map left out, not in the chain; wanderer_plan), 'component' (the chain's
- * system ids) and 'scopeOnMap' (whether the root is on the map; $onMap: wanderer_model's systems on the map).
+ * system ids), 'scopeOnMap' (whether the root is on the map; $onMap: wanderer_model's systems on the map) and
+ * 'scopeUnsure' (the answer has no wormhole connection at all: what is outside is let go of, not removed).
  */
 function wanderer_scope_model(array $model, $scope, array $onMap) {
     $scope = (int) $scope;
@@ -112,6 +113,9 @@ function wanderer_scope_model(array $model, $scope, array $onMap) {
     }
     $out['component'] = array_keys($comp);
     $out['scopeOnMap'] = isset($onMap[$scope]);
+    // an answer with no wormhole connection at all (Wanderer lists [] on its own errors): the chain can't be told, so
+    // what is outside it is let go of, never removed (wanderer_plan), as the whole chain ignores its solo rule then
+    $out['scopeUnsure'] = !$model['holes'];
     return $out;
 }
 

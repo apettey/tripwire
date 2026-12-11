@@ -63,10 +63,15 @@ system's chain.
   - what it adopted is let go of.
 
   A system that is left with no connection at all is solo, so its signatures are let go of, as on the whole chain.
-  When the root leaves the Wanderer map, the import lets go of everything and removes nothing.
+  When the root leaves the Wanderer map, the import lets go of everything and removes nothing. The same applies
+  when Wanderer's answer has no wormhole connection at all (as it lists on its own errors): the chain can't be told,
+  so what is outside the root is let go of, not removed.
+- **The mask's home** (Discord settings) stays on the Wanderer map as on the whole chain, also when it has left the
+  chain. Layout and chain names start from the root.
 - **Changing the root**, or switching to or from the whole chain, lets go of all the link's records
   (`wanderer_push_scope_left`). The only exception is the old root's lock record, which is kept so it can be unlocked.
-  So a switch never removes anything.
+  So a switch never removes anything. A later Disconnect that removes what the link created doesn't remove those
+  objects either: they stay as ordinary data and expire as usual.
 - **Wording.** The option, the link title ("J115405's chain"), the "Syncs" row, the help text, and the "Test connection"
   answer, which gives the chain's systems, connections and signatures on the map.
 - **Files.** Upstream files touched: none. Fork files changed:

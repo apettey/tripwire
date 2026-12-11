@@ -995,8 +995,9 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
             continue;
         }
         // ... an object the map still has, outside the chain now (a hole closed): what the sync adopted is let go of
-        // (missing first), what it created goes on below as if Wanderer had removed it
-        if (!empty($opts['scope']) && isset($model['outside'][$mk]) && ($row['origin'] ?? '') !== 'created') {
+        // (missing first), what it created goes on below as if Wanderer had removed it; with no wormhole connection in
+        // the answer at all (the chain can't be told), what it created is let go of too
+        if (!empty($opts['scope']) && isset($model['outside'][$mk]) && (($row['origin'] ?? '') !== 'created' || !empty($model['scopeUnsure']))) {
             $actions[] = ['op' => (int) ($row['missing'] ?? 0) < 1 ? 'miss' : 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row];
             continue;
         }

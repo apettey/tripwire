@@ -438,11 +438,12 @@ function wanderer_push_run(PDO $db, array $row, array $opts = []) {
     // (what goes out: signatures in a system with no connection don't, wanderer_push_drop_solo)
     [$withoutSolo, $soloKeys] = wanderer_push_drop_solo($desired, $mapping, $w, $opts);
     $sent = $withoutSolo['stats'];
-    // (the chain around one system: laid out and named from it)
-    $opts['home'] = $scope ?: wanderer_push_home($db, $mask);
+    // (the mask's home stays on the map; the chain around one system is laid out and named from its root)
+    $opts['home'] = wanderer_push_home($db, $mask);
+    $root = $scope ?: $opts['home'];
     $actions = wanderer_push_plan($desired, $mapping, $w, time(), $opts);
     $held = $actions && $actions[0]['op'] === 'hold';
-    if (!$held) $actions = wanderer_push_layout($actions, $desired, $mapping, $w, $opts['home'], $opts);
+    if (!$held) $actions = wanderer_push_layout($actions, $desired, $mapping, $w, $root, $opts);
     if ($scope) $actions = wanderer_scope_push_actions($actions, $comp, $w);
     $sigsHeld = $actions && $actions[0]['op'] === 'holdsigs' ? (int) $actions[0]['key'] : 0;
     // the systems' chain names (a system the push adds this run is named on the next, once it is on the map)
@@ -463,7 +464,7 @@ function wanderer_push_run(PDO $db, array $row, array $opts = []) {
             if ($m && empty($m['dismissed']) && !isset($opts['protect']['conn:' . $key])) continue;   // the push removes it
             $extra[$key] = [(int) $c['source'], (int) $c['target']];
         }
-        $names = wanderer_push_names($withoutSolo, $nameRows, $w, $opts['home'], $creating, $skip, $extra);
+        $names = wanderer_push_names($withoutSolo, $nameRows, $w, $root, $creating, $skip, $extra);
     }
     $counts = $held ? ['created' => 0, 'adopted' => 0, 'updated' => 0, 'removed' => 0, 'dismissed' => 0, 'moved' => 0, 'errors' => 0, 'pending' => 0, 'byKind' => [], 'fatal' => null]
         : wanderer_push_apply($db, $link, $row['baseUrl'], $row['mapSlug'], $token, $actions, $names['actions']);

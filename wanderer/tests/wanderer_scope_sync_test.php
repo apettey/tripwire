@@ -35,7 +35,7 @@ function cleanup(PDO $db, $mask) {
     foreach (['fork_wanderer_objects', 'fork_wanderer_pushed', 'fork_wanderer_history'] as $t) {
         try { $db->prepare("DELETE FROM $t WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?)")->execute([$mask]); } catch (Throwable $e) { /* table not there */ }
     }
-    foreach (['wormholes', 'signatures', 'systems', 'comments', 'fork_wanderer_maps'] as $t) {
+    foreach (['wormholes', 'signatures', 'systems', 'comments', 'fork_wanderer_maps', 'discord_settings'] as $t) {
         try { $db->prepare("DELETE FROM $t WHERE maskID = ?")->execute([$mask]); } catch (Throwable $e) { /* table not there */ }
     }
 }
@@ -244,9 +244,11 @@ try {
     $one2 = q($db, 'SELECT id, initialID, secondaryID FROM wormholes WHERE maskID = ? AND id <> ? ORDER BY id LIMIT 1', [$mask, $t23])[0];
     $db->prepare('DELETE FROM wormholes WHERE id = ?')->execute([$one2['id']]);
     $db->prepare('DELETE FROM signatures WHERE id IN (?, ?)')->execute([$one2['initialID'], $one2['secondaryID']]);
+    // (the mask's home is T3: it stays on the map, as on the whole chain)
+    $db->prepare('INSERT INTO discord_settings (maskID, settings, updatedAt) VALUES (?, ?, UTC_TIMESTAMP())')->execute([$mask, json_encode(['homeSystemID' => T3])]);
     for ($i = 0; $i < 4; $i++) wanderer_push_mask($db, linkRow($db, $mask), 'interval');
     check('hole closed: the connections and signatures the push sent for the part that left are gone', [$hasConn(ONE, T2), $hasConn(T2, T3), wsig($F, T3, 'REL-333'), wsig($F, T2, 'TWO-222')], [false, false, null, null]);
-    check('hole closed: its systems the push added removed once bare, the root stays', [$vis(T2), $vis(T3), $vis(ONE), wsys($F, ONE)['locked']], [false, false, true, true]);
+    check('hole closed: its systems the push added removed once bare, not the mask\'s home; the root stays', [$vis(T2), $vis(T3), $vis(ONE), wsys($F, ONE)['locked']], [false, true, true, true]);
     check('hole closed: Tripwire keeps its own hole T2 - T3', (int) q($db, 'SELECT COUNT(*) n FROM wormholes WHERE id = ?', [$t23])[0]['n'], 1);
 
     // ---- import: the part of the Wanderer map around J2 (J160941), not another chain there ----

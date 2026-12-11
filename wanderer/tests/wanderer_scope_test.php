@@ -119,6 +119,16 @@ check('left the chain, next run: removed, let go of', [opsOf($plan2, 'hole', 'c-
 $planW = wanderer_plan($whole, $mapping, $tw, ['now' => time()]);
 check('whole chain: the same mapping stays', [array_values(array_diff(opsOf($planW, 'hole', 'c-3'), ['update', 'rebase'])), array_values(array_diff(opsOf($planW, 'sig', 's-o3'), ['update', 'rebase']))], [[], []]);
 check('chain: Tripwire\'s hole ROOT - J2 taken over', opsOf($plan, 'hole', 'c-1'), ['adopt']);
+// an answer with no wormhole connection at all (Wanderer lists [] on its own errors): the chain can't be told, what the
+// sync created outside the root is let go of, never removed
+$noConns = $systems; $noConns['data']['connections'] = [];
+$mn = wanderer_model($noConns, $signatures, $structures, 'Map', ['home' => ROOT, 'scope' => ROOT]);
+check('no connection in the answer: unsure', [$mn['scopeUnsure'], $m['scopeUnsure']], [true, false]);
+$mapS = ['sig:s-g' => maprow('sig', 's-g', [6], 'created', ['sig' => 'REL-001'])];
+$twS = $tw; $twS['sigs'][6] = ['id' => 6, 'signatureID' => 'rel001', 'systemID' => J3, 'type' => 'relic', 'name' => null];
+check('no connection in the answer: what the sync created outside missing first', opsOf(wanderer_plan($mn, $mapS, $twS, ['scope' => ROOT, 'now' => time()]), 'sig', 's-g'), ['miss']);
+$mapS2 = array_map(function ($r) { $r['missing'] = 1; $r['missingSince'] = time() - 3600; return $r; }, $mapS);
+check('no connection in the answer: then let go of, not removed', opsOf(wanderer_plan($mn, $mapS2, $twS, ['scope' => ROOT, 'now' => time()]), 'sig', 's-g'), ['forget']);
 // the root gone from the map: there is no chain to tell what left it: everything let go of, nothing removed
 check('root off the map: missing first', opsOf(wanderer_plan($off, $mapping, $tw, ['scope' => 31000700, 'now' => time()]), 'hole', 'c-3'), ['miss']);
 $planOff = wanderer_plan($off, $mapping2, $tw, ['scope' => 31000700, 'now' => time()]);
@@ -199,6 +209,8 @@ check('left the chain: its system kept while the signature it adopted is there (
 $wBare = $wFull; unset($wBare['conns'][$key(O1, O2)]); $wBare['sigs'] = []; $wBare['sigsAt'] = []; $wBare['links'][O1] = 0;
 check('left the chain, bare: the system the push created missing first (then removed)',
     opsOf(wanderer_push_plan($sd, ['sys:' . O1 => prow('sys', (string) O1, '', 'created', ['x' => 0, 'y' => 300, 'r' => ROOT])], $wBare, time(), ['scope' => ROOT, 'outside' => $out]), 'sys', O1), ['miss']);
+check('left the chain, bare: the mask\'s home kept on the map (as on the whole chain)',
+    opsOf(wanderer_push_plan($sd, ['sys:' . O1 => prow('sys', (string) O1, '', 'created', ['x' => 0, 'y' => 300, 'r' => ROOT])], $wBare, time(), ['scope' => ROOT, 'outside' => $out, 'home' => O1]), 'sys', O1), []);
 $pW = wanderer_push_plan($desired, $pmap, $wFull, time());
 check('whole chain: the same rows stay', [array_values(array_diff(opsOf($pW, 'conn', $key(O1, O2)), ['update', 'rebase'])), array_values(array_diff(opsOf($pW, 'sig', O1 . ':ooo111'), ['update', 'rebase']))], [[], []]);
 $pmapGone = ['sig:' . O1 . ':old999' => prow('sig', O1 . ':old999', 'w-old', 'adopted')];
