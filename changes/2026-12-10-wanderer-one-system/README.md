@@ -83,7 +83,8 @@ No tip: mask admins see the new field when they add or change a link.
 - Upstream files touched: none (all Wanderer files are fork-owned). Fork files: `wanderer/scope.php` (new),
   `wanderer/model.php`, `wanderer/apply.php`, `wanderer/sync.php`, `wanderer/push_model.php`, `wanderer/push.php`, `wanderer/push_layout.php`,
   `wanderer/both.php`, `wanderer/wanderer.inc.php`, `public/wanderer.php`, `app/js/fork/wanderer-sync.js`,
-  `app/css/fork/wanderer-sync.css`, `docker/README.md`.
+  `app/css/fork/wanderer-sync.css`, `docker/README.md`, `docker/sql/wanderer.sql` (the `scopeSystemID` column),
+  `public/fork/feature-catalog.json` (the `one_system` use action).
 - Tests: `wanderer/tests/wanderer_scope_test.php` (new: the import model and plan, the push's desired objects, plan,
   layout, lock and unlock, scope changes letting go, the known-system check), `wanderer_scope_sync_test.php` (new: push
   runs adding, locking, re-adding after clean-up, a Wanderer user's unlock kept, back to the whole chain unlocking and

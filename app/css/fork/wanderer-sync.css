@@ -47,4 +47,3 @@ div.ui-dialog[aria-describedby='dialog-admin'] .window [data-window='wanderer'] 
 /* One system (.ws-one, #221): the system field shows */
 #dialog-admin .ws-form .ws-one-only { display: none; }
 #dialog-admin .ws-form.ws-one .ws-one-only { display: inline; }
-#dialog-admin .ws-form .ws-scope-system { width: 120px; }
