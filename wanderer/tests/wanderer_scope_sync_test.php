@@ -303,6 +303,14 @@ try {
     check('import then both: both ways ok', wanderer_both_mask($db, linkRow($db, $mask), 'requested')['ok'] ?? null, true);
     check('import then both: the system\'s links in Wanderer as they were', [count($linkedBefore) > 0, array_values(array_filter(array_map(function ($s) { return $s['solar_system_id'] === HOME && !$s['deleted'] && !empty($s['linked_system_id']) ? $s['eve_id'] . '>' . $s['linked_system_id'] : null; }, $F['signatures'])))],
         [true, $linkedBefore]);
+    // ... and then back to the whole chain, both ways: Wanderer's links stay, Tripwire's holes are taken over, none added
+    $holesAt = function () use ($db, $mask) { return (int) q($db, 'SELECT COUNT(*) n FROM wormholes w JOIN signatures a ON a.id = w.initialID JOIN signatures b ON b.id = w.secondaryID WHERE w.maskID = ? AND (a.systemID = ? OR b.systemID = ?)', [$mask, HOME, HOME])[0]['n']; };
+    $holesBefore = $holesAt();
+    $db->prepare('UPDATE fork_wanderer_maps SET scopeSystemID = 0 WHERE maskID = ?')->execute([$mask]);
+    wanderer_both_mask($db, linkRow($db, $mask), 'requested');
+    wanderer_both_mask($db, linkRow($db, $mask), 'interval');
+    check('one system both ways, back to the whole chain: Wanderer\'s links as they were', array_values(array_filter(array_map(function ($s) { return $s['solar_system_id'] === HOME && !$s['deleted'] && !empty($s['linked_system_id']) ? $s['eve_id'] . '>' . $s['linked_system_id'] : null; }, $F['signatures']))), $linkedBefore);
+    check('one system both ways, back to the whole chain: no second hole in the system', $holesAt(), $holesBefore);
 } finally {
     cleanup($db, $mask);
     wanderer_transport(null, true);

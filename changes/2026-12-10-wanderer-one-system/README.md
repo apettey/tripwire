@@ -70,6 +70,11 @@ No tip: mask admins see the new field when they add or change a link.
   Wanderer refuses to unlock is named in the answer
   ("Couldn't unlock ... on the Wanderer map: unlock it there") and in the audit; a record still there keeps it for the
   push to try again.
+- **Whole chain too:** the push no longer sends `linked_system_id: null` over Wanderer's link for a wormhole signature
+  whose far side Tripwire doesn't know (Unknown or only a class) while the map has that connection
+  (`wanderer_push_keep_links`): Tripwire not knowing takes nothing away from Wanderer. Needed after a link for one
+  system goes back to the whole chain both ways (its connection sides lead to "Unknown" in Tripwire); a pure
+  improvement otherwise, so not behind a setting.
 - **Test connection** reports whether the system is on the map and its signature count.
 - **Usage:** `forkUsage.track("wandererSync", "one_system")` when a save sets a link to a (new) system; added to the
   feature catalog's `use` actions for `wandererSync`.
@@ -88,7 +93,8 @@ No tip: mask admins see the new field when they add or change a link.
   connection, not on the map), the push added J120335 and the site, then locked it; the map's other 6 systems and 4
   connections were untouched, and Tripwire kept every signature.
 - On a map that held only the one system, now with none (a Wanderer user deleted it), the push adds that system again
-  (and locks it, as any re-add; held after the usual add attempts with nothing seen) instead of holding as a
+  (and locks it, as any re-add, unless Wanderer users had locked it: then the answer is a broken one and their lock
+  stays theirs; held after the usual add attempts with nothing seen) instead of holding as a
   whole-chain link does on an empty answer; nothing else is written or removed. A save that changes a push link's
   system takes the mask's lock, so a run going on can't lock the old one unseen; a save from a form shown before
   another admin changed the link's system is refused ("Someone changed this link meanwhile"): the form sends the
@@ -97,9 +103,7 @@ No tip: mask admins see the new field when they add or change a link.
   no systems" until the system is back on the map (as a whole-chain link on an empty map); a wormhole signature in Tripwire is always one side of a hole, so when Wanderer drops a synced
   wormhole signature of the system whose hole still leads to "Unknown" or a class, the import removes that hole (as for
   any lone wormhole signature, and as deleting it in Tripwire does), while one whose hole leads to a real system is
-  only let go of (its far side is in another system); a push link that gets an empty (broken) answer while the system
-  is on the map, locked by Wanderer users, takes that lock as its own and so unlocks it when the link stops syncing the
-  system (an empty answer can't tell that apart from the system being cleaned up, which needs the lock); a Wanderer user
+  only let go of (its far side is in another system); a Wanderer user
   who unlocks the push's lock and later locks the system again can have that lock taken off when the link stops syncing
   it (the push can't tell the two apart); switching a link for one system to import only (Wanderer -> Tripwire)
   takes the push's lock off as the push stops (an import never locks; a lock left behind would be nobody's), so a

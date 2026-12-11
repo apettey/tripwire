@@ -235,6 +235,22 @@ function wanderer_push_desired(array $sigs, array $holes, array $holeTypes, $now
 }
 
 /**
+ * A wormhole signature whose far side Tripwire doesn't know (Unknown, or only a class: e.g. a connection's side a link
+ * for one system brought in, wanderer/scope.php): Wanderer's link along a connection the map has is kept, never sent as
+ * null (Tripwire not knowing where it leads takes nothing away from Wanderer). $w: wanderer_push_index().
+ */
+function wanderer_push_keep_links(array $desired, array $w) {
+    foreach ($desired['sigs'] as $key => $s) {
+        $sys = (int) $s['systemID'];
+        $theirs = (int) ($w['sigs'][$key]['have']['linked_system_id'] ?? 0);
+        if (!$theirs || ($s['state']['group'] ?? null) !== 'Wormhole' || !array_key_exists('linked_system_id', $s['state']) || $s['state']['linked_system_id'] !== null) continue;
+        if (!isset($w['conns'][min($sys, $theirs) . ':' . max($sys, $theirs)])) continue;
+        $desired['sigs'][$key]['state']['linked_system_id'] = $theirs;
+    }
+    return $desired;
+}
+
+/**
  * The Wanderer map as the push needs it, from the snapshot ($systems: answer of /systems, $signatures: answer of
  * /signatures). Returns ['systems' => [id => ['marked' => bool (a Wanderer user marked it: locked, status, tag, name,
  * labels, description)]], 'conns' => ["low:high" => ['id', 'source', 'target', 'have' => its fields as Wanderer has them
@@ -378,10 +394,13 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
     if (!$w['systems'] && array_filter($mapping, function ($r) { return $r['seen'] && !$r['dismissed']; })) {
         // (a link for one system, on a map that may hold just that system: only that system is added again, nothing else
         // is written or removed; on a broken answer that is a harmless upsert of a system the map has)
-        // (locked, as any time the push adds it again below; after every attempt with no system seen, held as well)
+        // (locked, as any time the push adds it again below, but not one seen without the push's lock or its add: Wanderer
+        // users had locked it, so Wanderer's clean-up can't have removed it and the answer is a broken one; after every
+        // attempt with no system seen, held as well)
         $srow = $scope ? ($mapping['sys:' . $scope] ?? null) : null;
         if ($scope && !($srow && !$srow['seen'] && (int) $srow['attempts'] >= WANDERER_PUSH_ATTEMPTS)) {
-            return [['op' => 'create', 'kind' => 'sys', 'key' => (string) $scope, 'obj' => ['key' => (string) $scope, 'state' => []], 'row' => $srow, 'lock' => true]];
+            $theirs = $srow && $srow['seen'] && empty($srow['state']['locked']) && empty($srow['state']['added']);
+            return [['op' => 'create', 'kind' => 'sys', 'key' => (string) $scope, 'obj' => ['key' => (string) $scope, 'state' => []], 'row' => $srow] + ($theirs ? [] : ['lock' => true])];
         }
         return [['op' => 'hold', 'kind' => 'map', 'key' => 'empty']];
     }

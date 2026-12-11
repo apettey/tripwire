@@ -252,6 +252,9 @@ $dk = $desired; $dk['sigs'][HOLE . ':abc123']['state']['linked_system_id'] = nul
 check('push one system: Wanderer\'s link kept where Tripwire doesn\'t know the far side', wanderer_scope_push_desired($dk, HOLE, $wk)['sigs'][HOLE . ':abc123']['state']['linked_system_id'], J2);
 $wn = $wk; $wn['conns'] = [];
 check('push one system: ... not without its connection', wanderer_scope_push_desired($dk, HOLE, $wn)['sigs'][HOLE . ':abc123']['state']['linked_system_id'], null);
+check('whole chain: Wanderer\'s link kept where Tripwire doesn\'t know the far side', wanderer_push_keep_links($dk, $wk)['sigs'][HOLE . ':abc123']['state']['linked_system_id'], J2);
+$dz = $dk; $dz['sigs'][HOLE . ':abc123']['state']['linked_system_id'] = J3;
+check('whole chain: a far side Tripwire knows wins', wanderer_push_keep_links($dz, $wk)['sigs'][HOLE . ':abc123']['state']['linked_system_id'], J3);
 check('push one system: a link along a connection the map has stays', wanderer_scope_push_desired($desired, HOLE, $wc)['sigs'][HOLE . ':abc123']['state']['linked_system_id'], J2);
 check('push one system: the hole side keeps its type and chain name', [$sd['sigs'][HOLE . ':abc123']['state']['type'], $sd['sigs'][HOLE . ':abc123']['state']['temporary_name']], ['N062', 'A']);
 check('push one system: stats', $sd['stats'], ['holes' => 0, 'signatures' => 3, 'skipped' => 0, 'solo' => 0]);
@@ -368,7 +371,9 @@ $ep = wanderer_push_plan($sd2, $seenMap, $emptyW, time(), ['scope' => HOLE, 'kee
 check('empty map, one system: only the system added again, locked', [ops($ep), $ep[0]['lock'] ?? false], [['create sys ' . HOLE], true]);
 check('empty map, whole chain: held', ops(wanderer_push_plan($desired, $seenMap, $emptyW, time())), ['hold map empty']);
 $theirs = ['sys:' . HOLE => prow('sys', (string) HOLE, '', 'adopted', [])] + $seenMap;
-check('empty map, a system Wanderer users had: added again and locked (as any re-add)', wanderer_push_plan($sd2, $theirs, $emptyW, time(), ['scope' => HOLE, 'keepSolo' => true])[0]['lock'] ?? false, true);
+check('empty map, a system Wanderer users had locked (no lock of the push\'s in its record): added again, not locked', wanderer_push_plan($sd2, $theirs, $emptyW, time(), ['scope' => HOLE, 'keepSolo' => true])[0]['lock'] ?? false, false);
+$theirsLocked = $theirs; $theirsLocked['sys:' . HOLE]['state'] = ['locked' => true];
+check('empty map, one the push locked when it took it over: added again and locked', wanderer_push_plan($sd2, $theirsLocked, $emptyW, time(), ['scope' => HOLE, 'keepSolo' => true])[0]['lock'] ?? false, true);
 $tried = $seenMap; $tried['sys:' . HOLE]['seen'] = false; $tried['sys:' . HOLE]['attempts'] = WANDERER_PUSH_ATTEMPTS;
 check('empty map, added every time and never seen: held', ops(wanderer_push_plan($sd2, $tried, $emptyW, time(), ['scope' => HOLE, 'keepSolo' => true])), ['hold map empty']);
 

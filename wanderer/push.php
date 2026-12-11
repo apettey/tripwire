@@ -425,6 +425,8 @@ function wanderer_push_run(PDO $db, array $row, array $opts = []) {
         $opts['scope'] = $scope;
         $opts['keepSolo'] = true;
     }
+    // (a wormhole signature whose far side Tripwire doesn't know keeps Wanderer's link, as after a link for one system)
+    else $desired = wanderer_push_keep_links($desired, $w);
     if (!empty($opts['both'])) $opts['gone'] = wanderer_both_gone($db, $link, $desired, $sigs, $w);
     if (!empty($opts['both'])) $opts['protect'] = wanderer_both_protect($db, $row, $desired, $mapping, $w);
     // (what goes out: signatures in a system with no connection don't, wanderer_push_drop_solo)

@@ -119,7 +119,7 @@ function wanderer_both_seen(PDO $db, array $row, array $snap) {
     // (not a signature in a system with no connection: the push doesn't keep those, wanderer_push_drop_solo; a link for
     // one system: only that system's, wanderer/scope.php)
     $scope = wanderer_scope($row);
-    $desired = $scope ? wanderer_scope_push_desired($desired, $scope, $w) : wanderer_push_drop_solo($desired, $mapping, $w)[0];
+    $desired = $scope ? wanderer_scope_push_desired($desired, $scope, $w) : wanderer_push_drop_solo(wanderer_push_keep_links($desired, $w), $mapping, $w)[0];
     foreach (['conns' => 'conn', 'sigs' => 'sig'] as $list => $kind) {
         foreach ($desired[$list] as $key => $obj) {
             if (isset($mapping[$kind . ':' . $key]) || !isset($w[$list][$key])) continue;
