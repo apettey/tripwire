@@ -73,7 +73,9 @@ const wandererSync = {
 			const want = t.toUpperCase();
 			for (const k in (systems || {})) { if (String(systems[k].name).toUpperCase() === want) { id = Number(k); break; } }
 		}
-		if (!id || !(systems || {})[id] || id < 30000000 || id >= 33000000) { return { id: 0, error: "Unknown system \"" + t + "\"" }; }
+		if (!id || !(systems || {})[id] || id < 30000000) { return { id: 0, error: "Unknown system \"" + t + "\"" }; }
+		// (Abyssal and other systems Wanderer can't map)
+		if (id >= 33000000) { return { id: 0, error: "Wanderer can't map " + t + ": pick a k-space, wormhole or Pochven system" }; }
 		return { id: Number(id), error: "" };
 	},
 

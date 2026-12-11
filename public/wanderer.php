@@ -170,7 +170,7 @@ try {
 			if (!is_int($given) && !(is_string($given) && ctype_digit($given))) wanderer_fail(400, 'Pick the system to sync, or the whole chain');
 			$scope = (int) $given;
 		}
-		if ($scope !== 0 && !wanderer_scope_known($scope)) wanderer_fail(400, 'Pick the system to sync, or the whole chain');
+		if ($scope !== 0 && !wanderer_scope_known($scope)) wanderer_fail(400, 'Pick a k-space, wormhole or Pochven system to sync, or the whole chain');
 		if ($newToken === '') {
 			// keep the saved token, but only for the map it was saved for (a token is never sent to another server)
 			if (!$row || !$sameMap) wanderer_fail(400, 'Paste the map\'s API token (Wanderer: map settings > Public API)');

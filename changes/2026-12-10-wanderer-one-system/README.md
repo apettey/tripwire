@@ -18,7 +18,8 @@ Mask Admin > Wanderer, changing a link on the dev stack. Before: address, map, t
 new "Sync" row (The whole chain / One system only, with the system autocomplete), and "Test connection" saying whether
 the system is on the map and with how many signatures.
 
-Any solar system Tripwire knows can be picked (usually a wormhole system; a chain's k-space or Thera works the same).
+Any solar system Wanderer can map can be picked: wormhole, k-space or Pochven (usually a wormhole system; a chain's
+k-space or Thera works the same). Abyssal systems are refused.
 
 ## Settings
 

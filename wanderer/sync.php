@@ -55,11 +55,7 @@ function wanderer_test($base, $slug, $token, $scope = 0) {
     $one = null;
     if ($scope) {
         $sm = wanderer_model($snap['systems'], $snap['signatures'], null, '', ['scope' => $scope]);
-        $onMap = false;
-        foreach (wanderer_data($snap['systems'])['systems'] ?? [] as $s) {
-            if (is_array($s) && (int) ($s['solar_system_id'] ?? 0) === (int) $scope && ($s['visible'] ?? true) !== false) $onMap = true;
-        }
-        $one = ['systemID' => (int) $scope, 'onMap' => $onMap, 'signatures' => count($sm['whsigs']) + count($sm['sigs'])];
+        $one = ['systemID' => (int) $scope, 'onMap' => !empty($sm['scopeOnMap']), 'signatures' => count($sm['whsigs']) + count($sm['sigs'])];
     }
     return ['ok' => true, 'scope' => $one, 'mapName' => $name ?? $slug, 'systems' => $model['stats']['systems'], 'connections' => $model['stats']['connections'],
         'signatures' => count($model['whsigs']) + count($model['sigs']) + 2 * count($model['holes']), 'structures' => count($model['structures']),
