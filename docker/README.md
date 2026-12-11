@@ -1192,8 +1192,8 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
       removals do (`WANDERER_HOLD_*`), shown in the link's status, but it releases only by time, like the push's
       signature hold: Mask Admin's "Remove them now" doesn't apply to it. Signatures Tripwire can't read are hidden
       with the system (Wanderer keeps them, and shows them again if the system comes back). Only on an answer with wormhole connections. A connection a Wanderer user deleted cuts the chain for the push too
-      (not one Wanderer refused, one at end of life in Tripwire, which Wanderer removes on its own, nor one drawn
-      again).
+      (not one Wanderer refused, one at end of life in Tripwire or whose Tripwire hole is 20 h old or more, which
+      Wanderer's own clean-up removes, nor one drawn again).
     - Import: its holes, sites and notes are removed from Tripwire as ones gone from Wanderer (two snapshots, holds;
       approvable in Mask Admin as usual).
       Structures are let go of, not marked gone: they are still there.

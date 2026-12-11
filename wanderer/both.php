@@ -120,7 +120,7 @@ function wanderer_both_seen(PDO $db, array $row, array $snap) {
     // the chain around one system: only that chain's, wanderer/scope.php)
     $scope = wanderer_scope($row);
     $desired = wanderer_push_keep_links($desired, $w);
-    if ($scope) $desired = wanderer_scope_push_desired($desired, wanderer_scope_tw_component($sigs, $holes, $scope, wanderer_scope_cut($mapping, $w)), $scope, $w);
+    if ($scope) $desired = wanderer_scope_push_desired($desired, wanderer_scope_tw_component($sigs, $holes, $scope, wanderer_scope_cut($mapping, $w, $sigs, $holes)), $scope, $w);
     $desired = wanderer_push_drop_solo($desired, $mapping, $w, $scope ? ['scope' => $scope] : [])[0];
     foreach (['conns' => 'conn', 'sigs' => 'sig'] as $list => $kind) {
         foreach ($desired[$list] as $key => $obj) {

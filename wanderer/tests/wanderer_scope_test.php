@@ -307,6 +307,12 @@ check('cut: a dismissed connection record', wanderer_scope_cut(['conn:a' => ['ki
 check('cut: not a connection Wanderer refused (dismissed after its attempts, never seen)', wanderer_scope_cut(['conn:a' => ['kind' => 'conn', 'key' => $key(J2, J3), 'dismissed' => true, 'seen' => false]]), []);
 check('cut: not one at end of life in Tripwire (Wanderer removes those on its own)', wanderer_scope_cut(['conn:a' => ['kind' => 'conn', 'key' => $key(J2, J3), 'dismissed' => true, 'seen' => true, 'state' => ['time_status' => 1]],
     'conn:b' => ['kind' => 'conn', 'key' => $key(ROOT, J2), 'dismissed' => true, 'seen' => true, 'state' => ['time_status' => 0]]]), [$key(ROOT, J2) => true]);
+$cutRow = ['conn:a' => ['kind' => 'conn', 'key' => $key(J2, J3), 'dismissed' => true, 'seen' => true, 'state' => ['time_status' => 0]]];
+$cutSigs = [1 => ['id' => 1, 'systemID' => J2, 'lifeTime' => date('Y-m-d H:i:s', time() - 3600)], 2 => ['id' => 2, 'systemID' => J3, 'lifeTime' => date('Y-m-d H:i:s', time() - 3600)]];
+$cutOld = [1 => ['id' => 1, 'systemID' => J2, 'lifeTime' => date('Y-m-d H:i:s', time() - WANDERER_SCOPE_CUT_AGE - 60)], 2 => ['id' => 2, 'systemID' => J3, 'lifeTime' => date('Y-m-d H:i:s', time() - WANDERER_SCOPE_CUT_AGE - 60)]];
+$cutHoles = [5 => ['id' => 5, 'initialID' => 1, 'secondaryID' => 2]];
+check('cut: a young hole\'s connection is a cut; not an old one\'s (Wanderer\'s own clean-up removes those after about a day)',
+    [wanderer_scope_cut($cutRow, [], $cutSigs, $cutHoles), wanderer_scope_cut($cutRow, [], $cutOld, $cutHoles)], [[$key(J2, J3) => true], []]);
 check('cut: not once a Wanderer user drew it again', wanderer_scope_cut(['conn:a' => ['kind' => 'conn', 'key' => $key(J2, J3), 'dismissed' => true, 'seen' => true]], ['conns' => [$key(J2, J3) => ['id' => 'c-2']]]), []);
 check('cut: Tripwire\'s chain stops there', array_keys(wanderer_scope_tw_component($twSigs, $twHoles, ROOT, [$key(J2, J3) => true])), [ROOT, J2]);
 $pdis = ['conn:' . $key(O1, O2) => array_merge(prow('conn', $key(O1, O2), 'c-3'), ['dismissed' => true])];

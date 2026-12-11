@@ -246,7 +246,7 @@ try {
     check('test: the chain around the root on the map', $t['scope'], ['systemID' => ONE, 'onMap' => true, 'systems' => 3, 'connections' => 2, 'signatures' => 5]);
 
     // ---- the hole ONE - T2 closes in Tripwire: T2 - T3 leaves the chain. Connected to the mask's home: not pruned, let
-    // go of; then (no home) pruned: removed from the map with what is in it (#226) ----
+    // go of (a cut with nothing guarded: the push scenarios below, #226) ----
     $one2 = q($db, 'SELECT id, initialID, secondaryID FROM wormholes WHERE maskID = ? AND id <> ? ORDER BY id LIMIT 1', [$mask, $t23])[0];
     $db->prepare('DELETE FROM wormholes WHERE id = ?')->execute([$one2['id']]);
     $db->prepare('DELETE FROM signatures WHERE id IN (?, ?)')->execute([$one2['initialID'], $one2['secondaryID']]);
@@ -259,6 +259,21 @@ try {
     check('hole closed: the push\'s records of that part let go of, but the mask\'s home and the chain names', array_values(array_filter(pushed($db, $mask), function ($p) { return strpos($p, (string) T2) !== false || strpos($p, (string) T3) !== false; })),
         ['sys ' . T3, 'tname ' . T2, 'tname ' . T3]);
     check('hole closed: Tripwire keeps its own hole T2 - T3 (a push doesn\'t write Tripwire)', (int) q($db, 'SELECT COUNT(*) n FROM wormholes WHERE id = ?', [$t23])[0]['n'], 1);
+
+    // ---- push: the hole T2 - T3 closes in Tripwire: T3 pruned off the map with its site; the root's chain stays ----
+    cleanup($db, $mask);
+    $F = fixture();
+    $hole($sig('one111', ONE, 'wormhole', 'A'), $sig('two111', T2), 'N062', 'initial');
+    $p23 = $hole($p23a = $sig('two222', T2, 'wormhole', 'AA'), $p23b = $sig('thr111', T3), 'H296', 'initial');
+    $sig('rel333', T3, 'relic', 'Relic in T3');
+    $db->prepare('INSERT INTO fork_wanderer_maps (maskID, baseUrl, mapSlug, direction, scopeSystemID, token, tokenHint, intervalMin, enabled, live, updatedAt) VALUES (?, ?, ?, "push", ?, ?, ?, 2, 1, 0, UTC_TIMESTAMP())')
+        ->execute([$mask, 'https://wanderer.test', 'otherworld-chain', ONE, wanderer_seal($F['token']), '1234']);
+    for ($i = 0; $i < 2; $i++) wanderer_push_mask($db, linkRow($db, $mask), 'interval');
+    check('push, chain sent (for a cut in Tripwire)', [$vis(T3), wsig($F, T3, 'REL-333') !== null], [true, true]);
+    $db->prepare('DELETE FROM wormholes WHERE id = ?')->execute([$p23]);
+    $db->prepare('DELETE FROM signatures WHERE id IN (?, ?)')->execute([$p23a, $p23b]);
+    for ($i = 0; $i < 3; $i++) wanderer_push_mask($db, linkRow($db, $mask), 'interval');
+    check('push, cut in Tripwire: T3 pruned off the map with its site; T2 and the root stay', [$vis(T3), wsig($F, T3, 'REL-333'), $hasConn(T2, T3), $vis(T2), $vis(ONE), $hasConn(ONE, T2)], [false, null, false, true, true, true]);
 
     // ---- push: a Wanderer user deletes the connection T2 - T3: T3 pruned off the map (Tripwire keeps its hole) ----
     cleanup($db, $mask);

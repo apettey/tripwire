@@ -89,20 +89,35 @@ function wanderer_scope_tw_component(array $sigs, array $holes, $root, array $cu
     return wanderer_scope_component($edges, $root);
 }
 
+const WANDERER_SCOPE_CUT_AGE = 72000;   // 20 h: a hole older than this may be gone from Wanderer by its own clean-up
+
 /**
  * The connections a Wanderer user deleted that Tripwire still has (the push's dismissed connection records of $mapping,
  * wanderer_push_mapping): a cut for the chain around one system's push (#226), so what is past it is pruned on the
  * Wanderer map, also when the link doesn't import (Tripwire keeps its hole then). Only one the map had ('seen': not a
- * write Wanderer refused, dismissed after its attempts), not one at end of life in Tripwire (Wanderer's own clean-up
- * removes those), and not one the map has again ($w:
+ * write Wanderer refused, dismissed after its attempts), not one at end of life in Tripwire, nor one whose Tripwire hole
+ * is WANDERER_SCOPE_CUT_AGE old or more ($sigs / $holes: wanderer_push_tw_rows; Wanderer's own clean-up removes such
+ * connections, at end of life and after about a day, with no user's cut), and not one the map has again ($w:
  * wanderer_push_index; a Wanderer user drew it again): the chain goes on through it.
  */
-function wanderer_scope_cut(array $mapping, array $w = []) {
+function wanderer_scope_cut(array $mapping, array $w = [], array $sigs = [], array $holes = [], $now = null) {
+    $now = $now ?? time();
+    $born = [];   // "a:b" => when Tripwire's newest hole between those systems was made
+    foreach ($holes as $h) {
+        $sa = $sigs[(int) $h['initialID']] ?? [];
+        $sb = $sigs[(int) $h['secondaryID']] ?? [];
+        $a = (int) ($sa['systemID'] ?? 0);
+        $b = (int) ($sb['systemID'] ?? 0);
+        $t = max(!empty($sa['lifeTime']) ? (int) strtotime((string) $sa['lifeTime']) : 0, !empty($sb['lifeTime']) ? (int) strtotime((string) $sb['lifeTime']) : 0);   // (as wanderer_push_time_status reads lifeLeft)
+        $k = min($a, $b) . ':' . max($a, $b);
+        $born[$k] = max($born[$k] ?? 0, $t);
+    }
     $out = [];
     foreach ($mapping as $m) {
         if ($m['kind'] !== 'conn' || empty($m['dismissed']) || empty($m['seen']) || isset($w['conns'][(string) $m['key']])) continue;
         // (not one Tripwire has at end of life: Wanderer removes those on its own, which is no user's cut)
         if (isset($m['state']['time_status']) && !wanderer_push_stable_band($m['state']['time_status'])) continue;
+        if (isset($born[(string) $m['key']]) && $born[(string) $m['key']] <= $now - WANDERER_SCOPE_CUT_AGE) continue;
         $out[(string) $m['key']] = true;
     }
     return $out;

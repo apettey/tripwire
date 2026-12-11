@@ -38,10 +38,11 @@ deletes the connection 31000300 - 31000301, and the push runs again.
   - Signatures Tripwire can't read count for the hold; they are hidden with the system (Wanderer keeps them, and
     shows them again if the system comes back), as the push can't name them to remove them.
   - A connection a Wanderer user deleted (a dismissed record the map had shown; not a write Wanderer refused, nor one
-    drawn again, nor one at end of life in Tripwire, which Wanderer removes on its own) cuts the chain for the push too
+    drawn again, nor one at end of life in Tripwire or whose Tripwire hole is 20 h old or more, which Wanderer's own clean-up
+    removes) cuts the chain for the push too
     (`wanderer_scope_cut`, `wanderer/scope.php`), so a push-only link prunes on the map while Tripwire keeps its hole.
 - **Import** (`wanderer/model.php`, `wanderer/scope.php`):
-  - What lies outside the chain in a pruned system (`$model['pruned']`) is removed from Tripwire as one gone from
+  - What lies outside the chain in a pruned system (`wanderer_scope_pruned`, called by `wanderer_plan`) is removed from Tripwire as one gone from
     Wanderer, whoever added it, with the usual two snapshots and holds.
   - This also covers the sites of a system left with no connection at all.
   - A part of the map off the chain (systems tied by any connection, gates too, `$model['links']`) is pruned only if
@@ -49,7 +50,6 @@ deletes the connection 31000300 - 31000301, and the push runs again.
     has no gate tie to the chain, and the link synced every system in it (`wanderer_scope_pruned`); otherwise it is
     only let go of.
   - Structures are let go of, never marked gone: they still exist.
-  - A connection a Wanderer user deleted and then drew again no longer cuts the chain.
 - **Both ways:** pruned on both sides (it used to stay on both). The push removes a system only once Tripwire has
   nothing of it left, so the import removes Tripwire's copies first.
 - **Unchanged:**

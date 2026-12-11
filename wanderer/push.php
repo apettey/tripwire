@@ -54,7 +54,7 @@ function wanderer_push_fingerprint(PDO $db, $maskID) {
 /** The mask's chain as wanderer_push_desired() takes it */
 function wanderer_push_tw_rows(PDO $db, $maskID) {
     $sigs = [];
-    $stmt = $db->prepare('SELECT id, signatureID, systemID, type, name, lifeLeft FROM signatures WHERE maskID = ?');
+    $stmt = $db->prepare('SELECT id, signatureID, systemID, type, name, lifeLeft, lifeTime FROM signatures WHERE maskID = ?');
     $stmt->execute([(string) $maskID]);
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) $sigs[(int) $r['id']] = $r;
     $holes = [];
@@ -428,7 +428,7 @@ function wanderer_push_run(PDO $db, array $row, array $opts = []) {
     $desired = wanderer_push_keep_links($desired, $w);
     // the chain around one system (wanderer/scope.php): what Tripwire's holes connect to it, the root with no connection too
     $scope = wanderer_scope($row);
-    $comp = $scope ? wanderer_scope_tw_component($sigs, $holes, $scope, wanderer_scope_cut($mapping, $w)) : [];
+    $comp = $scope ? wanderer_scope_tw_component($sigs, $holes, $scope, wanderer_scope_cut($mapping, $w, $sigs, $holes)) : [];
     if ($scope) {
         $full = $desired;
         $desired = wanderer_scope_push_desired($desired, $comp, $scope, $w);
