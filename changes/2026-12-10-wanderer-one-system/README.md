@@ -38,7 +38,8 @@ No tip: mask admins see the new field when they add or change a link.
   own temporary name), so a Tripwire hole with that signature ID is adopted with its far side as it is (also one between
   the same two systems whose side here has no ID yet: the ID is filled in), and nothing is created in another system. The system's signatures count even when it has no connection (no solo rule for it). When
   the system leaves the Wanderer map (Wanderer's clean-up of an unlocked system with no connection, e.g. on an import
-  link, which doesn't lock it), its signatures are let go of (missing first), never removed from Tripwire.
+  link, which doesn't lock it), its signatures, structures and note are let go of (missing first), never removed from
+  Tripwire.
 - **Push** (`wanderer_push_plan` with `scope`, `wanderer/push.php`): the system's signatures only, the system needed with
   no connection (and added again when it goes), laid out by the #214 layout clear of the map, and locked in the same run
   with `PUT /systems/<id> {locked: true}` (Wanderer removes unlocked systems with no connection after about 15 minutes;

@@ -149,6 +149,12 @@ $sigOps = function (array $plan) { return array_values(array_filter(ops($plan), 
 check('system gone: its signatures missing first', $sigOps(wanderer_plan($mGone, $sMap, $tw, ['scope' => HOLE, 'now' => time()])), ['miss sig s-e', 'miss whsig s-a']);
 $sMap2 = array_map(function ($r) { $r['missing'] = 1; return $r; }, $sMap);
 check('system gone: then let go of, not removed', $sigOps(wanderer_plan($mGone, $sMap2, $tw, ['scope' => HOLE, 'now' => time()])), ['forget sig s-e', 'forget whsig s-a']);
+// its structures and note as well (Wanderer lists none for a hidden system): never marked removed
+$twSt = $tw; $twSt['structures'][1] = ['id' => 1, 'systemID' => HOLE, 'typeID' => 35832, 'name' => 'Our Astrahus', 'gone' => false];
+$oMap = ['structure:st-1' => maprow('structure', 'st-1', [1], 'adopted', $m['structures']['st-1']['state'], 1), 'note:' . HOLE => maprow('note', (string) HOLE, [1], 'created', $m['notes'][(string) HOLE]['state'], 1)];
+$mGoneAll = wanderer_model($sysGone, $signatures, ['data' => []], 'Map', ['scope' => HOLE]);   // (Wanderer lists no structure of a hidden system)
+check('system gone: its structures and note let go of, not removed', array_values(array_filter(ops(wanderer_plan($mGoneAll, $oMap, $twSt, ['scope' => HOLE, 'now' => time()])), function ($o) { return strpos($o, 'structure') !== false || strpos($o, 'note') !== false; })),
+    ['forget structure st-1', 'forget note ' . HOLE]);
 
 // Tripwire's hole HOLE - J2 with no ID yet on HOLE's side (just jumped): taken, the ID filled in, no second hole
 $twBlank = $tw; $twBlank['sigs'][1]['signatureID'] = null;

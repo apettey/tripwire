@@ -1197,8 +1197,8 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   system the push added for the old scope is unlocked (while the push's lock is on) and let go of with its signatures,
   so Wanderer's clean-up takes it as usual (the save itself unlocks it, also on a paused link, as do Disconnect and a save
   starting the link afresh; one Wanderer refuses is named in the answer and the audit); going back to the whole chain
-  adopts what matches again. The import lets go of (never removes) the system's signatures when the system leaves the
-  map. "Test connection"
+  adopts what matches again. The import lets go of (never removes) the system's signatures, structures and note when
+  the system leaves the map. "Test connection"
   says whether the system is on the map and with how many signatures.
 - **Several maps.** A mask links up to 5 maps (`WANDERER_MAX_LINKS`; the same map once), each in its own direction, with
   "Add a map..." in Mask Admin > Wanderer; each has its own status, Sync now, Change... and Disconnect.... Each link

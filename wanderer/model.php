@@ -986,8 +986,9 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
             continue;
         }
         // ... and its system gone from the map (Wanderer's clean-up of an unlocked system with no connection, or a
-        // Wanderer user): its signatures are let go of (missing first), never removed, as the solo rule below does
-        if (!empty($opts['scope']) && isset($model['scopeOnMap']) && !$model['scopeOnMap'] && ($row['kind'] === 'sig' || $row['kind'] === 'whsig')) {
+        // Wanderer user): its signatures, structures and note are let go of (missing first), never removed, as the solo
+        // rule below does (Wanderer lists none of them for a system it has hidden)
+        if (!empty($opts['scope']) && isset($model['scopeOnMap']) && !$model['scopeOnMap'] && in_array($row['kind'], ['sig', 'whsig', 'structure', 'note'], true)) {
             $actions[] = ['op' => (int) ($row['missing'] ?? 0) < 1 ? 'miss' : 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row];
             continue;
         }
