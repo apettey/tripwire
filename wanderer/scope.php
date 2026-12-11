@@ -14,12 +14,12 @@
 //           systems with no connection after about 15 minutes), when it adds it and one already on the map that
 //           Wanderer users haven't locked; it adds it again when it is gone, and unlocks it when the link stops syncing
 //           it (wanderer_push_unlock_systems).
-// The chain changes: what leaves it (a hole closed, so the systems beyond it aren't connected to the root any more) is
-// treated as the whole chain treats what it no longer syncs: what the sync created for it is removed (the import after the
-// same two snapshots, with the same holds; the push at once, as for a Tripwire delete), what it adopted (a pilot's or a
-// Wanderer user's) is let go of and stays as it is; a dismissed record is kept
-// ('outside': wanderer_plan, wanderer_push_plan). Both ways, what the sync created is let go of too: removing it on one
-// side would make the other half remove the other side's copy as one gone from there. A save that changes the root (or
+// The chain changes: what leaves it (a connection cut, in Tripwire or in Wanderer, so the systems beyond it aren't
+// connected to the root any more) is pruned (#226): removed, whoever added it, with the same holds as the whole chain's
+// removals; the import as one gone from Wanderer ('pruned': wanderer_plan), the push with its systems, once nothing on
+// the map connects them to anything else (wanderer_push_plan). Both ways on both sides. Never the root, the mask's home or
+// a system Wanderer users locked (nor what is in it, nor what is connected to it): that is let go of; a dismissed
+// record is kept; with no wormhole connection at all in Wanderer's answer, everything is kept. A save that changes the root (or
 // goes from or to the whole chain) lets go of everything the link synced (wanderer_push_scope_left): never removed on
 // either side (dismissed records are kept), the next run takes over again what is in the new chain.
 
@@ -74,44 +74,74 @@ function wanderer_scope_component(array $edges, $root) {
 
 /**
  * Tripwire's chain around $root: the systems connected to it by Tripwire's holes ($sigs, $holes: wanderer_push_tw_rows),
- * not a hole of type GATE (a gate a pilot drew), nor one with a side whose system isn't known.
+ * not a hole of type GATE (a gate a pilot drew), nor one with a side whose system isn't known, nor one between two
+ * systems in $cut (["a:b" => true], lower id first: connections a Wanderer user deleted, wanderer_scope_cut).
  */
-function wanderer_scope_tw_component(array $sigs, array $holes, $root) {
+function wanderer_scope_tw_component(array $sigs, array $holes, $root, array $cut = []) {
     $edges = [];
     foreach ($holes as $h) {
         if (strtoupper(trim((string) ($h['type'] ?? ''))) === 'GATE') continue;
         $a = (int) ($sigs[(int) $h['initialID']]['systemID'] ?? 0);
         $b = (int) ($sigs[(int) $h['secondaryID']]['systemID'] ?? 0);
+        if (isset($cut[min($a, $b) . ':' . max($a, $b)])) continue;
         if (wanderer_push_real_system($a) && wanderer_push_real_system($b) && $a !== $b) $edges[] = [$a, $b];
     }
     return wanderer_scope_component($edges, $root);
 }
 
 /**
+ * The connections a Wanderer user deleted that Tripwire still has (the push's dismissed connection records of $mapping,
+ * wanderer_push_mapping): a cut for the chain around one system's push (#226), so what is past it is pruned on the
+ * Wanderer map, also when the link doesn't import (Tripwire keeps its hole then).
+ */
+function wanderer_scope_cut(array $mapping) {
+    $out = [];
+    foreach ($mapping as $m) if ($m['kind'] === 'conn' && !empty($m['dismissed'])) $out[(string) $m['key']] = true;
+    return $out;
+}
+
+/**
  * The import's objects of the chain around $scope, from wanderer_model()'s whole-chain ones (built with $opts['scope'],
  * so the root's signatures are not left out as solo; its holes are Wanderer's wormhole connections). Adds 'outside'
  * (["kind:key" => true]: the objects of the map left out, not in the chain; wanderer_plan), 'component' (the chain's
- * system ids), 'scopeOnMap' (whether the root is on the map; $onMap: wanderer_model's systems on the map) and
- * 'scopeUnsure' (the answer has no wormhole connection at all: what is outside is kept as it is).
+ * system ids), 'scopeOnMap' (whether the root is on the map; $onMap: wanderer_model's systems on the map),
+ * 'scopeUnsure' (the answer has no wormhole connection at all: what is outside is kept as it is) and 'pruned' (the
+ * outside keys of what a cut took off the chain, removed by wanderer_plan whatever its origin, #226: all but those in
+ * the mask's home, $maskHome, or in a system Wanderer users locked; signatures in a system left with no connection
+ * count too).
  */
-function wanderer_scope_model(array $model, $scope, array $onMap) {
+function wanderer_scope_model(array $model, $scope, array $onMap, $maskHome = 0) {
     $scope = (int) $scope;
     $comp = isset($onMap[$scope]) ? wanderer_scope_component(array_map(function ($h) { return [(int) $h['a'], (int) $h['b']]; }, array_values($model['holes'])), $scope) : [];
     $out = $model;
     $out['outside'] = [];
     $kinds = ['holes' => 'hole', 'whsigs' => 'whsig', 'sigs' => 'sig', 'notes' => 'note', 'structures' => 'structure'];
+    $out['pruned'] = [];
+    // (a system whose objects are never removed when it is off the chain: the mask's home, one Wanderer users locked)
+    $guarded = function ($id) use ($onMap, $maskHome) { return ($maskHome && (int) $id === (int) $maskHome) || !empty($onMap[(int) $id]['locked']); };
+    $mark = function ($mk, array $systems) use (&$out, $guarded) {
+        $out['outside'][$mk] = true;
+        foreach ($systems as $id) if ($guarded($id)) return;
+        $out['pruned'][$mk] = true;
+    };
     foreach ($kinds as $list => $kind) {
         foreach ($model[$list] as $key => $o) {
             $in = $kind === 'hole' ? isset($comp[(int) $o['a']]) && isset($comp[(int) $o['b']]) : isset($comp[(int) ($o['systemID'] ?? 0)]);
             if ($in) continue;
             unset($out[$list][$key]);
-            $out['outside'][$kind . ':' . $key] = true;
+            $mark($kind . ':' . $key, $kind === 'hole' ? [(int) $o['a'], (int) $o['b']] : [(int) ($o['systemID'] ?? 0)]);
         }
     }
     foreach ($model['dropped'] ?? [] as $key => $d) {
         if (isset($comp[(int) ($d['obj']['systemID'] ?? 0)])) continue;
         unset($out['dropped'][$key]);
-        $out['outside']['whsig:' . $key] = true;
+        $mark('whsig:' . $key, [(int) ($d['obj']['systemID'] ?? 0)]);
+    }
+    // signatures in a system left with no connection (solo): pruned with it (on the whole chain only let go of)
+    if ($comp) foreach ($model['soloSys'] ?? [] as $key => $id) {
+        if (isset($comp[(int) $id])) continue;
+        $mark('sig:' . $key, [(int) $id]);
+        $mark('whsig:' . $key, [(int) $id]);
     }
     $out['component'] = array_keys($comp);
     $out['scopeOnMap'] = isset($onMap[$scope]);

@@ -106,7 +106,7 @@ function wanderer_sync_mask(PDO $db, array $row, $reason = 'interval', ?array $p
         $name = $row['mapName'];
         if ($name === '') $name = wanderer_fetch_name($row['baseUrl'], $row['mapSlug'], $token) ?? $row['mapSlug'];
         // (the chain around one system, wanderer/scope.php: its chain names counted from that system)
-        $model = wanderer_model($snap['systems'], $snap['signatures'], $snap['structures'], $name, ['home' => wanderer_scope($row) ?: wanderer_push_home($db, $mask), 'scope' => wanderer_scope($row),
+        $model = wanderer_model($snap['systems'], $snap['signatures'], $snap['structures'], $name, ['home' => wanderer_scope($row) ?: wanderer_push_home($db, $mask), 'maskHome' => wanderer_push_home($db, $mask), 'scope' => wanderer_scope($row),
             // (both ways: the push's own lock on the root, which the note doesn't tell; one Wanderer users set, it does)
             'pushLocks' => $push !== null && wanderer_scope($row) && function_exists('wanderer_push_locked_systems') && in_array(wanderer_scope($row), wanderer_push_locked_systems($db, $link), true)]);
         $mapping = wanderer_mapping($db, $link);

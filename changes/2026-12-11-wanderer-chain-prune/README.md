@@ -1,0 +1,53 @@
+# Wanderer sync: prune what falls off the chain around one system
+
+**Date:** 2026-12-11
+
+## Description
+
+On a link for the chain around one system (#224 / #225), cutting a connection in the chain (in Tripwire or on the
+Wanderer map) left the systems past the cut behind on the map, and both ways also in Tripwire. A user's feedback (#226):
+"I just deleted the connection between ACA and Amane, it should actually delete the hole too when it is in this mode",
+meaning the system that was pruned off. These are now pruned: everything no longer connected to the root is removed.
+
+## Before / After
+
+| Before | After |
+| --- | --- |
+| ![before](before.jpg) | ![after](after.jpg) |
+
+The fake Wanderer map on the dev stack (`/mock/view`). A test mask pushes the chain around 31000200 (J000200): 31000200
+-> 31000300 -> 31000301 -> 31000302, with a relic site in 31000301 and a gas site in 31000302. A Wanderer user then
+deletes the connection 31000300 - 31000301, and the push runs again.
+
+- **Before:** 31000301 and 31000302 stay on the map, with their connection and sites.
+- **After:** they are removed; the root's chain 31000200 - 31000300 is intact.
+
+## Change
+
+- **Push** (`wanderer/push_model.php`):
+  - A system the push has a record of is pruned once nothing ties it to the root's chain any more.
+  - It must not be the root, the mask's home, or a system Wanderer users locked.
+  - Everything still connected to it on the map (gates and jump bridges count) must have fallen off too. A system
+    still connected to another chain stays.
+  - A pruned system is missed in one snapshot and removed in the next (`DELETE /systems/<id>`), with its connections
+    and signatures, whoever added them.
+  - A big share of what the push keeps waits as the whole chain's removals do (`WANDERER_HOLD_*`).
+  - A connection a Wanderer user deleted (a dismissed record) cuts the chain for the push too
+    (`wanderer_scope_cut`, `wanderer/scope.php`), so a push-only link prunes on the map while Tripwire keeps its hole.
+- **Import** (`wanderer/model.php`, `wanderer/scope.php`):
+  - What lies outside the chain in a pruned system (`$model['pruned']`) is removed from Tripwire as one gone from
+    Wanderer, whoever added it, with the usual two snapshots and holds.
+  - This also covers the sites of a system left with no connection at all.
+  - Systems that are guarded (the mask's home, `maskHome` from `wanderer/sync.php`, or locked by Wanderer users) are
+    only let go of.
+- **Both ways:** pruned on both sides (it used to stay on both).
+- **Unchanged:**
+  - an answer with no wormhole connection at all is unsure: everything is kept;
+  - with the root off the map, the import removes nothing;
+  - dismissed records are kept;
+  - whole-chain links are as before.
+- **Decision:** a pruned system that Wanderer users added themselves (the sync never created it) is removed too, with
+  what is in it, unless they locked it.
+- **On or off:** this is part of the existing per-link "The chain around one system" option (default: the whole
+  chain, which is unchanged). No new setting.
+- Help text in Mask Admin > Wanderer > Sync (`app/js/fork/wanderer-sync.js`) and `docker/README.md` updated.

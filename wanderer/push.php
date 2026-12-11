@@ -428,7 +428,7 @@ function wanderer_push_run(PDO $db, array $row, array $opts = []) {
     $desired = wanderer_push_keep_links($desired, $w);
     // the chain around one system (wanderer/scope.php): what Tripwire's holes connect to it, the root with no connection too
     $scope = wanderer_scope($row);
-    $comp = $scope ? wanderer_scope_tw_component($sigs, $holes, $scope) : [];
+    $comp = $scope ? wanderer_scope_tw_component($sigs, $holes, $scope, wanderer_scope_cut($mapping)) : [];
     if ($scope) {
         $full = $desired;
         $desired = wanderer_scope_push_desired($desired, $comp, $scope, $w);

@@ -543,7 +543,7 @@ function wanderer_model(array $systems, array $signatures, ?array $structures, $
         // Tripwire's signatures to such a system either. (Not when the answer has no wormhole connection at all: Wanderer
         // lists [] on its own errors, and a map without any is taken as it was before)
         // (the root of a link for the chain around one system is synced with no connection too)
-        if ($connected && !isset($connected[$s['_sys']]) && $s['_sys'] !== $scope) { $out['solo'][$key] = true; $out['stats']['solo']++; continue; }
+        if ($connected && !isset($connected[$s['_sys']]) && $s['_sys'] !== $scope) { $out['solo'][$key] = true; $out['soloSys'][$key] = (int) $s['_sys']; $out['stats']['solo']++; continue; }
         $group = wanderer_group($s['group'] ?? '');
         $info = wanderer_custom_info($s['custom_info'] ?? null);
         if ($group === 'wormhole') {
@@ -593,7 +593,7 @@ function wanderer_model(array $systems, array $signatures, ?array $structures, $
         ]];
     }
     $out['connected'] = $connected;
-    return $scope ? wanderer_scope_model($out, $scope, $onMap) : $out;
+    return $scope ? wanderer_scope_model($out, $scope, $onMap, (int) ($opts['maskHome'] ?? 0)) : $out;
 }
 
 // ---- Plan ----
@@ -702,9 +702,9 @@ function wanderer_blank_type($type) {
  * $opts['soloRemoved'] ([Wanderer signature id => true], both ways: wanderer_push_run's): signatures the push took off the
  * map this run because their system has no connection any more: let go of at once (Tripwire keeps them), not removed.
  * $opts['scope'] (a solar system id, the root of a link for the chain around it, wanderer/scope.php): a mapping of an
- * object the map still has outside that chain ($model['outside']) is removed as one gone from Wanderer when the sync
- * created it, else let go of (missing first; Tripwire keeps it). Exceptions: both ways ($opts['both']) what it created is
- * let go of too; a dismissed mapping is kept as it is; on an answer with no wormhole connection at all ('scopeUnsure')
+ * object the map still has outside that chain ($model['outside']) is removed as one gone from Wanderer when it is pruned
+ * off the chain ($model['pruned']: not in the mask's home nor a system Wanderer users locked; any origin, also both ways,
+ * #226), else let go of (missing first; Tripwire keeps it). A dismissed mapping is kept as it is; on an answer with no wormhole connection at all ('scopeUnsure')
  * every mapping outside is kept as it is; with the root not on the map, every mapping is let go of so, nothing removed.
  * $opts['both'] (a link both ways, wanderer/both.php): a field Tripwire has already as Wanderer now does is not written,
  * and an update with nothing left only takes Wanderer's state as the sync's ('rebase'): what the push just sent comes
@@ -988,6 +988,9 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
     // once it was missing from two snapshots in a row; removals that look like a broken answer are held (WANDERER_HOLD_*)
     $pending = [];
     foreach ($leaving as $mk => $row) {
+        // pruned off the chain around one system (a cut on either side, wanderer_scope_model 'pruned'): removed below as
+        // one gone from Wanderer, whatever its origin and also both ways (#226)
+        $pruned = !empty($opts['scope']) && isset($model['pruned'][$mk]) && empty($model['scopeUnsure']) && !empty($model['scopeOnMap']);
         // a link for the chain around one system ($opts['scope'], wanderer/scope.php): a dismissed record of what the map
         // still has outside the chain (a pilot deleted it in Tripwire) is kept as it is, so the delete stays respected if
         // that part of the chain comes back, as on the whole chain while Wanderer lists it
@@ -999,14 +1002,12 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
             $actions[] = ['op' => (int) ($row['missing'] ?? 0) < 1 ? 'miss' : 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row];
             continue;
         }
-        // ... an object the map still has, outside the chain now (a hole closed): what the sync adopted is let go of
-        // (missing first), what it created goes on below as if Wanderer had removed it. With no wormhole connection in
-        // the answer at all (Wanderer lists [] on its own errors) the chain can't be told: kept as it is, as the whole
-        // chain keeps its rows then
+        // ... with no wormhole connection in the answer at all (Wanderer lists [] on its own errors) the chain can't be
+        // told: what is outside it is kept as it is, as the whole chain keeps its rows then
         if (!empty($opts['scope']) && isset($model['outside'][$mk]) && !empty($model['scopeUnsure'])) continue;
-        // (both ways, also what it created: removing it here would make the push remove Wanderer's copy as one gone from
-        // Tripwire)
-        if (!empty($opts['scope']) && isset($model['outside'][$mk]) && (($row['origin'] ?? '') !== 'created' || !empty($opts['both']))) {
+        // ... outside the chain in a system that isn't pruned (the mask's home, or one Wanderer users locked): let go of
+        // (missing first), never removed
+        if (!empty($opts['scope']) && isset($model['outside'][$mk]) && !$pruned) {
             $actions[] = ['op' => (int) ($row['missing'] ?? 0) < 1 ? 'miss' : 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row];
             continue;
         }
@@ -1033,7 +1034,7 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
             $actions[] = ['op' => 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row];
             continue;
         }
-        if (($row['kind'] === 'sig' || $row['kind'] === 'whsig') && (isset($model['solo'][$row['key']]) || $soloSys)) {
+        if (($row['kind'] === 'sig' || $row['kind'] === 'whsig') && (isset($model['solo'][$row['key']]) || $soloSys) && !$pruned) {
             $actions[] = ['op' => (int) ($row['missing'] ?? 0) < 1 ? 'miss' : 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row];
             continue;
         }
