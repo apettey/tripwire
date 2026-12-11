@@ -725,6 +725,7 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
     // Which Tripwire objects stay claimed by a mapping that stays
     $claimedSig = [];
     $claimedHole = [];
+    $claimedNote = [];
     $claimedStructure = [];
     $holeOfSig = [];
     foreach ($tw['holes'] as $h) { $holeOfSig[(int) $h['initialID']] = (int) $h['id']; $holeOfSig[(int) $h['secondaryID']] = (int) $h['id']; }
@@ -926,6 +927,14 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
                     $target = ['sig' => $here, 'hole' => $hid];
                     break;
                 }
+            }
+        } elseif ($kind === 'note') {
+            // the sync's own note there, let go of before (wanderer_tw_state's freeNotes): taken over, not written again
+            foreach ($tw['freeNotes'][(int) $obj['systemID']] ?? [] as $nid) {
+                if (isset($claimedNote[$nid])) continue;
+                $claimedNote[$nid] = true;
+                $target = ['note' => $nid, 'origin' => 'created'];   // (the sync's own, as it was)
+                break;
             }
         } elseif ($kind === 'structure') {
             foreach ($tw['structures'] as $s) {

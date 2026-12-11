@@ -34,7 +34,7 @@ function cleanup(PDO $db, $mask) {
     foreach (['fork_wanderer_objects', 'fork_wanderer_pushed', 'fork_wanderer_history'] as $t) {
         try { $db->prepare("DELETE FROM $t WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?)")->execute([$mask]); } catch (Throwable $e) { /* table not there */ }
     }
-    foreach (['wormholes', 'signatures', 'systems', 'fork_wanderer_maps'] as $t) {
+    foreach (['wormholes', 'signatures', 'systems', 'comments', 'fork_wanderer_maps'] as $t) {
         try { $db->prepare("DELETE FROM $t WHERE maskID = ?")->execute([$mask]); } catch (Throwable $e) { /* table not there */ }
     }
 }
@@ -265,6 +265,7 @@ try {
     $db->prepare('UPDATE fork_wanderer_maps SET scopeSystemID = 0 WHERE maskID = ?')->execute([$mask]);
     $r = wanderer_sync_mask($db, linkRow($db, $mask), 'requested');
     check('whole chain import ok', $r['ok'], true);
+    check('whole chain import: no system has two notes from Wanderer (one let go of is taken over again)', (int) q($db, 'SELECT COUNT(*) n FROM (SELECT systemID FROM comments WHERE maskID = ? AND modifiedByName = ? GROUP BY systemID HAVING COUNT(*) > 1) d', [$mask, WANDERER_ACTOR])[0]['n'], 0);
     check('whole chain import: the system\'s signatures all stay', array_values(array_intersect($before, $homeSigs())), $before);
     check('whole chain import: its holes now lead to the chain\'s systems', (int) q($db, 'SELECT COUNT(*) n FROM wormholes w JOIN signatures a ON a.id = w.initialID JOIN signatures b ON b.id = w.secondaryID WHERE w.maskID = ? AND a.systemID > 30000000 AND b.systemID > 30000000', [$mask])[0]['n'] >= 2, true);
     check('whole chain import: a pilot\'s own site untouched', q($db, 'SELECT name FROM signatures WHERE id = ?', [$own])[0]['name'], 'A pilot\'s own site in J2');

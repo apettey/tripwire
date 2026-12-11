@@ -225,6 +225,12 @@ check('whole chain keeps a lone one as it is: the marker cleared', array_values(
 check('the one system: no rebase for its own marker', array_values(array_filter(ops(wanderer_plan($m, $lone, $twLone, ['scope' => HOLE, 'now' => time()])), function ($o) { return strpos($o, 's-f') !== false; })), []);
 check('the marker is no field: a record without it is no change', wanderer_changed($aWholeMap['whsig:aw1']['state'], $aScoped['whsigs']['aw1']['state']), []);
 
+// a note the sync wrote and let go of (scope moved, system left the map) is taken over again, not written a second time
+$twFree = $tw; $twFree['freeNotes'] = [HOLE => [99, 98]];
+$notePlan = array_values(array_filter(wanderer_plan($whole, [], $twFree, ['now' => time()]), function ($a) { return $a['kind'] === 'note'; }));
+check('a note let go of before: taken over (the sync\'s own), another system\'s written', array_map(function ($a) { return [$a['op'], $a['key'], $a['target'] ?? null]; }, $notePlan),
+    [['adopt', (string) HOLE, ['note' => 99, 'origin' => 'created']], ['create', (string) LONE, null]]);
+
 // row in / out of scope
 check('import row in scope', [wanderer_scope_row_in(maprow('sig', 'x', [5]), $tw, HOLE), wanderer_scope_row_in(maprow('sig', 'x', [3]), $tw, HOLE),
     wanderer_scope_row_in(maprow('whsig', 'x', [10, 1, 2]), $tw, HOLE), wanderer_scope_row_in(maprow('whsig', 'x', [10, 2, 1]), $tw, HOLE),
