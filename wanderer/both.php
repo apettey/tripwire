@@ -117,9 +117,11 @@ function wanderer_both_seen(PDO $db, array $row, array $snap) {
     [$sigs, $holes] = wanderer_push_tw_rows($db, (string) $row['maskID']);
     $desired = wanderer_push_desired($sigs, $holes, wanderer_push_hole_types(), time());
     // (not a signature in a system with no connection: the push doesn't keep those, wanderer_push_drop_solo; a link for
-    // one system: only that system's, wanderer/scope.php)
+    // the chain around one system: only that chain's, wanderer/scope.php)
     $scope = wanderer_scope($row);
-    $desired = $scope ? wanderer_scope_push_desired($desired, $scope, $w) : wanderer_push_drop_solo(wanderer_push_keep_links($desired, $w), $mapping, $w)[0];
+    $desired = wanderer_push_keep_links($desired, $w);
+    if ($scope) $desired = wanderer_scope_push_desired($desired, wanderer_scope_tw_component($sigs, $holes, $scope), $scope, $w);
+    $desired = wanderer_push_drop_solo($desired, $mapping, $w, $scope ? ['scope' => $scope] : [])[0];
     foreach (['conns' => 'conn', 'sigs' => 'sig'] as $list => $kind) {
         foreach ($desired[$list] as $key => $obj) {
             if (isset($mapping[$kind . ':' . $key]) || !isset($w[$list][$key])) continue;

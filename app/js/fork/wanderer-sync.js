@@ -50,7 +50,7 @@ const wandererSync = {
 		return v === "push" || v === "both" ? v : "pull";
 	},
 
-	/** The one system a link syncs (#221; wanderer/scope.php), or 0: the whole chain */
+	/** The system a link syncs the chain around (#221, #224; wanderer/scope.php), or 0: the whole chain */
 	scopeOf: function(link) {
 		const id = Number(link && link.scopeSystemID) || 0;
 		return id >= 30000000 && id < 32000000 ? id : 0;
@@ -85,15 +85,15 @@ const wandererSync = {
 		return names.length ? " Couldn't unlock " + names.join(", ") + " on the Wanderer map: unlock it there, or Wanderer keeps it." : "";
 	},
 
-	/** What a link syncs, in plain words: the whole chain, or one system and what that means for its direction */
+	/** What a link syncs, in plain words: the whole chain, or the chain around one system and what that means for its direction */
 	scopeText: function(link) {
 		const w = wandererSync;
 		const id = w.scopeOf(link);
 		if (!id) { return "The whole chain"; }
 		const name = w.scopeName(id);
-		if (w.isPush(link)) { return "Only " + name + " and its signatures (added to the Wanderer map and locked there, also with no connection)"; }
-		if (w.isBoth(link)) { return "Only " + name + " and its signatures, both ways (the push adds it to the Wanderer map and locks it, also with no connection)"; }
-		return "Only " + name + ": its signatures, system note and structures";
+		if (w.isPush(link)) { return "The chain around " + name + ": the systems its holes lead to, any number of jumps away, their connections and signatures (" + name + " is added to the Wanderer map and locked there, also with no connection)"; }
+		if (w.isBoth(link)) { return "The chain around " + name + ", both ways: the systems its holes lead to, any number of jumps away, their connections and signatures (the push adds " + name + " to the Wanderer map and locks it, also with no connection)"; }
+		return "The chain around " + name + " on the Wanderer map: the systems its holes lead to, any number of jumps away, their holes, signatures, notes and structures";
 	},
 
 	/** How the map is kept in step, in plain words */
@@ -347,9 +347,9 @@ const wandererSync = {
 			+ "</select>" + (link ? " <span class='ws-dim'>import &lt;-&gt; push starts the link afresh; to or from both ways keeps what the sync knows</span>" : "") + "</td></tr>"
 			+ "<tr><th><label for='ws-scope-" + k + "'>Sync</label></th><td><select id='ws-scope-" + k + "' class='ws-scope'>"
 			+ "<option value='chain'" + (one ? "" : " selected") + ">The whole chain</option>"
-			+ "<option value='one'" + (one ? " selected" : "") + ">One system only</option></select>"
-			+ "<span class='ws-one-only'> <input type='text' class='ws-scope-system' aria-label='The system to sync' placeholder='e.g. J115405' maxlength='40' value='" + w.escape(one ? w.scopeName(one) : "") + "'></span>"
-			+ "<span class='ws-dim ws-one-only'><br>Only this system and its signatures, in the direction above: never other systems or connections. <span class='ws-push-only'>Sent to Wanderer even with no connection (locked there, so Wanderer keeps it). </span><span class='ws-both-only'>Sent to Wanderer even with no connection (locked there, so Wanderer keeps it). </span><span class='ws-pull-only ws-not-both'>Imported while it is on the Wanderer map (Wanderer removes a system with no connection unless it is locked there; an import doesn't lock it). </span>What the link synced elsewhere before stays where it is.</span></td></tr>"
+			+ "<option value='one'" + (one ? " selected" : "") + ">The chain around one system</option></select>"
+			+ "<span class='ws-one-only'> <input type='text' class='ws-scope-system' aria-label='The system whose chain to sync' placeholder='e.g. J115405' maxlength='40' value='" + w.escape(one ? w.scopeName(one) : "") + "'></span>"
+			+ "<span class='ws-dim ws-one-only'><br>This system and every system its wormholes lead to, any number of jumps away (not gates), with their connections, signatures and chain names, in the direction above. Other chains are left out. <span class='ws-push-only'>The system is sent to Wanderer even with no connection (locked there, so Wanderer keeps it). </span><span class='ws-both-only'>The system is sent to Wanderer even with no connection (locked there, so Wanderer keeps it). </span><span class='ws-pull-only ws-not-both'>Imported while it is on the Wanderer map (Wanderer removes a system with no connection unless it is locked there; an import doesn't lock it). </span>What the link synced before stays where it is; what later drops off the chain (a hole closed) is removed where the sync added it.</span></td></tr>"
 			+ "<tr><th><label for='ws-interval-" + k + "'>Sync every</label></th><td><select id='ws-interval-" + k + "' class='ws-interval'>"
 			+ intervals.map(function(m) { return "<option value='" + m + "'" + (m === interval ? " selected" : "") + ">" + m + " min</option>"; }).join("")
 			+ "</select> <span class='ws-dim ws-pull-only'><span class='ws-not-both'>when live updates aren't available</span><span class='ws-both-only'>a full check; Tripwire's changes go out within seconds</span></span><span class='ws-dim ws-push-only'>a full check; changes go out within seconds</span></td></tr>"
@@ -403,7 +403,7 @@ const wandererSync = {
 		const w = wandererSync;
 		const way = w.isPush(link) ? "Tripwire -> Wanderer" : (w.isBoth(link) ? "both ways" : "Wanderer -> Tripwire");
 		const n = data ? w.markNo(data, link) : 0;
-		const one = w.scopeOf(link) ? ", " + w.scopeName(w.scopeOf(link)) + " only" : "";
+		const one = w.scopeOf(link) ? ", " + w.scopeName(w.scopeOf(link)) + "'s chain" : "";
 		return (n ? "W" + n + ": " : "") + (link.mapName || link.mapSlug) + " (" + way + one + (link.enabled ? "" : ", paused") + ")";
 	},
 
@@ -540,7 +540,7 @@ const wandererSync = {
 			intervalMin: parseInt($box.find(".ws-interval").val(), 10), live: $box.find(".ws-live").is(":checked"), enabled: $box.find(".ws-enabled").is(":checked") };
 		// (the system the form was shown with: the server refuses the save when another admin changed it since, #221)
 		if (link) { f.linkID = link.linkID; f.scopeWas = parseInt($box.find(".ws-form").attr("data-scope-was"), 10) || 0; }
-		// one system or the whole chain (#221)
+		// the chain around one system or the whole chain (#221, #224)
 		const scope = wandererSync.pickScope($box.find(".ws-scope").val(), $box.find(".ws-scope-system").val(),
 			(typeof appData !== "undefined" && appData.systems) || {}, typeof routeDestinations !== "undefined" ? routeDestinations.findByName : null);
 		f.scopeSystemID = scope.id;
@@ -559,7 +559,7 @@ const wandererSync = {
 	test.ok false with the reason (HTTP 200), not as a failed request. */
 	testMessage: function(t) {
 		if (!t || t.ok !== true) { return { ok: false, text: (t && t.error) || "No answer from Wanderer" }; }
-		const one = t.scope ? " " + wandererSync.scopeName(t.scope.systemID) + (t.scope.onMap ? " is on the map with " + wandererSync.many(t.scope.signatures, "signature") + "." : " isn't on the map (a push adds it, an import waits for it).") : "";
+		const one = t.scope ? " " + wandererSync.scopeName(t.scope.systemID) + (t.scope.onMap ? " is on the map; its chain there: " + wandererSync.many(t.scope.systems, "system") + ", " + wandererSync.many(t.scope.connections, "connection") + ", " + wandererSync.many(t.scope.signatures, "signature") + "." : " isn't on the map (a push adds it and its chain, an import waits for it).") : "";
 		return { ok: true, text: "Connected to " + t.mapName + ": " + t.systems + " systems, " + t.connections + " wormhole connections, " + t.structures + " structures"
 			+ (t.structuresReadable ? "" : " (structures not readable)") + "." + one + " Nothing was changed." };
 	},

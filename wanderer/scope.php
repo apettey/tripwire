@@ -1,24 +1,25 @@
 <?php
-// Fork-owned: a Wanderer link for one system (fork_wanderer_maps.scopeSystemID; #221). Pure (no database, no network;
-// tests: wanderer/tests/wanderer_scope_test.php). 0 is the whole chain: then nothing here is used and the link works as
-// it always did.
+// Fork-owned: a Wanderer link for the chain around one system (fork_wanderer_maps.scopeSystemID, the root; #221, #224).
+// Pure (no database, no network; tests: wanderer/tests/wanderer_scope_test.php). 0 is the whole chain: then nothing here is
+// used and the link works as it always did.
 //
-// A link with a scope syncs that one solar system, in its direction (import, push, both ways):
-//   import  only that system's signatures, its "From Wanderer" note and its structures (wanderer_scope_model). A wormhole
-//           signature comes in as a lone wormhole signature (kind whsig, keyed by its Wanderer signature id), also one on
-//           a Wanderer connection: Tripwire's hole with that signature ID keeps its far side, a new one leads to
-//           "Unknown". No other system, no connection, no hole between two systems.
-//   push    only that system's signatures (wanderer_scope_push_desired), and the system itself even with no connection
-//           (no solo systems, push_model.php, doesn't apply to it); the push locks the system (Wanderer's clean-up
-//           removes unlocked systems with no connection after about 15 minutes): when it adds it, in the same run, and
-//           one already on the map that Wanderer users haven't locked; it adds it again when it is gone, and unlocks it
-//           when the link stops syncing it (wanderer_push_unlock_systems).
-//           No other system, no connection, no system chain names (a system's chain name is that of the hole leading to
-//           it, which isn't synced); a signature's temporary name goes as usual.
-// A mapping of the link that is outside the scope (the link synced the whole chain before, or another system) is let go
-// of ('forget'): never removed on either side, it stays as ordinary data (wanderer_scope_row_in, wanderer_scope_push_key_in);
-// a system the push locked for the scope is unlocked first (its record 'locked' / 'added'), so Wanderer's clean-up takes
-// it as usual.
+// A link with a root syncs the chain around it, in its direction (import, push, both ways): every system reached from the
+// root through wormhole connections (any number of jumps, either way; a gate or jump bridge doesn't count, nor a Tripwire
+// hole of type GATE), the connections between them, their signatures, notes and structures, as the whole chain does, and
+// the chain names counted from the root. Nothing outside it.
+//   import  the part of the Wanderer map connected to the root by Wanderer's wormhole connections (wanderer_scope_model).
+//   push    the part of Tripwire's chain connected to the root by Tripwire's holes (wanderer_scope_tw_component,
+//           wanderer_scope_push_desired), laid out around the root. The root itself is synced with no connection too
+//           (no solo systems doesn't apply to it): the push adds it and locks it (Wanderer's clean-up removes unlocked
+//           systems with no connection after about 15 minutes), when it adds it and one already on the map that
+//           Wanderer users haven't locked; it adds it again when it is gone, and unlocks it when the link stops syncing
+//           it (wanderer_push_unlock_systems).
+// The chain changes: what leaves it (a hole closed, so the systems beyond it aren't connected to the root any more) is
+// treated as the whole chain treats what it no longer syncs: what the sync created for it is removed (after the same two
+// snapshots, with the same holds), what it adopted (a pilot's or a Wanderer user's) is let go of and stays as it is
+// ('outside': wanderer_plan, wanderer_push_plan). A save that changes the root (or goes from or to the whole chain) lets
+// go of everything the link synced (wanderer_push_scope_left): never removed on either side, the next run takes over again
+// what is in the new chain.
 
 /** Tripwire's solar systems: id => name (appData.systems, public/js/combine.js; read once) */
 function wanderer_scope_systems() {
@@ -52,111 +53,124 @@ function wanderer_scope(?array $row) {
 }
 
 /**
- * The import's objects of one system, from wanderer_model()'s (built with $opts['scope'], so the system's signatures are
- * not left out as solo). $sigNames: [Wanderer signature id => its temporary name] (a hole side's own name: the model
- * may have read the side's name from the system it leads to). Holes become lone wormhole signatures of their side in the
- * system; 'dropped' ones (wanderer_model's pairing) that a hole doesn't carry do too. Nothing is 'solo' or 'dropped', and
- * 'connected' is empty (so the plan's solo rules don't apply).
+ * The systems connected to $root through $edges ([[a, b], ...], either way, any number of jumps): [id => true], the root
+ * too.
  */
-function wanderer_scope_model(array $model, $scope, array $sigNames = []) {
+function wanderer_scope_component(array $edges, $root) {
+    $root = (int) $root;
+    $next = [];
+    foreach ($edges as [$a, $b]) { $next[(int) $a][(int) $b] = true; $next[(int) $b][(int) $a] = true; }
+    $seen = [$root => true];
+    $todo = [$root];
+    while ($todo) {
+        $id = array_pop($todo);
+        foreach ($next[$id] ?? [] as $n => $_) if (!isset($seen[$n])) { $seen[$n] = true; $todo[] = $n; }
+    }
+    ksort($seen);
+    return $seen;
+}
+
+/**
+ * Tripwire's chain around $root: the systems connected to it by Tripwire's holes ($sigs, $holes: wanderer_push_tw_rows),
+ * not a hole of type GATE (a gate a pilot drew), nor one with a side whose system isn't known.
+ */
+function wanderer_scope_tw_component(array $sigs, array $holes, $root) {
+    $edges = [];
+    foreach ($holes as $h) {
+        if (strtoupper(trim((string) ($h['type'] ?? ''))) === 'GATE') continue;
+        $a = (int) ($sigs[(int) $h['initialID']]['systemID'] ?? 0);
+        $b = (int) ($sigs[(int) $h['secondaryID']]['systemID'] ?? 0);
+        if (wanderer_push_real_system($a) && wanderer_push_real_system($b) && $a !== $b) $edges[] = [$a, $b];
+    }
+    return wanderer_scope_component($edges, $root);
+}
+
+/**
+ * The import's objects of the chain around $scope, from wanderer_model()'s whole-chain ones (built with $opts['scope'],
+ * so the root's signatures are not left out as solo; its holes are Wanderer's wormhole connections). Adds 'outside'
+ * (["kind:key" => true]: the objects of the map left out, not in the chain; wanderer_plan), 'component' (the chain's
+ * system ids) and 'scopeOnMap' (whether the root is on the map; $onMap: wanderer_model's systems on the map).
+ */
+function wanderer_scope_model(array $model, $scope, array $onMap) {
     $scope = (int) $scope;
-    $in = function ($o) use ($scope) { return (int) ($o['systemID'] ?? 0) === $scope; };
+    $comp = isset($onMap[$scope]) ? wanderer_scope_component(array_map(function ($h) { return [(int) $h['a'], (int) $h['b']]; }, array_values($model['holes'])), $scope) : [];
     $out = $model;
-    $out['holes'] = [];
-    $out['whsigs'] = array_filter($model['whsigs'], $in);
-    $out['sigs'] = array_filter($model['sigs'], $in);
-    $out['notes'] = array_filter($model['notes'], $in);
-    $out['structures'] = array_filter($model['structures'], $in);
-    $out['dropped'] = $out['solo'] = $out['connected'] = [];
-    foreach ($model['holes'] as $h) {
-        foreach ([[0, 'a', 'A', 'initial'], [1, 'b', 'B', 'secondary']] as [$i, $end, $side, $mine]) {
-            $key = $h['sigKeys'][$i] ?? null;
-            if ((int) $h[$end] !== $scope || $key === null) continue;
-            $st = $h['state'];
-            // (which side the type is on, from this side: 'initial' this one, 'secondary' the far one, so a K162 here)
-            $parent = $st['parent'] === null ? null : ($st['parent'] === $mine ? 'initial' : 'secondary');
-            // ('far': the system the hole leads to, for adopting Tripwire's hole there whose side here has no ID yet)
-            $out['whsigs'][(string) $key] = ['key' => (string) $key, 'systemID' => $scope, 'far' => (int) $h[$end === 'a' ? 'b' : 'a'], 'lifeTime' => $h['lifeTime'] ?? null, 'statusFrom' => $h['statusFrom'] ?? null,
-                'state' => ['sig' => $st['sig' . $side], 'type' => $st['type'], 'parent' => $parent, 'dest' => WANDERER_UNKNOWN_GENERIC,
-                    'life' => $st['life'], 'eol' => $st['eol'], 'lifeLength' => $st['lifeLength'], 'mass' => $st['mass'], 'timeStatus' => $st['timeStatus'],
-                    'name' => $sigNames[(string) $key] ?? null]];
+    $out['outside'] = [];
+    $kinds = ['holes' => 'hole', 'whsigs' => 'whsig', 'sigs' => 'sig', 'notes' => 'note', 'structures' => 'structure'];
+    foreach ($kinds as $list => $kind) {
+        foreach ($model[$list] as $key => $o) {
+            $in = $kind === 'hole' ? isset($comp[(int) $o['a']]) && isset($comp[(int) $o['b']]) : isset($comp[(int) ($o['systemID'] ?? 0)]);
+            if ($in) continue;
+            unset($out[$list][$key]);
+            $out['outside'][$kind . ':' . $key] = true;
         }
     }
-    foreach ($model['dropped'] as $key => $d) {
-        if (!$in($d['obj']) || isset($out['whsigs'][(string) $key])) continue;
-        $out['whsigs'][(string) $key] = $d['obj'];
+    foreach ($model['dropped'] ?? [] as $key => $d) {
+        if (isset($comp[(int) ($d['obj']['systemID'] ?? 0)])) continue;
+        unset($out['dropped'][$key]);
+        $out['outside']['whsig:' . $key] = true;
     }
-    // every wormhole signature of a link for one system is marked so in its record ('_scope', no field: wanderer_changed
-    // skips it): back on the whole chain, one the whole chain leaves out (a connection's side, not known which side) is
-    // let go of, not removed as the whole chain's duplicate (wanderer_plan)
-    foreach ($out['whsigs'] as &$o) $o['state']['_scope'] = (int) $scope;
-    unset($o);
-    ksort($out['whsigs']);
+    $out['component'] = array_keys($comp);
+    $out['scopeOnMap'] = isset($onMap[$scope]);
     return $out;
 }
 
 /**
- * Whether an import mapping row (wanderer_mapping) is inside the scope: a signature or lone wormhole signature whose
- * Tripwire signature (the side in Wanderer's system) is in the system, the system's note, a structure in it. A hole
- * between two systems never is. $tw: wanderer_plan's.
+ * What the push sends for the chain around $scope ($comp: wanderer_scope_tw_component's): the connections between its
+ * systems, its systems' signatures and chain names (wanderer_push_desired's), the root itself. A signature's
+ * linked_system_id leading out of the chain (a gate a pilot drew) only when the map has a wormhole connection between the
+ * two systems already or Wanderer's signature is linked so ($w: wanderer_push_index): Wanderer adds the system and the
+ * connection for a signature linked to one it lacks.
  */
-function wanderer_scope_row_in(array $row, array $tw, $scope) {
-    $scope = (int) $scope;
-    $ids = $row['ids'] ?? [];
-    switch ($row['kind']) {
-        case 'note': return (int) $row['key'] === $scope;
-        case 'structure': return (int) ($tw['structures'][(int) ($ids[0] ?? 0)]['systemID'] ?? 0) === $scope;
-        case 'sig': $id = (int) ($ids[0] ?? 0); break;
-        case 'whsig': $id = (int) ($ids[1] ?? 0); break;
-        default: return false;
-    }
-    return isset($tw['sigs'][$id]) && (int) $tw['sigs'][$id]['systemID'] === $scope;
-}
-
-/**
- * What the push sends for one system: its signatures only (wanderer_push_desired's), the system itself, no connection and
- * no chain names. A signature's linked_system_id only when the map has a wormhole connection between the two systems
- * already ($w: wanderer_push_index): Wanderer adds the system and the connection for a signature linked to one it
- * lacks, and the push adds neither.
- */
-function wanderer_scope_push_desired(array $desired, $scope, array $w) {
+function wanderer_scope_push_desired(array $desired, array $comp, $scope, array $w) {
     $scope = (int) $scope;
     $out = $desired;
     $out['conns'] = $out['names'] = $out['sigs'] = $out['tw'] = [];
     $out['systems'] = [$scope => true];
+    foreach ($desired['conns'] as $key => $c) {
+        if (!isset($comp[(int) $c['source']]) || !isset($comp[(int) $c['target']])) continue;
+        $out['conns'][$key] = $c;
+        if (isset($desired['names'][$key])) $out['names'][$key] = $desired['names'][$key];
+        if (isset($desired['tw']['conn:' . $key])) $out['tw']['conn:' . $key] = $desired['tw']['conn:' . $key];
+        $out['systems'][(int) $c['source']] = $out['systems'][(int) $c['target']] = true;
+    }
     foreach ($desired['sigs'] as $key => $s) {
-        if ((int) $s['systemID'] !== $scope) continue;
+        $sys = (int) $s['systemID'];
+        if (!isset($comp[$sys])) continue;
         $linked = $s['state']['linked_system_id'] ?? null;
-        // (Wanderer's signature linked so already: kept, not unlinked; a POST of it leaves the link out:
-        // wanderer_scope_push_actions)
-        if ($linked !== null && !isset($w['conns'][min($scope, (int) $linked) . ':' . max($scope, (int) $linked)])
+        if ($linked !== null && !isset($comp[(int) $linked]) && !isset($w['conns'][min($sys, (int) $linked) . ':' . max($sys, (int) $linked)])
             && (int) ($w['sigs'][$key]['have']['linked_system_id'] ?? 0) !== (int) $linked) $s['state']['linked_system_id'] = null;
         $out['sigs'][$key] = $s;
         if (isset($desired['tw']['sig:' . $key])) $out['tw']['sig:' . $key] = $desired['tw']['sig:' . $key];
+        $out['systems'][$sys] = true;
     }
-    $out['stats'] = ['holes' => 0, 'signatures' => count($out['sigs']), 'skipped' => (int) ($desired['stats']['skipped'] ?? 0), 'solo' => 0];
-    return wanderer_push_keep_links($out, $w);
+    ksort($out['systems']);
+    $out['stats'] = ['holes' => count($out['conns']), 'signatures' => count($out['sigs']), 'skipped' => (int) ($desired['stats']['skipped'] ?? 0)];
+    return $out;
+}
+
+/** The push's "kind:key" of $full (wanderer_push_desired's) that $scoped (wanderer_scope_push_desired's) leaves out */
+function wanderer_scope_push_outside(array $full, array $scoped) {
+    $out = [];
+    foreach (['conns' => 'conn', 'sigs' => 'sig'] as $list => $kind) {
+        foreach ($full[$list] as $key => $_) if (!isset($scoped[$list][$key])) $out[$kind . ':' . $key] = true;
+    }
+    return $out;
 }
 
 /**
- * A link for one system: a signature the push sends with POST (a create, or an adopt of one Wanderer has) whose link
- * leads along a connection the map hasn't got is marked 'nolink' (wanderer_push_apply leaves linked_system_id out of the
- * body; Wanderer keeps its own then): a POST with a link makes Wanderer add that connection. An adopt sends Wanderer's
- * own link back when Tripwire has none (wanderer_push_sig_body), so a link left on a signature after its connection was
- * removed in Wanderer would come back as a connection.
+ * The chain around one system: a signature the push sends with POST (a create, or an adopt of one Wanderer has) whose
+ * link leads out of the chain ($comp) along a connection the map hasn't got is marked 'nolink' (wanderer_push_apply
+ * leaves linked_system_id out of the body; Wanderer keeps its own then): a POST with a link makes Wanderer add that
+ * connection. An adopt sends Wanderer's own link back when Tripwire has none (wanderer_push_sig_body), so a link left on
+ * a signature after its connection was removed in Wanderer would come back as a connection.
  */
-function wanderer_scope_push_actions(array $actions, $scope, array $w) {
+function wanderer_scope_push_actions(array $actions, array $comp, array $w) {
     foreach ($actions as $i => $a) {
         if ($a['kind'] !== 'sig' || !in_array($a['op'], ['create', 'adopt'], true)) continue;
         $linked = wanderer_push_sig_body($a['obj'], null, $a['have'] ?? [])['linked_system_id'] ?? null;
-        if ($linked !== null && !isset($w['conns'][min((int) $scope, (int) $linked) . ':' . max((int) $scope, (int) $linked)])) $actions[$i]['nolink'] = true;
+        $sys = (int) $a['obj']['systemID'];
+        if ($linked !== null && !isset($comp[(int) $linked]) && !isset($w['conns'][min($sys, (int) $linked) . ':' . max($sys, (int) $linked)])) $actions[$i]['nolink'] = true;
     }
     return $actions;
-}
-
-/** Whether a push mapping row (kind sys / conn / sig, its key) is inside the scope: the system, its signatures */
-function wanderer_scope_push_key_in($kind, $key, $scope) {
-    if ($kind === 'sys') return (int) $key === (int) $scope;
-    if ($kind === 'sig') return (int) explode(':', (string) $key)[0] === (int) $scope;
-    return false;
 }

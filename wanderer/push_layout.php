@@ -313,7 +313,7 @@ function wanderer_push_layout(array $actions, array $desired, array $mapping, ar
             } elseif ($class[$id] === 'move') {
                 $row = $mapping['sys:' . $id];
                 $op = $placed[$id] === $w['pos'][$id] ? 'place' : 'move';
-                // (a link for one system's record of the system it added and locked stays, wanderer/scope.php)
+                // (the record of the root a link for the chain around one system added and locked stays, wanderer/scope.php)
                 $keep = array_intersect_key(is_array($row['state'] ?? null) ? $row['state'] : [], ['added' => 1, 'locked' => 1]);
                 $out[] = ['op' => $op, 'kind' => 'sys', 'key' => (string) $id, 'row' => $row, 'pos' => $placed[$id], 'state' => $rec + $keep];
             }
