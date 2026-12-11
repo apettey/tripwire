@@ -94,7 +94,7 @@ function wanderer_push_locked_systems(PDO $db, $linkID, $keep = 0) {
  * Disconnect; called after the mask's lock is let go of): PUT /systems/<id> {locked: false}. A record still there loses
  * 'locked' and is marked 'added' (also one the push created before it had a scope, locked then: the next push run lets go
  * of it and its signatures, wanderer_push_plan, never removes it). Returns the ids it
- * couldn't unlock, and those past the fifth, not tried (logged; a record still there keeps 'locked', so a push run tries again).
+ * couldn't unlock (logged) and those past the fifth (not tried; a record still there keeps 'locked', so a push run tries again).
  */
 function wanderer_push_unlock_systems(PDO $db, $linkID, $base, $slug, $token, array $ids) {
     $failed = [];

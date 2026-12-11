@@ -264,12 +264,12 @@ try {
 			if ($locked) wanderer_unlock($mysql, $mask);
 		}
 		if ($refused) wanderer_fail($refused[0], $refused[1]);
-		// (without the lock: disconnected, or pointed at another map / direction by another admin, between the read above and
-		// the update, which then wrote nothing)
+		// (without the lock: disconnected, or pointed at another map / direction / system by another admin, between the read
+		// above and the update, which then wrote nothing)
 		if ($row && !$locked) {
 			$saved = wanderer_link_row($mysql, $linkID, $mask);
 			if (!$saved) wanderer_fail(404, 'That Wanderer link is gone: reload the page');
-			if ($saved['baseUrl'] !== $check['base'] || $saved['mapSlug'] !== $slug || wanderer_direction($saved) !== $direction) wanderer_fail(409, 'Someone changed this link meanwhile: reload the page');
+			if ($saved['baseUrl'] !== $check['base'] || $saved['mapSlug'] !== $slug || wanderer_direction($saved) !== $direction || wanderer_scope($saved) !== $scope) wanderer_fail(409, 'Someone changed this link meanwhile: reload the page');
 		}
 		// (the old map, with the token being saved when it is the same map)
 		$stuck = $unlock ? wanderer_push_unlock_systems($mysql, $linkID, $row['baseUrl'], $row['mapSlug'], $sameMap ? $newToken : wanderer_unseal($row['token']), $unlock) : array();
