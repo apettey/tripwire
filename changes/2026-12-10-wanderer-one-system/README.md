@@ -58,7 +58,7 @@ No tip: mask admins see the new field when they add or change a link.
   adopts what matches again. A system being unlocked is left where it is by the layout.
   A save that moves or clears the scope (also on a paused link), Disconnect, or a save that starts the link afresh
   takes the push's lock off right away (the systems read under the mask's lock, unlocked after it is let go of (`wanderer_push_locked_systems` /
-  `wanderer_push_unlock_systems`, with the token being saved; a system no longer on the map, 404, needs none). One
+  `wanderer_push_unlock_systems`, with the token being saved; a system Wanderer hid is unlocked as well; one it has no record of, a 500, is reported). One
   Wanderer refuses to unlock is named in the answer
   ("Couldn't unlock ... on the Wanderer map: unlock it there") and in the audit; a record still there keeps it for the
   push to try again.

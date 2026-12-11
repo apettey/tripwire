@@ -195,6 +195,11 @@ try {
     $writes = [];
     check('unlock: done', wanderer_push_unlock_systems($db, $L['linkID'], $L['baseUrl'], $L['mapSlug'], $F['token'], [ONE]), []);
     check('unlock: the request, the system unlocked', [$writes, wsys($F, ONE)['locked']], [['PUT systems/' . ONE . ' {"locked":false}'], false]);
+    // (one the push created before it had a scope, locked for it: 'locked' only, marked 'added' once unlocked, so the
+    // next run lets go of it rather than taking it for a whole-chain system of its own)
+    $cur = wanderer_push_mapping($db, $L['linkID'])['sys:' . ONE];
+    wanderer_push_save($db, $L['linkID'], 'sys', (string) ONE, ['state' => ['added' => false, 'locked' => true] + $cur['state']]);
+    wanderer_push_unlock_systems($db, $L['linkID'], $L['baseUrl'], $L['mapSlug'], $F['token'], [ONE]);
     check('unlock: the record keeps \'added\', not \'locked\'', array_intersect_key(wanderer_push_mapping($db, $L['linkID'])['sys:' . ONE]['state'], ['added' => 1, 'locked' => 1]), ['added' => true]);
     // the next push run on another scope lets go of it (no second unlock) and its signature
     $db->prepare('UPDATE fork_wanderer_maps SET scopeSystemID = ? WHERE maskID = ?')->execute([HOME, $mask]);

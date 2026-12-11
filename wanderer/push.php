@@ -91,7 +91,8 @@ function wanderer_push_locked_systems(PDO $db, $linkID, $keep = 0) {
 /**
  * Takes the push's lock off those systems (Mask Admin: the scope moved or cleared, the direction or map changed, or
  * Disconnect; called after the mask's lock is let go of): PUT /systems/<id> {locked: false}. A record still there loses
- * 'locked' (its 'added' stays: the next push run lets go of it and its signatures, wanderer_push_plan). Returns the ids it
+ * 'locked' and is marked 'added' (also one the push created before it had a scope, locked then: the next push run lets go
+ * of it and its signatures, wanderer_push_plan, never removes it). Returns the ids it
  * couldn't unlock (logged; a record still there keeps 'locked', so a push run tries again).
  */
 function wanderer_push_unlock_systems(PDO $db, $linkID, $base, $slug, $token, array $ids) {
@@ -99,7 +100,8 @@ function wanderer_push_unlock_systems(PDO $db, $linkID, $base, $slug, $token, ar
     foreach (array_slice($ids, 0, 5) as $id) {
         $r = $token !== null && $token !== '' ? wanderer_request('PUT', $base, '/api/maps/' . rawurlencode($slug) . '/systems/' . (int) $id, $token, ['locked' => false])
             : ['error' => 'no token', 'status' => 0];
-        // (404: not on the map, nothing to unlock; Wanderer itself answers 500 for a system it has no record of, reported)
+        // (Wanderer unlocks a system it hid as well, and answers 500 for one it has no record of: reported; a 404, from a
+        // server in between, is taken as nothing to unlock)
         if ($r['error'] !== null && (int) $r['status'] !== 404) {
             $failed[] = (int) $id;
             wanderer_log('link ' . (int) $linkID . ': unlocking system ' . (int) $id . ' failed: ' . $r['error'] . ' (HTTP ' . (int) $r['status'] . ')');
@@ -109,6 +111,7 @@ function wanderer_push_unlock_systems(PDO $db, $linkID, $base, $slug, $token, ar
         if ($row) {
             $state = $row['state'];
             unset($state['locked']);
+            $state['added'] = true;
             wanderer_push_save($db, $linkID, 'sys', (string) (int) $id, ['state' => $state]);
         }
     }
