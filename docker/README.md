@@ -143,7 +143,6 @@ Every setting the image reads. "Read by" says where: `config.php` / `db.inc.php`
 | `CDN_DOMAIN` | `$TRIPWIRE_DOMAIN` | `config.php` (`CDN_DOMAIN`) | Host serving images/css/js |
 | `APP_NAME` | `Tripwire` | `config.php` (`APP_NAME`) | Name shown in the UI |
 | `TRIPWIRE_API` | `true` | `config.php` (`TRIPWIRE_API`) | Enables the `/api` endpoints |
-| `TRIPWIRE_API_PASSWORD_AUTH` | `false` | `config.php`, `api/token-auth.php` | Deprecated and off by default: the old API login with the account password (HTTP Basic). Set `true` only for old scripts that can't use [personal access tokens](#rest-api) (`/api/v1` never takes passwords) |
 | `TRIPWIRE_API_RATE_LIMIT` | `60` | `config.php`, `api/tokens.inc.php` | API requests per token and minute (1-100000); more get 429 |
 | `ENABLE_SEARCH_SCOPE` | `true` | `config.php` (`ENABLE_SEARCH_SCOPE`) | Requests the ESI search scope at login |
 | `ENABLE_ASSETS_SCOPE` | `false` | `config.php` (`ENABLE_ASSETS_SCOPE`), `public/login.php` | Asks tracking characters (Tracking > Add) for `esi-assets.read_assets.v1`, so [fitted jump mass](#fitted-jump-mass) can read the active ship's fit. EVE SSO refuses a scope your CCP developer application doesn't have (`invalid_scope`, adding characters fails), so: 1. enable `esi-assets.read_assets.v1` on the application at developers.eveonline.com, 2. set `ENABLE_ASSETS_SCOPE=true` and restart, 3. users remove and re-add their tracking characters. Without it jumps are logged with the hull mass only |
@@ -865,15 +864,10 @@ it before then (a returning person's new id would look like a first-time user); 
 
 ### REST API
 
-`/api` (`public/api.php`, on when `TRIPWIRE_API=true`) has two ways to log in:
-
-| | Personal access token (new) | Account password (upstream, deprecated) |
-| --- | --- | --- |
-| Header | `Authorization: Bearer twp_...` | HTTP Basic with the Tripwire username and password |
-| Mask | fixed by the token (exactly one) | `maskID` parameter |
-| Access | read only, revocable, expires if you say so | read only, but needs the real password (SSO users have none) |
-| Endpoints | `/api/v1/...` and the old `signatures`, `wormholes`, `comments` | the old `signatures`, `wormholes`, `comments`, `statistics` |
-| Switch | always on | `TRIPWIRE_API_PASSWORD_AUTH` (default `false`) |
+`/api` (`public/api.php`, on when `TRIPWIRE_API=true`) takes one kind of login: a personal access token in
+`Authorization: Bearer twp_...`. The token fixes the mask (exactly one); it is read only, revocable and expires if you say so.
+Upstream's HTTP Basic login with the account password (`api/auth.php`) and its `statistics` endpoint were removed on
+2026-12-11 (they had been off by default since 2026-10-12): any request without a token answers 401.
 
 **Tokens.** Settings > General > API tokens: name it, pick an expiry (90 days by default, or none), Create. The token
 `twp_<id>_<64 hex>` is shown once with a Copy button; the server keeps only its SHA-256. A token belongs to your character
@@ -903,7 +897,7 @@ hold a token: Tripwire stores no alliance per character, so that access could no
 | `GET /api/v1/notes[?systemID=]` | system notes (`html` is sanitised), alias `comments` |
 
 Lists are capped at 5000 rows (`truncated` says when more exist). The old read endpoints work with a token too (`/api/signatures`,
-`/api/wormholes`, `/api/comments`, same output as before; `/api/statistics` does not). Errors are `{"error": "..."}`.
+`/api/wormholes`, `/api/comments`, same output as before). Errors are `{"error": "..."}`.
 
 ```bash
 TOKEN=twp_12_0123...   # from Settings > General > API tokens
@@ -913,17 +907,14 @@ curl -H "Authorization: Bearer $TOKEN" https://tripwire.example.com/api/v1/timer
 curl -H "Authorization: Bearer $TOKEN" "https://tripwire.example.com/api/v1/notes?systemID=31000005"
 ```
 
-**Passwords are off.** `TRIPWIRE_API_PASSWORD_AUTH` defaults to `false`: the old Basic login answers 401 (`/api/v1` never accepts passwords). Move scripts to tokens; set it to `true` only temporarily for a script that can't change yet.
-Basic auth has no rate limit and sends the real account password on every request, which is why it is off.
-
-Files: `api/tokens.inc.php` (tokens, access, rate limit), `api/v1.inc.php` (endpoints), `api/token-auth.php` (the login
-in front of upstream's `api/auth.php`, which `public/api.php` now requires through it: one changed line there),
+Files: `api/tokens.inc.php` (tokens, access, rate limit), `api/v1.inc.php` (endpoints), `api/token-auth.php` (the login,
+required by `public/api.php`),
 `api/wormhole-types.json` (a copy of `tools/wormholes.json`, which is not in the image; a test keeps them equal),
 `public/api_tokens.php` (management: session, CSRF token in `X-CSRF-Token`, `X-Requested-With`, JSON only, same-origin),
 `app/js/fork/api-tokens.js`, `app/js/fork/api-tokens-tab.js`.
 
 - Test: `docker compose -f docker-compose.dev.yml exec -T app php tests/api_tokens_test.php` (library, endpoints, HTTP: CSRF,
-  revoke IDOR, mask admins, the audit entries, the old Basic login) and mocha `app/js-test/fork/api-tokens.test.js`.
+  revoke IDOR, mask admins, the audit entries, Basic refused) and mocha `app/js-test/fork/api-tokens.test.js`.
 
 ### D-scan and local scans
 

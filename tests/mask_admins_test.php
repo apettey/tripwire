@@ -234,21 +234,7 @@ $db->prepare("INSERT INTO fork_mask_defaults (maskID, `defaults`, updatedBy, upd
 check('defaults: stored non-allowed keys are not served', array_keys((array) maskadmin_defaults_load($db, MASK_A)['defaults']), ['sizeTags']);
 $db->prepare('DELETE FROM fork_mask_defaults WHERE maskID = ?')->execute([MASK_A]);
 
-// api/auth.php (the REST API): a blocked character gets no mask data
-$hash = (function () { require_once(__DIR__ . '/../password_hash.php'); $h = new PasswordHash(8, false); return $h->HashPassword('api-test-pw'); })();
-$db->prepare("UPDATE accounts SET password = ? WHERE id = (SELECT userID FROM characters WHERE characterID = ?)")->execute([$hash, MEMBER2]);
-$apiUser = $db->query('SELECT username FROM accounts WHERE id = (SELECT userID FROM characters WHERE characterID = ' . MEMBER2 . ')')->fetchColumn();
-$apiMask = function ($maskID = MASK_A) use ($apiUser) {
-    $code = '$_SERVER["PHP_AUTH_USER"] = ' . var_export($apiUser, true) . '; $_SERVER["PHP_AUTH_PW"] = "api-test-pw"; $_REQUEST["maskID"] = ' . var_export($maskID, true)
-        . '; chdir("/opt/app/public"); require "../db.inc.php"; ob_start(); require "../api/auth.php"; ob_end_clean(); echo "MASK=" . var_export($maskID, true);';
-    return trim((string) shell_exec('php -r ' . escapeshellarg($code) . ' 2>/dev/null'));
-};
-check('api: member reads the mask', $apiMask(), 'MASK=\'' . MASK_A . '\'');
-maskadmin_block($db, MASK_A, $O, MEMBER2, 'api test');
-check('api: blocked member is refused', $apiMask(), 'MASK=NULL');
-check('api: blocked member, non-canonical spelling', $apiMask('990001.00'), 'MASK=NULL');
-maskadmin_unblock($db, MASK_A, $O, MEMBER2);
-check('api: unblocked again', $apiMask(), 'MASK=\'' . MASK_A . '\'');
+// a blocked character's API tokens are refused: tests/api_tokens_test.php (access: blocked in Mask Admin)
 
 // ---- 2. HTTP ----
 // Each logged-in session also gets the CSRF token options.php and masks.php want (csrf.inc.php), like tripwire.php makes it.

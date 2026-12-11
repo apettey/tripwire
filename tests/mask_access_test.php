@@ -5,7 +5,7 @@
 // A character without access to a custom mask selects malformed or foreign mask ids (generated) through options.php,
 // then reads (refresh.php) and writes (comments.php): it must only ever see and write its own masks. A member of the
 // custom mask still gets it, and the Public mask and the dev character's own corporation / personal masks still work.
-// Also: notes of another mask can't be changed by id through comments.php, and the REST API (public/api.php) mask check. Everything it creates is deleted at the end and the dev
+// Also: notes of another mask can't be changed by id through comments.php, and the REST API (public/api.php) refusing password logins. Everything it creates is deleted at the end and the dev
 // user's preferences are put back.
 if (php_sapi_name() !== 'cli') { http_response_code(404); exit(); }
 
@@ -262,30 +262,11 @@ check('own note: deleted', $noteRow($ownID), false);
 [$status] = http('POST', 'comments.php', $jar, http_build_query(['mode' => 'save', 'commentID' => 999999999, 'systemID' => $system, 'comment' => "$marker unknown id"]));
 check('unknown note id: refused', $status, 404);
 
-// 6. REST API (public/api.php, basic auth): another mask's data is refused, own corporation mask works.
-// Password login is off unless TRIPWIRE_API_PASSWORD_AUTH is set (api/token-auth.php): then HTTP must refuse it, and
-// upstream's mask check (api/auth.php + api/signatures/get.php) runs in a CLI PHP instead, as api.php runs it with the switch on.
-$auth = "$user:$password";
-[$status, , $raw] = http('GET', 'api.php?q=/signatures&maskID=' . rawurlencode($ownCorp), $jar, null, [], $auth);
-$passwordAuth = !($status === 401 && strpos($raw, 'Password authentication is turned off') !== false);
-if (!$passwordAuth) check('api password login off: no mask data', strpos($raw, $marker) === false, true);
-$api = function ($maskID) use ($jar, $auth, $passwordAuth, $user, $password) {
-    if ($passwordAuth) return http('GET', 'api.php?q=/signatures&maskID=' . rawurlencode($maskID), $jar, null, [], $auth);
-    $code = '$_SERVER["PHP_AUTH_USER"] = ' . var_export($user, true) . '; $_SERVER["PHP_AUTH_PW"] = ' . var_export($password, true)
-        . '; $_REQUEST["maskID"] = ' . var_export($maskID, true) . '; chdir("/opt/app/public"); require "../db.inc.php"; require "../api/auth.php";'
-        . ' $output = null; include "../api/signatures/get.php"; echo json_encode($output);';
-    $raw = (string) shell_exec('php -r ' . escapeshellarg($code) . ' 2>&1');
-    check("api $maskID (CLI): no PHP message", preg_match('/^(PHP )?(Deprecated|Warning|Notice|Fatal error):/m', $raw), 0);
-    $out = json_decode($raw, true);
-    return [is_array($out) ? 200 : 401, $out, $raw];
-};
-foreach (['991001.0', '991001.00', '991001.0abc', '991002.1', '991003.2', '991003.2x'] as $spelling) {
-    [$status, , $raw] = $api($spelling);
-    check("api $spelling: refused", strpos($raw, $marker) === false && strpos($raw, 'not authorized') !== false, true);
-}
-[$status, $out] = $api($ownCorp);
-check('api own corporation mask: status', $status, 200);
-check('api own corporation mask: returns its signature', in_array($sigIDs[$ownCorp], array_map('intval', array_column(is_array($out) ? $out : [], 'id')), true), true);
+// 6. REST API (public/api.php): the old password login (api/auth.php) was removed, so HTTP Basic gets 401 and no mask data.
+// Token access to masks is tested in tests/api_tokens_test.php.
+[$status, , $raw] = http('GET', 'api.php?q=/signatures&maskID=' . rawurlencode($ownCorp), $jar, null, [], "$user:$password");
+check('api password login: refused', $status, 401);
+check('api password login: no mask data', strpos($raw, $marker) === false, true);
 
 echo ($failures ? "FAILED $failures of $count checks\n" : "OK $count checks\n");
 exit($failures ? 1 : 0);
