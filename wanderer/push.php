@@ -12,7 +12,8 @@
 //                                    Wanderer has one or the update writes it: the API's update would empty it)
 //   PUT    /systems/<solar system id>  {temporary_name}: the chain name of the system (wanderer_push_names; Wanderer's
 //                                    map shows it in place of the system's name); {locked: true}: the one system of a
-//                                    link for one system, when the push added it (wanderer/scope.php)
+//                                    link for one system, unless Wanderer users locked it; {locked: false} when the
+//                                    link stops syncing it (wanderer/scope.php)
 //   DELETE /signatures/<id>, /connections/<id>, /systems/<solar system id> (only a bare system the push added)
 // Every write is made as the map's owner (Wanderer has no other author for Map API writes).
 

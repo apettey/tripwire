@@ -18,6 +18,8 @@ Mask Admin > Wanderer, changing a link on the dev stack. Before: address, map, t
 new "Sync" row (The whole chain / One system only, with the system autocomplete), and "Test connection" saying whether
 the system is on the map and with how many signatures.
 
+Any solar system Tripwire knows can be picked (usually a wormhole system; a chain's k-space or Thera works the same).
+
 ## Settings
 
 No per-user toggle: it is a per-link option a mask admin picks in Mask Admin > Wanderer. The default is "The whole

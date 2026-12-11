@@ -9,9 +9,10 @@
 //           a Wanderer connection: Tripwire's hole with that signature ID keeps its far side, a new one leads to
 //           "Unknown". No other system, no connection, no hole between two systems.
 //   push    only that system's signatures (wanderer_scope_push_desired), and the system itself even with no connection
-//           (no solo systems, push_model.php, doesn't apply to it); the push locks the system when it adds it (Wanderer's
-//           clean-up removes unlocked systems with no connection after about 15 minutes; also when it adds it again, in
-//           the same run) and adds it again when it is gone.
+//           (no solo systems, push_model.php, doesn't apply to it); the push locks the system (Wanderer's clean-up
+//           removes unlocked systems with no connection after about 15 minutes): when it adds it, in the same run, and
+//           one already on the map that Wanderer users haven't locked; it adds it again when it is gone, and unlocks it
+//           when the link stops syncing it (wanderer_push_unlock_systems).
 //           No other system, no connection, no system chain names (a system's chain name is that of the hole leading to
 //           it, which isn't synced); a signature's temporary name goes as usual.
 // A mapping of the link that is outside the scope (the link synced the whole chain before, or another system) is let go
