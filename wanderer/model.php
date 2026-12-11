@@ -814,6 +814,10 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
                 $row = null;
             }
         }
+        // a link for one system: a Wanderer connection's side only knows its far side as "Unknown" (wanderer/scope.php):
+        // what the row has there already (a class) stays
+        if ($row && $kind === 'whsig' && !empty($obj['far']) && (int) ($obj['state']['dest'] ?? 0) === WANDERER_UNKNOWN_GENERIC
+            && isset($row['state']['dest'])) $obj['state']['dest'] = $row['state']['dest'];
         if ($row) {
             $fields = wanderer_changed($row['state'], $obj['state']);
             $changed = $fields;
@@ -1034,6 +1038,13 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
         // another linked map of the mask still has it ($opts['kept'], wanderer_kept_by_other): this link only lets go of it
         // once missing from two snapshots, as a removal (removes nothing, so not counted for the holds)
         if ($still && !empty($opts['kept']) && ($opts['kept'])($row)) {
+            $actions[] = ['op' => (int) ($row['missing'] ?? 0) < 1 ? 'miss' : 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row];
+            continue;
+        }
+        // a link for one system: a wormhole signature whose Tripwire hole leads to a real system (a pilot's hole, or one a
+        // connection's side took) is let go of, never removed: that would take the far side in another system with it
+        $farSide = $row['kind'] === 'whsig' ? ($tw['sigs'][(int) ($row['ids'][2] ?? 0)] ?? null) : null;
+        if (!empty($opts['scope']) && $still && $farSide && (int) $farSide['systemID'] >= 30000000) {
             $actions[] = ['op' => (int) ($row['missing'] ?? 0) < 1 ? 'miss' : 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row];
             continue;
         }

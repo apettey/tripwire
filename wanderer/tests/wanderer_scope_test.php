@@ -164,6 +164,17 @@ check('a side with no ID yet: Tripwire\'s hole taken', array_values(array_map(fu
 $twOther = $twBlank; $twOther['sigs'][1]['signatureID'] = 'zzz999';
 check('a side with another ID: not taken (a hole of its own)', array_values(array_map(function ($a) { return $a['op']; }, array_filter(wanderer_plan($m, [], $twOther, ['scope' => HOLE, 'now' => time()]), function ($a) { return $a['key'] === 's-a'; }))), ['create']);
 
+// a Wanderer user deletes the signature of Tripwire's hole HOLE - J2 (the connection stays): let go of, never removed
+// (that would take J2's side with it)
+$sa = ['whsig:s-a' => maprow('whsig', 's-a', [10, 1, 2], 'adopted', $m['whsigs']['s-a']['state'])];
+$mNoSa = wanderer_model($systems, ['data' => array_values(array_filter($signatures['data'], function ($s) { return $s['id'] !== 's-a'; }))], $structures, 'Map', ['scope' => HOLE]);
+check('signature deleted in Wanderer, its hole leads to a real system: missing, then let go of', [ops(array_filter(wanderer_plan($mNoSa, $sa, $tw, ['scope' => HOLE, 'now' => time()]), function ($a) { return $a['key'] === 's-a'; })),
+    ops(array_filter(wanderer_plan($mNoSa, array_map(function ($r) { $r['missing'] = 1; return $r; }, $sa), $tw, ['scope' => HOLE, 'now' => time()]), function ($a) { return $a['key'] === 's-a'; }))],
+    [['miss whsig s-a'], ['forget whsig s-a']]);
+// a lone wormhole signature known to lead to a class, now a connection's side ("Unknown" there): the class stays
+$cls = ['whsig:s-a' => maprow('whsig', 's-a', [10, 1, 2], 'created', ['dest' => 3] + $m['whsigs']['s-a']['state'])];
+check('a connection\'s side doesn\'t turn a known class into "Unknown"', array_values(array_filter(ops(wanderer_plan($m, $cls, $tw, ['scope' => HOLE, 'now' => time()])), function ($o) { return strpos($o, 's-a') !== false; })), []);
+
 // row in / out of scope
 check('import row in scope', [wanderer_scope_row_in(maprow('sig', 'x', [5]), $tw, HOLE), wanderer_scope_row_in(maprow('sig', 'x', [3]), $tw, HOLE),
     wanderer_scope_row_in(maprow('whsig', 'x', [10, 1, 2]), $tw, HOLE), wanderer_scope_row_in(maprow('whsig', 'x', [10, 2, 1]), $tw, HOLE),

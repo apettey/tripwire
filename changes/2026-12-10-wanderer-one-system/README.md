@@ -85,6 +85,9 @@ No tip: mask admins see the new field when they add or change a link.
   system takes the mask's lock, so a run going on can't lock the old one unseen.
 - Known limits: an import-only link on a map whose only system was the one system, removed, reports "Wanderer returned
   no systems" until the system is back on the map (as a whole-chain link on an empty map); a wormhole signature in Tripwire is always one side of a hole, so when Wanderer drops a synced
-  wormhole signature of the system the import removes that hole with its far side (as for any lone wormhole signature,
-  and as deleting it in Tripwire does); favourite routes (#218) still use the whole map's holes; the system's temporary
+  wormhole signature of the system whose hole still leads to "Unknown" or a class, the import removes that hole (as for
+  any lone wormhole signature, and as deleting it in Tripwire does), while one whose hole leads to a real system is
+  only let go of (its far side is in another system); a push link that gets an empty (broken) answer while the system
+  is on the map, locked by Wanderer users, takes that lock as its own and so unlocks it when the link stops syncing the
+  system (an empty answer can't tell that apart from the system being cleaned up, which needs the lock); favourite routes (#218) still use the whole map's holes; the system's temporary
   name isn't synced as a chain name (it shows in the "From Wanderer" note).
