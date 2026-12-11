@@ -90,9 +90,9 @@ No tip: mask admins see the new field when they add or change a link.
 - On a map that held only the one system, now with none (a Wanderer user deleted it), the push adds that system again
   (and locks it, as any re-add; held after the usual add attempts with nothing seen) instead of holding as a
   whole-chain link does on an empty answer; nothing else is written or removed. A save that changes a push link's
-  system takes the mask's lock, so a run going on can't lock the old one unseen; a save from a form read before
-  another admin changed the link's system is refused ("Someone changed this link meanwhile"), as for its map or
-  direction.
+  system takes the mask's lock, so a run going on can't lock the old one unseen; a save from a form shown before
+  another admin changed the link's system is refused ("Someone changed this link meanwhile"): the form sends the
+  system it was shown with (`scopeWas`), and the server checks it, and the link as read, again under the lock.
 - Known limits: an import-only link on a map whose only system was the one system, removed, reports "Wanderer returned
   no systems" until the system is back on the map (as a whole-chain link on an empty map); a wormhole signature in Tripwire is always one side of a hole, so when Wanderer drops a synced
   wormhole signature of the system whose hole still leads to "Unknown" or a class, the import removes that hole (as for

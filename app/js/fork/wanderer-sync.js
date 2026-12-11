@@ -536,7 +536,8 @@ const wandererSync = {
 		const link = wandererSync.linkOfBox($box);
 		const f = { baseUrl: $box.find(".ws-url").val(), mapSlug: $box.find(".ws-slug").val(), token: $box.find(".ws-token").val(), direction: wandererSync.direction($box.find(".ws-direction").val()),
 			intervalMin: parseInt($box.find(".ws-interval").val(), 10), live: $box.find(".ws-live").is(":checked"), enabled: $box.find(".ws-enabled").is(":checked") };
-		if (link) { f.linkID = link.linkID; }
+		// (the system the form was shown with: the server refuses the save when another admin changed it since, #221)
+		if (link) { f.linkID = link.linkID; f.scopeWas = wandererSync.scopeOf(link); }
 		// one system or the whole chain (#221)
 		const scope = wandererSync.pickScope($box.find(".ws-scope").val(), $box.find(".ws-scope-system").val(),
 			(typeof appData !== "undefined" && appData.systems) || {}, typeof routeDestinations !== "undefined" ? routeDestinations.findByName : null);

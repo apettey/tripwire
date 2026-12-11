@@ -170,6 +170,8 @@ try {
 			if (!is_int($given) && !(is_string($given) && ctype_digit($given))) wanderer_fail(400, 'Pick the system to sync, or the whole chain');
 			$scope = (int) $given;
 		}
+		// (the form shows the link as it was: another admin changed its system since, and this save would undo that)
+		if ($row && array_key_exists('scopeWas', $input) && (!is_int($input['scopeWas']) || $input['scopeWas'] !== wanderer_scope($row))) wanderer_fail(409, 'Someone changed this link meanwhile: reload the page');
 		if ($scope !== 0 && !wanderer_scope_known($scope)) wanderer_fail(400, 'Pick a k-space, wormhole or Pochven system to sync, or the whole chain');
 		if ($newToken === '') {
 			// keep the saved token, but only for the map it was saved for (a token is never sent to another server)
