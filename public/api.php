@@ -8,7 +8,7 @@ if (!TRIPWIRE_API) {
 }
 
 require_once('../db.inc.php');
-require_once('../api/token-auth.php'); // fork: Bearer tokens and /api/v1; includes api/auth.php for password auth
+require_once('../api/token-auth.php'); // fork: Bearer tokens only (password login removed) and /api/v1
 
 header('Content-Type: application/json');
 $output = null;
@@ -27,10 +27,6 @@ if (isset($path[1])) {
     } else if ($path[1] == 'comments') {
         if ($_SERVER['REQUEST_METHOD'] == 'GET') {
             include('../api/comments/get.php');
-        }
-    } else if ($path[1] == 'statistics') {
-        if ($_SERVER['REQUEST_METHOD'] == 'GET') {
-            include('../api/statistics/get.php');
         }
     }
 }

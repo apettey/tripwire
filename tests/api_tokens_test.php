@@ -7,7 +7,7 @@
 //    token's own (a maskID parameter naming another mask is refused), read-only (writes refused), the rate limit, lastUsed throttling.
 // 2. api/v1.inc.php: every endpoint, the data of the token's mask only, validation, notes sanitised, hole types equal tools/wormholes.json.
 // 3. Over HTTP: public/api_tokens.php (CSRF, X-Requested-With, content type, Origin, the session's mask, IDOR on revoke, mask admins,
-//    the audit entries), public/api.php with a Bearer token (/api/v1, the old read endpoints, statistics refused), the old Basic login.
+//    the audit entries), public/api.php with a Bearer token (/api/v1, the old read endpoints, statistics gone), Basic logins refused.
 // Fixtures use fake ids (990xxx characters / corporations, masks 990101.0 and 990102.0) and are deleted at the end.
 if (php_sapi_name() !== 'cli') { http_response_code(404); exit(); }
 
@@ -275,14 +275,6 @@ check('touch: written after 5 minutes', api_token_get($db, $rowU['id'])['lastUse
 $auth($tokenU, 'GET', [], $now + 900, 'not an address');
 check('touch: junk REMOTE_ADDR stored as nothing', api_token_get($db, $rowU['id'])['lastUsedIP'], null);
 
-// the password switch
-putenv('TRIPWIRE_API_PASSWORD_AUTH');
-check('password auth: off by default', api_password_auth_enabled(), false);
-foreach (['false', '0', 'no', 'off', 'FALSE'] as $v) { putenv('TRIPWIRE_API_PASSWORD_AUTH=' . $v); check('password auth: off for ' . $v, api_password_auth_enabled(), false); }
-putenv('TRIPWIRE_API_PASSWORD_AUTH=true');
-check('password auth: on for true', api_password_auth_enabled(), true);
-putenv('TRIPWIRE_API_PASSWORD_AUTH');
-
 // ---- 2. endpoints ----
 $ctxFor = function ($token) use ($auth) { return $auth($token); };
 $ctx = $ctxFor($tokenA);
@@ -435,13 +427,14 @@ check('legacy+token: comments are sanitised', [strpos(api('comments', $httpToken
 check('q cookie can not re-route a token request', [api('v1/chain', $httpToken, 'GET', ['Cookie: q=/statistics'])[1]['holes'] !== null, api('signatures', $httpToken, 'GET', ['Cookie: q=/statistics&characterID=1'])[0]], [true, 200]);
 check('q cookie: /v1 hidden behind a cookie', api('statistics', $httpToken, 'GET', ['Cookie: q=/v1/chain'])[0], 404);
 check('legacy+token: another mask asked for', api('signatures?maskID=' . MASK_B, $httpToken)[0], 403);
-check('legacy+token: statistics are not available to tokens', api('statistics', $httpToken)[0], 404);
+check('legacy+token: statistics endpoint is gone', api('statistics', $httpToken)[0], 404);
 check('legacy+token: unknown', api('whatever', $httpToken)[0], 404);
 
-// the old Basic login is off by default (TRIPWIRE_API_PASSWORD_AUTH unset in the dev stack)
+// the old Basic (account password) login was removed: every request without a token is 401
 $basic = ['Authorization: Basic ' . base64_encode('apitok-test-1:pw-' . MEMBER)];
 list($st, $out) = http('GET', 'api/signatures?maskID=' . MASK_A . '&systemID=' . SYSTEM2, null, null, $basic);
-check('basic: refused by default', $st, 401);
+check('basic: refused', $st, 401);
+check('basic: statistics refused', http('GET', 'api/statistics?maskID=' . MASK_A, null, null, $basic)[0], 401);
 check('basic: wrong password', http('GET', 'api/signatures?maskID=' . MASK_A, null, null, ['Authorization: Basic ' . base64_encode('apitok-test-1:wrong')])[0], 401);
 check('basic: no credentials', http('GET', 'api/signatures?maskID=' . MASK_A, null)[0], 401);
 
