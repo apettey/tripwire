@@ -703,8 +703,9 @@ function wanderer_blank_type($type) {
  * map this run because their system has no connection any more: let go of at once (Tripwire keeps them), not removed.
  * $opts['scope'] (a solar system id, the root of a link for the chain around it, wanderer/scope.php): a mapping of an
  * object the map still has outside that chain ($model['outside']) is removed as one gone from Wanderer when the sync
- * created it, else let go of (missing first; Tripwire keeps it); with the root not on the map, every mapping is let go of
- * so, nothing removed.
+ * created it, else let go of (missing first; Tripwire keeps it). Exceptions: both ways ($opts['both']) what it created is
+ * let go of too; a dismissed mapping is kept as it is; on an answer with no wormhole connection at all ('scopeUnsure')
+ * every mapping outside is kept as it is; with the root not on the map, every mapping is let go of so, nothing removed.
  * $opts['both'] (a link both ways, wanderer/both.php): a field Tripwire has already as Wanderer now does is not written,
  * and an update with nothing left only takes Wanderer's state as the sync's ('rebase'): what the push just sent comes
  * back from Wanderer as a change, and must not be written again (or, for a hole's life, rewritten from Wanderer's coarser

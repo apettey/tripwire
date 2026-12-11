@@ -387,7 +387,8 @@ function wanderer_push_drop_solo(array $desired, array $mapping, array $w, array
  * wanderer_scope_push_desired): the root is needed with no connection or signature too and added again when it is gone
  * (its create has 'lock': locked right after), and locked once (a 'lock' sys action) when that lock failed. A connection
  * or signature mapping Tripwire still has outside the chain ($opts['outside'], wanderer_scope_push_outside: a hole closed)
- * is removed as one gone from Tripwire where the push created it, else forgotten; a system no longer needed, as on the
+ * is removed as one gone from Tripwire where the push created it, else forgotten (both ways, $opts['both'], forgotten
+ * also where it created it; a dismissed one is kept as it is); a system no longer needed, as on the
  * whole chain. A system the push added or locked for a root that isn't the link's any more is unlocked ('unlock' sys
  * action, then forgotten) or forgotten, also on a whole-chain link.
  */

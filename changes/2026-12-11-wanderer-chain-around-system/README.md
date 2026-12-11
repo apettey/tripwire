@@ -52,7 +52,7 @@ No tip: mask admins see the renamed option when they add or change a link.
   - `wanderer_scope_model` for the import;
   - `wanderer_scope_push_desired`, `wanderer_scope_push_outside` and `wanderer_scope_push_actions` for the push.
 - **Import.** The whole-chain model is cut down to the root's part of the Wanderer map. Its holes are created or adopted
-  as on the whole chain. Its chain names are counted from the root as home. Nothing outside the chain is touched.
+  as on the whole chain. Its chain names are counted from the root as home. Other chains on the map aren't brought in.
 - **Push.** It sends the root's part of Tripwire's chain:
   - its systems, connections and signatures;
   - its chain names, with the root as home.
