@@ -1191,7 +1191,7 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
     - With the root off the Wanderer map, the import lets go of everything and removes nothing.
     - With no wormhole connection at all in Wanderer's answer, rows outside the chain are kept.
   - **Changing the root** (or switching from or to the whole chain) lets go of every record of the link, but dismissed
-    ones and the old root's lock record. Nothing is removed on either side.
+    ones, the chain names' records and the push's added / locked system records (the old root's). Nothing is removed on either side.
     - The save unlocks the old root while the push's lock is on, also on a paused link. Disconnect and a save starting
       the link afresh unlock it as well. One Wanderer refuses to unlock is named in the answer and the audit.
   - "Test connection" says whether the root is on the map, and its chain's systems, connections and signatures there.

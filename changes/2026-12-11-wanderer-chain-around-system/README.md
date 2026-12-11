@@ -71,8 +71,9 @@ system's chain.
 - **The mask's home** (Discord settings) stays on the Wanderer map as on the whole chain, also when it has left the
   chain. Layout and chain names start from the root.
 - **Changing the root**, or switching to or from the whole chain, lets go of all the link's records
-  (`wanderer_push_scope_left`). Two kinds of record are kept:
-  - the old root's system record (added / locked), so it can be unlocked;
+  (`wanderer_push_scope_left`). Three kinds of record are kept:
+  - the push's system records marked added or locked (the old root's), so it can be unlocked;
+  - the chain names' records;
   - dismissed records on either side (a pilot or a Wanderer user deleted what the other side still has), so those
     deletes stay respected.
 
