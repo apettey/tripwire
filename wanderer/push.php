@@ -54,7 +54,7 @@ function wanderer_push_fingerprint(PDO $db, $maskID) {
 /** The mask's chain as wanderer_push_desired() takes it */
 function wanderer_push_tw_rows(PDO $db, $maskID) {
     $sigs = [];
-    $stmt = $db->prepare('SELECT id, signatureID, systemID, type, name, lifeLeft FROM signatures WHERE maskID = ?');
+    $stmt = $db->prepare('SELECT id, signatureID, systemID, type, name, lifeLeft, lifeTime FROM signatures WHERE maskID = ?');
     $stmt->execute([(string) $maskID]);
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) $sigs[(int) $r['id']] = $r;
     $holes = [];
@@ -428,7 +428,7 @@ function wanderer_push_run(PDO $db, array $row, array $opts = []) {
     $desired = wanderer_push_keep_links($desired, $w);
     // the chain around one system (wanderer/scope.php): what Tripwire's holes connect to it, the root with no connection too
     $scope = wanderer_scope($row);
-    $comp = $scope ? wanderer_scope_tw_component($sigs, $holes, $scope) : [];
+    $comp = $scope ? wanderer_scope_tw_component($sigs, $holes, $scope, wanderer_scope_cut($mapping, $w, $sigs, $holes)) : [];
     if ($scope) {
         $full = $desired;
         $desired = wanderer_scope_push_desired($desired, $comp, $scope, $w);
@@ -507,10 +507,9 @@ function wanderer_push_run(PDO $db, array $row, array $opts = []) {
     $counts['holes'] = $desired['stats']['holes'];
     $counts['signatures'] = $sent['signatures'];
     $counts['solo'] = $sent['solo'];   // signatures not sent: in a system with no connection
-    $problem = $held ? 'Wanderer returned no systems; not changing anything (if the map really is empty, disconnect and link it again)'
-        : ($counts['errors'] ? $counts['errors'] . ' change(s) could not be written; see the server log'
-        : ($sigsHeld ? 'Wanderer did not list ' . $sigsHeld . ' of the signatures it had; not taking them as deleted yet (only once they stay missing for '
-            . WANDERER_HOLD_RUNS . ' checks and ' . (WANDERER_HOLD_SECONDS / 60) . ' minutes)' : ''));
+    $pruneHeld = 0;
+    foreach ($actions as $a) if (!empty($a['pruneHeld'])) $pruneHeld = (int) $a['pruneHeld'];
+    $problem = wanderer_push_problem($held, (int) $counts['errors'], $sigsHeld, $pruneHeld);
     return ['ok' => true, 'counts' => $counts, 'fingerprint' => $fingerprint, 'mapName' => $name, 'problem' => $problem, 'held' => $held, 'unsent' => $unsent,
         'soloRemoved' => $soloRemoved,
         // the history's words for a problem (not a hold: on purpose); without the count, so repeats group

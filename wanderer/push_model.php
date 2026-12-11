@@ -103,6 +103,20 @@ function wanderer_push_info_same($mine, $have) {
     return (is_array($theirs) ? $theirs : []) == ($merged === null ? [] : json_decode($merged, true));
 }
 
+/**
+ * A push run's problem for the link's status ('' when none): $held (the answer had no systems), $errors (writes that
+ * failed), $sigsHeld (signatures missing at once, held), $pruneHeld (systems pruned off the chain around one system,
+ * held as a big share, #226).
+ */
+function wanderer_push_problem($held, $errors, $sigsHeld, $pruneHeld) {
+    $wait = WANDERER_HOLD_RUNS . ' checks and ' . (WANDERER_HOLD_SECONDS / 60) . ' minutes';
+    if ($held) return 'Wanderer returned no systems; not changing anything (if the map really is empty, disconnect and link it again)';
+    if ($errors) return $errors . ' change(s) could not be written; see the server log';
+    if ($sigsHeld) return 'Wanderer did not list ' . $sigsHeld . ' of the signatures it had; not taking them as deleted yet (only once they stay missing for ' . $wait . ')';
+    if ($pruneHeld) return $pruneHeld . ' system(s) fell off the chain; removing them from the map only once that stays so for ' . $wait . ' (many at once)';
+    return '';
+}
+
 /** Whether a Wanderer time_status is a stable band (not EOL: 1 and 2) */
 function wanderer_push_stable_band($status) {
     return in_array((int) $status, [0, 3, 4, 5, 6], true);
@@ -386,9 +400,11 @@ function wanderer_push_drop_solo(array $desired, array $mapping, array $w, array
  * $opts['scope'] (the root of a link for the chain around one system, wanderer/scope.php; $desired from
  * wanderer_scope_push_desired): the root is needed with no connection or signature too and added again when it is gone
  * (its create has 'lock': locked right after), and locked once (a 'lock' sys action) when that lock failed. A connection
- * or signature mapping Tripwire still has outside the chain ($opts['outside'], wanderer_scope_push_outside: a hole closed)
- * is removed as one gone from Tripwire where the push created it, else forgotten (both ways, $opts['both'], forgotten
- * also where it created it; a dismissed one is kept as it is); a system no longer needed, as on the
+ * or signature mapping Tripwire still has outside the chain ($opts['outside'], wanderer_scope_push_outside: a cut) goes
+ * with its system when that is pruned, else is forgotten (a dismissed one is kept as it is). A system the push has a
+ * record of that is pruned off the chain (no longer needed, on the map, not the root, $opts['home'] or locked by Wanderer
+ * users, and all it is connected to on the map pruned too) is missed, then removed with its connections and signatures,
+ * whoever added them (#226; a big share held as the import's removals, WANDERER_HOLD_*); any other system as on the
  * whole chain. A system the push added or locked for a root that isn't the link's any more is unlocked ('unlock' sys
  * action, then forgotten) or forgotten, also on a whole-chain link.
  */
@@ -530,15 +546,14 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
     }
 
     // Gone from Tripwire: removed from Wanderer (what the push wrote or found), or just forgotten when Wanderer has it no more
+    $deferred = [];   // the chain around one system: what Tripwire still has outside it (decided with the systems, below)
     foreach ($mapping as $mk => $row) {
         if ($row['kind'] === 'sys') continue;
-        // the chain around one system: what Tripwire still has outside it now (a hole closed) goes on below as gone from
-        // Tripwire where the push created it; one it adopted (a Wanderer user's) is let go of, never removed
-        // (both ways, also what it created: removing it here would make the import remove Tripwire's copy as one gone
-        // from Wanderer, wanderer_plan)
+        // the chain around one system: what Tripwire still has outside it now (a cut) is removed with its system when
+        // that is pruned off the chain, else let go of (below, #226)
         // (a dismissed one, a Wanderer user's delete of what Tripwire still has, is kept as it is: respected if it comes back)
         if ($scope && isset($opts['outside'][$mk]) && !empty($row['dismissed'])) continue;
-        if ($scope && isset($opts['outside'][$mk]) && (($row['origin'] ?? '') !== 'created' || $both)) { $actions[] = ['op' => 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row]; continue; }
+        if ($scope && isset($opts['outside'][$mk])) { $deferred[$mk] = $row; continue; }
         $list = $row['kind'] === 'conn' ? 'conns' : 'sigs';
         if (isset($desired[$list][$row['key']])) continue;
         $there = $w[$list][$row['key']] ?? null;
@@ -582,10 +597,92 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
         if ($a['kind'] === 'conn') foreach (explode(':', $a['key']) as $end) $leavingConn[(int) $end] = ($leavingConn[(int) $end] ?? 0) + 1;
         else $leavingSig[$a['key']] = true;
     }
+    // The chain around one system: the systems a cut pruned off the chain (#226). A system the push has a record of that
+    // it no longer needs, on the map, not the root or the mask's home, not one Wanderer users locked (the push locks
+    // only the root), and only when everything it is still connected to on the map (once this run's removals are done;
+    // gates and jump bridges count) is such a system too: one still connected to another chain stays. Removed with
+    // what is in it (missing first: in two snapshots in a row; a big share of what the push keeps waits as the
+    // import's removals do, WANDERER_HOLD_*)
+    $prune = [];
+    $pruneNow = [];
+    // (else what is outside waits: decided on a full answer, one with wormhole connections, as the import's 'scopeUnsure')
+    $pruneRan = $scope && $connsListed && !empty($w['conns']) && !$sigsHeld;
+    if ($pruneRan) {
+        $cand = [];
+        foreach ($mapping as $row) {
+            $id = (int) $row['key'];
+            if ($row['kind'] !== 'sys' || isset($needed[$id]) || isset($holding[$id]) || !isset($w['systems'][$id])) continue;
+            if ($id === $scope || $id === (int) ($opts['home'] ?? 0) || !empty($w['systems'][$id]['locked'])) continue;
+            $cand[$id] = true;
+        }
+        $cut = [];
+        foreach ($actions as $a) if ($a['op'] === 'delete' && $a['kind'] === 'conn') $cut[(string) $a['key']] = true;
+        $adj = [];
+        foreach ([$w['conns'], $w['others']] as $list) foreach ($list as $key => $_) {
+            if (isset($cut[(string) $key])) continue;
+            [$x, $y] = array_map('intval', explode(':', (string) $key));
+            $adj[$x][$y] = $adj[$y][$x] = true;
+        }
+        foreach ($cand as $id => $_) {
+            if (isset($prune[$id])) continue;
+            $seen = [$id => true];
+            $todo = [$id];
+            $all = true;
+            while ($todo) {
+                $x = array_pop($todo);
+                if (!isset($cand[$x])) $all = false;
+                foreach ($adj[$x] ?? [] as $y => $__) if (!isset($seen[$y])) { $seen[$y] = true; $todo[] = $y; }
+            }
+            if ($all) $prune += $seen;
+        }
+        // (the systems, every signature on them, also one Tripwire can't read, and the connections the push has a record of)
+        $objects = count($prune);
+        foreach ($prune as $id => $_) $objects += (int) ($w['sigsAt'][$id] ?? 0);
+        // both ways: a system waits while Tripwire still has something of it (the import removes that first, so it isn't
+        // left in Tripwire when the system goes from the map before the import saw it pruned)
+        $tripwireHas = [];
+        foreach ($deferred as $row) {
+            $ends = $row['kind'] === 'conn' ? array_map('intval', explode(':', (string) $row['key'])) : [(int) explode(':', (string) $row['key'])[0]];
+            if ($row['kind'] === 'conn' && array_filter($ends, function ($e) use ($prune) { return isset($prune[$e]); })) $objects++;
+            foreach ($ends as $e) $tripwireHas[$e] = true;
+        }
+        $kept = count(array_filter($mapping, function ($r) { return empty($r['dismissed']); }));
+        $pruneHeld = $objects >= WANDERER_HOLD_MIN && $objects > WANDERER_HOLD_SHARE * $kept;
+        foreach ($prune as $id => $_) {
+            $row = $mapping['sys:' . $id];
+            $missing = (int) ($row['missing'] ?? 0);
+            $since = (int) ($row['missingSince'] ?? 0);
+            $ready = $missing >= 1 && (!$pruneHeld || ($missing + 1 >= WANDERER_HOLD_RUNS && $since && $since <= $now - WANDERER_HOLD_SECONDS));
+            $waitTw = $both && isset($tripwireHas[$id]);
+            if ($waitTw) $ready = false;
+            // (told as held only when the hold is why: not while it waits for the import)
+            if (!$ready) { $actions[] = ['op' => 'miss', 'kind' => 'sys', 'key' => $row['key'], 'row' => $row] + ($pruneHeld && !$waitTw ? ['pruneHeld' => count($prune)] : []); continue; }
+            $pruneNow[$id] = true;
+            $actions[] = ['op' => 'delete', 'kind' => 'sys', 'key' => $row['key'], 'row' => $row, 'wid' => (string) $id];
+            // its signatures Wanderer users added go with it (one the push has a record of: below)
+            foreach ($w['sigs'] as $sk => $there) {
+                if (strpos((string) $sk, $id . ':') !== 0 || isset($mapping['sig:' . $sk]) || (string) ($there['id'] ?? '') === '') continue;
+                $actions[] = ['op' => 'delete', 'kind' => 'sig', 'key' => (string) $sk, 'row' => null, 'wid' => (string) $there['id']];
+            }
+        }
+    }
+    foreach ($deferred as $mk => $row) {
+        if (!$pruneRan) continue;
+        $ends = $row['kind'] === 'conn' ? array_map('intval', explode(':', (string) $row['key'])) : [(int) explode(':', (string) $row['key'])[0]];
+        $inPrune = array_filter($ends, function ($e) use ($prune) { return isset($prune[$e]); });
+        // outside the chain in a system that isn't pruned (still connected to another chain, the mask's home, locked by
+        // Wanderer users): let go of, never removed
+        if (!$inPrune) { $actions[] = ['op' => 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row]; continue; }
+        if (!array_filter($ends, function ($e) use ($pruneNow) { return isset($pruneNow[$e]); })) continue;   // (removed with its system)
+        $there = $w[$row['kind'] === 'conn' ? 'conns' : 'sigs'][$row['key']] ?? null;
+        $actions[] = $there ? ['op' => 'delete', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row, 'wid' => $there['id'] ?: $row['wid']]
+            : ['op' => 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row];
+    }
     foreach ($mapping as $mk => $row) {
         $id = (int) $row['key'];
-        if ($row['kind'] !== 'sys' || isset($needed[$id]) || isset($holding[$id])) continue;
+        if ($row['kind'] !== 'sys' || isset($needed[$id]) || isset($holding[$id]) || isset($prune[$id])) continue;
         if ($sigsHeld) continue;
+        if ($scope && !$pruneRan && isset($w['systems'][$id])) continue;   // (an unsure answer: decided on a full one, the prune above)
         if ($id === (int) ($opts['home'] ?? 0)) continue;   // the mask's home stays on the map (and the push's) without a connection   // its signatures aren't known this time: decided next run
         // (not one a Wanderer user moved: pinned, or dragged since the push placed it, wanderer_push_dragged)
         if (($row['origin'] ?? '') === 'created' && isset($w['systems'][$id]) && empty($w['systems'][$id]['marked']) && empty($row['state']['pin'])

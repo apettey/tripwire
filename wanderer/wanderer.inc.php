@@ -26,8 +26,8 @@
 // The chain around one system (fork_wanderer_maps.scopeSystemID, wanderer/scope.php): a link may sync the chain around
 // one solar system instead of the whole chain, in its direction: the systems its wormholes lead to, any number of jumps
 // away, with their connections and signatures (the push adds the root with no connection too), never another chain.
-// What later leaves the chain (a hole closed) is removed where the sync created it, else let go of (both ways: let go of
-// on both sides); what it synced before the root changed is let go of, not removed.
+// What later leaves the chain (a connection cut) is pruned: removed on the Wanderer map and, importing, in Tripwire (not
+// the root, the mask's home or a system Wanderer users locked); what it synced before the root changed is let go of.
 //
 // Several links of one mask: each keeps its own mappings (fork_wanderer_objects / fork_wanderer_pushed, by linkID) and
 // status, and runs on its own schedule; runs of one mask take turns (the mask's lock), so two never write its chain at
