@@ -92,4 +92,7 @@ system's chain.
   - `app/js-test/fork/wanderer-sync.test.js`.
 - **Known limits:**
   - Favourite routes (#218) still use the whole map's holes.
+  - After a save that changes the root (or switches to or from the whole chain), the link takes over what it synced
+    before as another's (adopted), notes aside. So when that later leaves the chain (a hole closes), it is let go of
+    rather than removed, and it expires as usual. Only what the link creates after the save is removed when it leaves.
   - A chain that is joined to another one by a new hole takes the other chain in as well, since it is one chain then.

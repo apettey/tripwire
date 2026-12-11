@@ -457,11 +457,14 @@ function wanderer_push_run(PDO $db, array $row, array $opts = []) {
             if (!empty($mapping['conn:' . $key]['dismissed']) || isset($opts['gone']['conn:' . $key]) || (isset($w['others'][$key]) && !isset($w['conns'][$key]))) $skip[$key] = true;
         }
         // (and the map's own wormhole connections that stay: the import's tree has them)
+        // (the chain around one system: one outside it the push only lets go of stays too)
+        $deleting = [];
+        foreach ($actions as $a) if ($a['op'] === 'delete' && $a['kind'] === 'conn') $deleting[(string) $a['key']] = true;
         $extra = [];
         foreach ($w['conns'] as $key => $c) {
             if (isset($withoutSolo['conns'][$key])) continue;
             $m = $mapping['conn:' . $key] ?? null;
-            if ($m && empty($m['dismissed']) && !isset($opts['protect']['conn:' . $key])) continue;   // the push removes it
+            if ($m && empty($m['dismissed']) && !isset($opts['protect']['conn:' . $key]) && (!$scope || isset($deleting[(string) $key]))) continue;   // the push removes it
             $extra[$key] = [(int) $c['source'], (int) $c['target']];
         }
         $names = wanderer_push_names($withoutSolo, $nameRows, $w, $root, $creating, $skip, $extra);

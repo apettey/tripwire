@@ -331,12 +331,14 @@ try {
         ->execute([$mask, 'https://wanderer.test', 'otherworld-chain', ONE, wanderer_seal($F['token']), '1234']);
     for ($i = 0; $i < 2; $i++) wanderer_both_mask($db, linkRow($db, $mask), 'interval');
     check('both ways, chain sent', [$hasConn(ONE, T2), $hasConn(T2, T3), wsig($F, T3, 'REL-333') !== null], [true, true, true]);
+    check('both ways, chain names on the map', [wsys($F, T2)['temporary_name'] ?? null, wsys($F, T3)['temporary_name'] ?? null], ['A', 'AA']);
     $db->prepare('DELETE FROM wormholes WHERE id = ?')->execute([$h1]);
     $db->prepare('DELETE FROM signatures WHERE id IN (?, ?)')->execute([$s1, $s2]);
     for ($i = 0; $i < 5; $i++) { wanderer_both_mask($db, linkRow($db, $mask), 'interval'); $age(); }
     check('both ways, closed in Tripwire: the hole out of the root removed from Wanderer', $hasConn(ONE, T2), false);
     check('both ways, closed in Tripwire: the part that left stays on both sides', [$hasConn(T2, T3), wsig($F, T3, 'REL-333') !== null, $twHole(T2, T3),
         (int) q($db, 'SELECT COUNT(*) n FROM signatures WHERE maskID = ? AND signatureID = "rel333"', [$mask])[0]['n']], [true, true, 1, 1]);
+    check('both ways, closed in Tripwire: the chain names of the part that left not cleared on the map', [wsys($F, T2)['temporary_name'] ?? null, wsys($F, T3)['temporary_name'] ?? null], ['A', 'AA']);
 
     // ---- both ways, a Wanderer user removes a connection: the part that left stays on both sides ----
     cleanup($db, $mask);
