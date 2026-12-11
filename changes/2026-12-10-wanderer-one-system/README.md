@@ -76,7 +76,9 @@ No tip: mask admins see the new field when they add or change a link.
   system goes back to the whole chain both ways (its connection sides lead to "Unknown" in Tripwire); a pure
   improvement otherwise, so not behind a setting.
 - A "From Wanderer" note the sync let go of (outside the scope, or its system off the map) is taken over again when
-  its system is synced again, while no pilot changed it (`wanderer_tw_state`'s `freeNotes`), not written a second time.
+  its system is synced again, while no pilot changed it and it is for the same map (its header names the map;
+  `wanderer_tw_state`'s `freeNotes`), not written a second time. Another map's note is left as it is; one a Disconnect
+  kept for this map is taken over by a link to that map again, as its signatures are.
 - Both ways, the system's "From Wanderer" note doesn't say it is locked while the lock is the push's own (it does for
   a lock Wanderer users set).
 - **Test connection** reports whether the system is on the map and its signature count.

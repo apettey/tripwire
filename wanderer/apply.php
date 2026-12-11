@@ -64,9 +64,12 @@ function wanderer_tw_state(PDO $db, $maskID, array $mapping, $since = null) {
     $stmt = $db->prepare("SELECT o.ids FROM fork_wanderer_objects o JOIN fork_wanderer_maps m ON m.linkID = o.linkID WHERE m.maskID = ? AND o.kind = 'note'");
     $stmt->execute([(string) $maskID]);
     foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $ids) $held[(int) $ids] = true;
-    $stmt = $db->prepare('SELECT id, systemID FROM comments WHERE maskID = ? AND modifiedByID = 0 AND modifiedByName = ? ORDER BY id');
+    $stmt = $db->prepare('SELECT id, systemID, comment FROM comments WHERE maskID = ? AND modifiedByID = 0 AND modifiedByName = ? ORDER BY id');
     $stmt->execute([(string) $maskID, WANDERER_ACTOR]);
-    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) if (!isset($held[(int) $r['id']])) $tw['freeNotes'][(int) $r['systemID']][] = (int) $r['id'];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        // (its header line names the map it was written for: wanderer_note_html)
+        if (!isset($held[(int) $r['id']])) $tw['freeNotes'][(int) $r['systemID']][(int) $r['id']] = wanderer_note_head((string) $r['comment']);
+    }
     try {
         $stmt = $db->prepare('SELECT id, systemID, typeID, name, goneAt FROM fork_structures WHERE maskID = ?');
         $stmt->execute([(string) $maskID]);

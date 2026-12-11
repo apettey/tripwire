@@ -226,9 +226,10 @@ check('the one system: no rebase for its own marker', array_values(array_filter(
 check('the marker is no field: a record without it is no change', wanderer_changed($aWholeMap['whsig:aw1']['state'], $aScoped['whsigs']['aw1']['state']), []);
 
 // a note the sync wrote and let go of (scope moved, system left the map) is taken over again, not written a second time
-$twFree = $tw; $twFree['freeNotes'] = [HOLE => [99, 98]];
+$head = wanderer_note_head($whole['notes'][(string) HOLE]['state']['html']);
+$twFree = $tw; $twFree['freeNotes'] = [HOLE => [97 => wanderer_note_head(wanderer_note_html(['name' => 'x'], 'Another map')), 99 => $head, 98 => $head]];
 $notePlan = array_values(array_filter(wanderer_plan($whole, [], $twFree, ['now' => time()]), function ($a) { return $a['kind'] === 'note'; }));
-check('a note let go of before: taken over (the sync\'s own), another system\'s written', array_map(function ($a) { return [$a['op'], $a['key'], $a['target'] ?? null]; }, $notePlan),
+check('a note let go of before: taken over (the sync\'s own, for this map; not another map\'s), another system\'s written', array_map(function ($a) { return [$a['op'], $a['key'], $a['target'] ?? null]; }, $notePlan),
     [['adopt', (string) HOLE, ['note' => 99, 'origin' => 'created']], ['create', (string) LONE, null]]);
 
 // row in / out of scope

@@ -248,6 +248,12 @@ function wanderer_note_fields(array $sys) {
 }
 
 /** The note's HTML: every value escaped (third-party text), a clear "From Wanderer" heading */
+/** A "From Wanderer" note's header line (with the map it is written for, wanderer_note_html) */
+function wanderer_note_head($html) {
+    $end = strpos((string) $html, '</p>');
+    return $end === false ? '' : substr((string) $html, 0, $end);
+}
+
 function wanderer_note_html(array $f, $mapName) {
     $e = function ($s) { return htmlspecialchars((string) $s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); };
     $lines = ['<p><strong>From Wanderer</strong>' . ($mapName !== '' ? ' (' . $e($mapName) . ')' : '') . ' <em>kept in step by the Wanderer sync; edit it and the sync leaves it alone</em></p>'];
@@ -929,9 +935,10 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
                 }
             }
         } elseif ($kind === 'note') {
-            // the sync's own note there, let go of before (wanderer_tw_state's freeNotes): taken over, not written again
-            foreach ($tw['freeNotes'][(int) $obj['systemID']] ?? [] as $nid) {
-                if (isset($claimedNote[$nid])) continue;
+            // the sync's own note there for the same map (its header), let go of before (wanderer_tw_state's freeNotes):
+            // taken over, not written again; another map's stays as it is
+            foreach ($tw['freeNotes'][(int) $obj['systemID']] ?? [] as $nid => $head) {
+                if (isset($claimedNote[$nid]) || $head !== wanderer_note_head($obj['state']['html'])) continue;
                 $claimedNote[$nid] = true;
                 $target = ['note' => $nid, 'origin' => 'created'];   // (the sync's own, as it was)
                 break;
