@@ -385,7 +385,8 @@ function wanderer_model(array $systems, array $signatures, ?array $structures, $
         if (array_key_exists('visible', $s) && $s['visible'] === false) continue;
         $onMap[$id] = $s;
         if ((int) ($s['status'] ?? 0) === 8 && $out['stats']['homeSystemID'] === null) $out['stats']['homeSystemID'] = $id;
-        $f = wanderer_note_fields($s);
+        // (a link for one system both ways: the push locks that system, so its lock isn't Wanderer's to tell, wanderer/scope.php)
+        $f = wanderer_note_fields(!empty($opts['pushLocks']) && $id === (int) ($opts['scope'] ?? 0) ? ['locked' => false] + $s : $s);
         if ($f) $out['notes'][(string) $id] = ['key' => (string) $id, 'systemID' => $id, 'state' => ['html' => wanderer_note_html($f, (string) $mapName)]];
     }
     $out['stats']['systems'] = count($onMap);

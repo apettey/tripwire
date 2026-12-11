@@ -77,6 +77,9 @@ check('one system: a hole side has the same state keys as a lone wormhole signat
 check('one system: a lone wormhole signature as before (marked as the one system\'s)', $m['whsigs']['s-f'], array_replace_recursive($whole['whsigs']['s-f'], ['state' => ['_scope' => HOLE]]));
 check('one system: its note only, with its temporary name (no hole carries it in)', [array_keys($m['notes']), strpos($m['notes'][(string) HOLE]['state']['html'], 'Temporary name: HQ') !== false],
     [[HOLE], true]);
+$lockedSys = $systems; foreach ($lockedSys['data']['systems'] as &$ls) if ($ls['solar_system_id'] === HOLE) $ls['locked'] = true; unset($ls);
+check('one system both ways: the push\'s lock isn\'t told back in the note', strpos(wanderer_model($lockedSys, $signatures, $structures, 'Map', ['scope' => HOLE, 'pushLocks' => true])['notes'][(string) HOLE]['state']['html'] ?? '', 'Locked on') === false, true);
+check('one system import only: a lock (Wanderer users\') is told', strpos(wanderer_model($lockedSys, $signatures, $structures, 'Map', ['scope' => HOLE])['notes'][(string) HOLE]['state']['html'] ?? '', 'Locked on') !== false, true);
 check('one system: its structures only', array_keys($m['structures']), ['st-1']);
 check('one system: nothing solo, dropped or connected (the plan\'s solo rules don\'t apply)', [$m['solo'], $m['dropped'], $m['connected']], [[], [], []]);
 check('one system: the map\'s counts stay the map\'s', $m['stats']['connections'], 3);
