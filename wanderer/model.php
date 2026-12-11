@@ -822,6 +822,12 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
         if ($row) {
             $fields = wanderer_changed($row['state'], $obj['state']);
             $changed = $fields;
+            // the whole chain keeps what a link for one system wrote as it is: its record isn't the one system's any more
+            // (wanderer/scope.php's '_scope' marker cleared, the state saved as the whole chain has it)
+            if (!$fields && empty($opts['scope']) && isset($row['state']['_scope'])) {
+                $actions[] = ['op' => 'rebase', 'kind' => $kind, 'key' => $obj['key'], 'row' => $row, 'obj' => $obj];
+                continue;
+            }
             // a chain name only where wanderer_name_take says so (also one way: never a blank over a pilot's name)
             if ($fields && ($kind === 'hole' || $kind === 'whsig')) $fields = wanderer_name_fields($kind, $row, $obj, $fields, $tw);
             if ($fields && !empty($opts['both'])) {
@@ -1047,6 +1053,12 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
         // connection's side took) is let go of, never removed: that would take the far side in another system with it
         $farSide = $row['kind'] === 'whsig' ? ($tw['sigs'][(int) ($row['ids'][2] ?? 0)] ?? null) : null;
         if (!empty($opts['scope']) && $still && $farSide && (int) $farSide['systemID'] >= 30000000) {
+            $actions[] = ['op' => (int) ($row['missing'] ?? 0) < 1 ? 'miss' : 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row];
+            continue;
+        }
+        // back on the whole chain, a wormhole signature a link for one system wrote ('_scope') that the whole chain doesn't
+        // have (its connection took another Tripwire hole): let go of, never removed
+        if (empty($opts['scope']) && $still && $row['kind'] === 'whsig' && !empty($row['state']['_scope'])) {
             $actions[] = ['op' => (int) ($row['missing'] ?? 0) < 1 ? 'miss' : 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row];
             continue;
         }

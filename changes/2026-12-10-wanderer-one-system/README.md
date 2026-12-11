@@ -19,7 +19,7 @@ new "Sync" row (The whole chain / One system only, with the system autocomplete)
 the system is on the map and with how many signatures.
 
 Any solar system Wanderer can map can be picked: wormhole, k-space or Pochven (usually a wormhole system; a chain's
-k-space or Thera works the same). Abyssal systems are refused.
+k-space or Thera works the same). Abyssal and other systems Wanderer can't map (32000000 and up) are refused.
 
 ## Settings
 
@@ -61,7 +61,8 @@ No tip: mask admins see the new field when they add or change a link.
   system, so the whole chain's no-solo rule never removes what the link sent there. Back to the whole chain, the sync
   adopts what matches again; a wormhole signature the one-system import wrote that the whole chain leaves out (not
   known which connection it is a side of) is let go of, not removed as a duplicate (its record is marked `_scope`, a
-  key `wanderer_changed` skips). A system being unlocked is left where it is by the layout.
+  key `wanderer_changed` skips), as is one whose connection takes another Tripwire hole (missing first); a record the
+  whole chain keeps as it is loses the marker. A system being unlocked is left where it is by the layout.
   A save that moves or clears the scope (also on a paused link), Disconnect, or a save that starts the link afresh
   takes the push's lock off right away (the systems read under the mask's lock, unlocked after it is let go of (`wanderer_push_locked_systems` /
   `wanderer_push_unlock_systems`, with the token being saved; a system Wanderer hid is unlocked as well; one it has no record of, a 500, is reported). One

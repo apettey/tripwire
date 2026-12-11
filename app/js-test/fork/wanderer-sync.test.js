@@ -382,7 +382,8 @@ describe('wanderer-sync (Mask Admin > Wanderer)', () => {
 			assert.deepStrictEqual(wandererSync.pickScope('one', 'Nowhere', SYSTEMS, find), { id: 0, error: 'Unknown system "Nowhere"' });
 			assert.ok(wandererSync.pickScope('one', 'C3', SYSTEMS, find).error.startsWith('Unknown system'), 'a class is not a system');
 			assert.ok(wandererSync.pickScope('one', '31009999', SYSTEMS, find).error.startsWith('Unknown system'));
-			assert.ok(wandererSync.pickScope('one', 'V-001', Object.assign({ 34000001: { name: 'V-001' } }, SYSTEMS), find).error.startsWith("Wanderer can't map V-001"), 'an Abyssal system');
+			assert.ok(wandererSync.pickScope('one', 'AD001', Object.assign({ 32000001: { name: 'AD001' } }, SYSTEMS), find).error.startsWith("Wanderer can't map AD001"), 'an Abyssal system');
+			assert.ok(wandererSync.pickScope('one', 'V-001', Object.assign({ 34000001: { name: 'V-001' } }, SYSTEMS), find).error.startsWith("Wanderer can't map V-001"), 'a Void system');
 		});
 
 		it('refuses to save a one-system link with no system', () => {

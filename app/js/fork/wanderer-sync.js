@@ -53,7 +53,7 @@ const wandererSync = {
 	/** The one system a link syncs (#221; wanderer/scope.php), or 0: the whole chain */
 	scopeOf: function(link) {
 		const id = Number(link && link.scopeSystemID) || 0;
-		return id >= 30000000 && id < 33000000 ? id : 0;
+		return id >= 30000000 && id < 32000000 ? id : 0;
 	},
 
 	/** A system's name (appData.systems, else the chain's tripwire.systems), else its id */
@@ -75,7 +75,7 @@ const wandererSync = {
 		}
 		if (!id || !(systems || {})[id] || id < 30000000) { return { id: 0, error: "Unknown system \"" + t + "\"" }; }
 		// (Abyssal and other systems Wanderer can't map)
-		if (id >= 33000000) { return { id: 0, error: "Wanderer can't map " + t + ": pick a k-space, wormhole or Pochven system" }; }
+		if (id >= 32000000) { return { id: 0, error: "Wanderer can't map " + t + ": pick a k-space, wormhole or Pochven system" }; }
 		return { id: Number(id), error: "" };
 	},
 

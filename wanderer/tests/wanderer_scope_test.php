@@ -29,6 +29,7 @@ $iso = gmdate('Y-m-d\TH:i:s', time() - 3600) . '.000000Z';
 
 // ---- helpers ----
 check('scope of a link', [wanderer_scope(['scopeSystemID' => HOLE]), wanderer_scope(['scopeSystemID' => 0]), wanderer_scope(null), wanderer_scope(['scopeSystemID' => 5])], [HOLE, 0, 0, 0]);
+check('scope: not an Abyssal system (Wanderer can\'t map it)', [wanderer_scope(['scopeSystemID' => 32000001]), wanderer_scope(['scopeSystemID' => 31999999])], [0, 31999999]);
 check('scope: a string id (as MySQL returns it)', wanderer_scope(['scopeSystemID' => (string) HOLE]), HOLE);
 check('push key in scope', [wanderer_scope_push_key_in('sys', (string) HOLE, HOLE), wanderer_scope_push_key_in('sys', (string) J2, HOLE),
     wanderer_scope_push_key_in('sig', HOLE . ':abc123', HOLE), wanderer_scope_push_key_in('sig', J2 . ':abc123', HOLE), wanderer_scope_push_key_in('conn', HOLE . ':' . J2, HOLE)],
@@ -196,6 +197,29 @@ check('back to the whole chain: the one system\'s lone wormhole signatures let g
 $aWholeMap = array_map(function ($r) { unset($r['state']['_scope']); return $r; }, $aMap);
 check('whole chain as before: its own duplicates removed', array_values(array_filter(ops(wanderer_plan($aWhole, $aWholeMap, $aTw, ['now' => time()])), function ($o) { return strpos($o, 'whsig') !== false; })),
     ['delete whsig aw1', 'delete whsig aw2']);
+// back to the whole chain, a connection's side the one system wrote as a hole of its own (Tripwire's hole there had
+// another ID), now that the connection takes Tripwire's hole: let go of (missing first), never removed
+$bSys = ['data' => ['systems' => [['solar_system_id' => HOLE, 'position_x' => 0, 'position_y' => 0], ['solar_system_id' => J2, 'position_x' => 0, 'position_y' => 0]],
+    'connections' => [['id' => 'bc1', 'solar_system_source' => HOLE, 'solar_system_target' => J2, 'type' => 0, 'time_status' => 0, 'mass_status' => 0]]]];
+$bSigs = ['data' => [wsig('bw1', HOLE, 'ABC-123', 'Wormhole', ['type' => 'N062', 'linked_system_id' => J2])]];
+$bScoped = wanderer_model($bSys, $bSigs, null, 'M', ['scope' => HOLE]);
+$bTw = ['userDeleted' => null, 'notes' => [], 'structures' => [],
+    'sigs' => [1 => ['id' => 1, 'signatureID' => 'def456', 'systemID' => HOLE, 'type' => 'wormhole', 'name' => null], 2 => ['id' => 2, 'signatureID' => null, 'systemID' => J2, 'type' => 'wormhole', 'name' => null],
+        3 => ['id' => 3, 'signatureID' => 'abc123', 'systemID' => HOLE, 'type' => 'wormhole', 'name' => null], 4 => ['id' => 4, 'signatureID' => null, 'systemID' => $U, 'type' => 'wormhole', 'name' => null]],
+    'holes' => [10 => ['id' => 10, 'initialID' => 1, 'secondaryID' => 2, 'type' => null, 'parent' => null, 'life' => 'stable', 'mass' => 'stable'],
+        11 => ['id' => 11, 'initialID' => 3, 'secondaryID' => 4, 'type' => null, 'parent' => null, 'life' => 'stable', 'mass' => 'stable']]];
+$bWhole = wanderer_model($bSys, $bSigs, null, 'M');
+$bOps = function ($missing) use ($bWhole, $bScoped, $bTw) {
+    return array_values(array_filter(ops(wanderer_plan($bWhole, ['whsig:bw1' => maprow('whsig', 'bw1', [11, 3, 4], 'created', $bScoped['whsigs']['bw1']['state'], $missing)], $bTw, ['now' => time()])), function ($o) { return strpos($o, 'whsig') !== false; }));
+};
+check('back to the whole chain, the connection took another hole: the one system\'s hole missing, then let go of', [$bOps(0), $bOps(1)], [['miss whsig bw1'], ['forget whsig bw1']]);
+// a lone wormhole signature the whole chain keeps as it is: its record's marker cleared (a rebase), so the whole chain's
+// rules apply to it from then on
+$lone = ['whsig:s-f' => maprow('whsig', 's-f', [20, 21, 22], 'created', $m['whsigs']['s-f']['state'])];
+$twLone = $tw; $twLone['sigs'][21] = ['id' => 21, 'signatureID' => 'lon001', 'systemID' => HOLE, 'type' => 'wormhole', 'name' => null]; $twLone['sigs'][22] = ['id' => 22, 'signatureID' => null, 'systemID' => 5, 'type' => 'wormhole', 'name' => null];
+$twLone['holes'][20] = ['id' => 20, 'initialID' => 21, 'secondaryID' => 22, 'type' => null, 'parent' => null, 'life' => 'stable', 'mass' => 'stable'];
+check('whole chain keeps a lone one as it is: the marker cleared', array_values(array_filter(ops(wanderer_plan($whole, $lone, $twLone, ['now' => time()])), function ($o) { return strpos($o, 's-f') !== false; })), ['rebase whsig s-f']);
+check('the one system: no rebase for its own marker', array_values(array_filter(ops(wanderer_plan($m, $lone, $twLone, ['scope' => HOLE, 'now' => time()])), function ($o) { return strpos($o, 's-f') !== false; })), []);
 check('the marker is no field: a record without it is no change', wanderer_changed($aWholeMap['whsig:aw1']['state'], $aScoped['whsigs']['aw1']['state']), []);
 
 // row in / out of scope

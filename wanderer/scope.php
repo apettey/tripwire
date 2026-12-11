@@ -48,7 +48,7 @@ function wanderer_scope_name($id, ?array $systems = null) {
 /** A link's scope: the solar system it syncs, or 0 (the whole chain) */
 function wanderer_scope(?array $row) {
     $id = (int) ($row['scopeSystemID'] ?? 0);
-    return $id >= 30000000 && $id < 33000000 ? $id : 0;
+    return $id >= 30000000 && $id < 32000000 ? $id : 0;   // (k-space, Pochven, wormholes; not Abyssal 32xxxxxx and up)
 }
 
 /**
