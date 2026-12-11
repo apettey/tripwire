@@ -534,6 +534,8 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
         // Tripwire where the push created it; one it adopted (a Wanderer user's) is let go of, never removed
         // (both ways, also what it created: removing it here would make the import remove Tripwire's copy as one gone
         // from Wanderer, wanderer_plan)
+        // (a dismissed one, a Wanderer user's delete of what Tripwire still has, is kept as it is: respected if it comes back)
+        if ($scope && isset($opts['outside'][$mk]) && !empty($row['dismissed'])) continue;
         if ($scope && isset($opts['outside'][$mk]) && (($row['origin'] ?? '') !== 'created' || $both)) { $actions[] = ['op' => 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row]; continue; }
         $list = $row['kind'] === 'conn' ? 'conns' : 'sigs';
         if (isset($desired[$list][$row['key']])) continue;

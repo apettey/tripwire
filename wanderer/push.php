@@ -69,12 +69,14 @@ function wanderer_push_tw_rows(PDO $db, $maskID) {
  * wanderer/scope.php): everything it synced is let go of, the import's records and the push's (not a system record the
  * push added or locked for a root, 'added' / 'locked': unlocked after the save, then let go of by the next push run;
  * nor its chain names' records): nothing is removed on either side, and the next run takes over again what is in the new
- * chain. Run under the mask's lock.
+ * chain. A dismissed record on either side (a pilot or a Wanderer user deleted what the other side still has) is kept,
+ * so that delete stays respected. Run under the mask's lock.
  */
 function wanderer_push_scope_left(PDO $db, $linkID) {
-    $db->prepare('DELETE FROM fork_wanderer_objects WHERE linkID = ?')->execute([(int) $linkID]);
+    $db->prepare('DELETE FROM fork_wanderer_objects WHERE linkID = ? AND dismissed = 0')->execute([(int) $linkID]);
     foreach (wanderer_push_mapping($db, (int) $linkID) as $m) {
         if ($m['kind'] === 'sys' && (!empty($m['state']['locked']) || !empty($m['state']['added']))) continue;
+        if (!empty($m['dismissed'])) continue;
         wanderer_push_forget($db, $linkID, $m['kind'], $m['key']);
     }
 }

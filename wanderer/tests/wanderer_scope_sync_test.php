@@ -206,9 +206,11 @@ try {
     // ---- a save that changes the root: everything the link synced let go of, the old root's record kept for its unlock ----
     wanderer_push_save($db, $L['linkID'], 'conn', HOME . ':' . J2, ['origin' => 'created', 'seen' => 1, 'wandererID' => 'c-x', 'state' => []]);
     $db->prepare('INSERT INTO fork_wanderer_objects (linkID, kind, wandererKey, ids, origin, state, updatedAt) VALUES (?, "sig", "s-x", "1", "created", "{}", UTC_TIMESTAMP())')->execute([$L['linkID']]);
+    $db->prepare('INSERT INTO fork_wanderer_objects (linkID, kind, wandererKey, ids, origin, state, dismissed, updatedAt) VALUES (?, "hole", "c-dis", "1", "created", "{}", 1, UTC_TIMESTAMP())')->execute([$L['linkID']]);
+    wanderer_push_save($db, $L['linkID'], 'sig', ONE . ':dis111', ['origin' => 'created', 'seen' => 1, 'wandererID' => 'w-dis', 'dismissed' => 1, 'state' => []]);
     wanderer_push_scope_left($db, $L['linkID']);
-    check('root changed: every record let go of but the old root\'s and the chain names\'', [array_values(array_filter(pushed($db, $mask), function ($p) { return strpos($p, 'tname') !== 0; })), (int) q($db, 'SELECT COUNT(*) n FROM fork_wanderer_objects WHERE linkID = ?', [$L['linkID']])[0]['n']],
-        [['sys ' . ONE], 0]);
+    check('root changed: every record let go of but the old root\'s, the chain names\' and the dismissed ones (deletes stay respected)', [array_values(array_filter(pushed($db, $mask), function ($p) { return strpos($p, 'tname') !== 0; })), (int) q($db, 'SELECT COUNT(*) n FROM fork_wanderer_objects WHERE linkID = ?', [$L['linkID']])[0]['n']],
+        [['sig ' . ONE . ':dis111', 'sys ' . ONE], 1]);
     $db->prepare('DELETE FROM fork_wanderer_pushed WHERE linkID = ?')->execute([$L['linkID']]);
     check('no records: nothing to unlock', wanderer_push_locked_systems($db, $L['linkID']), []);
 
