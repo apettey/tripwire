@@ -226,7 +226,8 @@ try {
 		// (a link for one system, wanderer/scope.php: the systems the push locked that the link no longer syncs, unlocked once
 		// the save is done: all of them when its push records go, else all but the scope it keeps; on the map they were on)
 		$unlock = $row && wanderer_direction($row) !== 'pull' ? wanderer_push_locked_systems($mysql, $linkID, $fresh && !$keepPush ? 0 : $scope) : array();
-		$locked = !$row || $fresh;
+		// (also a change of a push link's one system: a run going on may lock the old one meanwhile, see $unlock)
+		$locked = !$row || $fresh || ($scope !== wanderer_scope($row) && wanderer_direction($row) !== 'pull');
 		if ($locked && !wanderer_lock($mysql, $mask, 10)) wanderer_fail(409, 'A sync is running: try again in a few seconds');
 		$refused = null;
 		try {

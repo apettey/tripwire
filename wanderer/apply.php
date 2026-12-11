@@ -470,9 +470,11 @@ function wanderer_adopt_object(PDO $db, $maskID, $kind, array $obj, array $targe
             $sideA = (int) $s1->id === (int) $target['sig'] ? $s1 : $s2;
             $sideB = $sideA === $s1 ? $s2 : $s1;
             $named = $st + ['sigA' => $st['sig'], 'sigB' => null, 'nameA' => $st['name'] ?? null];
-            if ($write) wanderer_write_hole($db, $w, $sideA, $sideB, $named, ['type', 'parent', 'life', 'mass', 'timeStatus', 'nameA'], true, null, $obj['statusFrom'] ?? null);
-            // (linked as it is: only a chain name its side lacks)
-            elseif (($st['name'] ?? null) !== null && wanderer_name($sideA->name, WANDERER_TW_NAME_MAX) === null) wanderer_write_hole($db, $w, $sideA, $sideB, $named, ['nameA'], true);
+            // (a side with no ID yet gets it: a link for one system's adoption of the hole there, wanderer/scope.php)
+            $fill = wanderer_blank_sig($sideA->signatureID) && ($st['sig'] ?? null) !== null ? ['sigA'] : [];
+            if ($write) wanderer_write_hole($db, $w, $sideA, $sideB, $named, array_merge(['type', 'parent', 'life', 'mass', 'timeStatus', 'nameA'], $fill), true, null, $obj['statusFrom'] ?? null);
+            // (linked as it is: only a chain name its side lacks, and its ID)
+            elseif ($fill || (($st['name'] ?? null) !== null && wanderer_name($sideA->name, WANDERER_TW_NAME_MAX) === null)) wanderer_write_hole($db, $w, $sideA, $sideB, $named, array_merge(['nameA'], $fill), true);
             return [(int) $w->id, (int) $sideA->id, (int) $sideB->id];
         }
         $sig = wanderer_sig_fetch($db, $target['sig']);

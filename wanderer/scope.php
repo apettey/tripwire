@@ -74,7 +74,8 @@ function wanderer_scope_model(array $model, $scope, array $sigNames = []) {
             $st = $h['state'];
             // (which side the type is on, from this side: 'initial' this one, 'secondary' the far one, so a K162 here)
             $parent = $st['parent'] === null ? null : ($st['parent'] === $mine ? 'initial' : 'secondary');
-            $out['whsigs'][(string) $key] = ['key' => (string) $key, 'systemID' => $scope, 'lifeTime' => $h['lifeTime'] ?? null, 'statusFrom' => $h['statusFrom'] ?? null,
+            // ('far': the system the hole leads to, for adopting Tripwire's hole there whose side here has no ID yet)
+            $out['whsigs'][(string) $key] = ['key' => (string) $key, 'systemID' => $scope, 'far' => (int) $h[$end === 'a' ? 'b' : 'a'], 'lifeTime' => $h['lifeTime'] ?? null, 'statusFrom' => $h['statusFrom'] ?? null,
                 'state' => ['sig' => $st['sig' . $side], 'type' => $st['type'], 'parent' => $parent, 'dest' => WANDERER_UNKNOWN_GENERIC,
                     'life' => $st['life'], 'eol' => $st['eol'], 'lifeLength' => $st['lifeLength'], 'mass' => $st['mass'], 'timeStatus' => $st['timeStatus'],
                     'name' => $sigNames[(string) $key] ?? null]];

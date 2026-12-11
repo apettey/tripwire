@@ -901,6 +901,18 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
                 if ($hid !== null && isset($claimedHole[$hid])) $hid = null;
                 if ($hid !== null) $markHole($hid);
                 $target = ['sig' => $sid, 'hole' => $hid];
+            } elseif (!empty($obj['far'])) {
+                // a link for one system: a side of a Wanderer connection (wanderer/scope.php) takes Tripwire's hole between
+                // the same two systems whose side here has no ID yet (the ID is filled in), as the whole chain's hole would
+                foreach ($pairBy[min((int) $obj['systemID'], (int) $obj['far']) . ':' . max((int) $obj['systemID'], (int) $obj['far'])] ?? [] as $hid) {
+                    if (isset($claimedHole[$hid])) continue;
+                    $h = $tw['holes'][$hid];
+                    $here = (int) ($tw['sigs'][(int) $h['initialID']]['systemID'] ?? 0) === (int) $obj['systemID'] ? (int) $h['initialID'] : (int) $h['secondaryID'];
+                    if ((int) ($tw['sigs'][$here]['systemID'] ?? 0) !== (int) $obj['systemID'] || !wanderer_blank_sig($tw['sigs'][$here]['signatureID'] ?? null)) continue;
+                    $markHole($hid);
+                    $target = ['sig' => $here, 'hole' => $hid];
+                    break;
+                }
             }
         } elseif ($kind === 'structure') {
             foreach ($tw['structures'] as $s) {

@@ -150,6 +150,14 @@ check('system gone: its signatures missing first', $sigOps(wanderer_plan($mGone,
 $sMap2 = array_map(function ($r) { $r['missing'] = 1; return $r; }, $sMap);
 check('system gone: then let go of, not removed', $sigOps(wanderer_plan($mGone, $sMap2, $tw, ['scope' => HOLE, 'now' => time()])), ['forget sig s-e', 'forget whsig s-a']);
 
+// Tripwire's hole HOLE - J2 with no ID yet on HOLE's side (just jumped): taken, the ID filled in, no second hole
+$twBlank = $tw; $twBlank['sigs'][1]['signatureID'] = null;
+$pb = wanderer_plan($m, [], $twBlank, ['scope' => HOLE, 'now' => time()]);
+check('a side with no ID yet: Tripwire\'s hole taken', array_values(array_map(function ($a) { return [$a['op'], $a['target'] ?? null]; }, array_filter($pb, function ($a) { return $a['key'] === 's-a'; }))),
+    [['adopt', ['sig' => 1, 'hole' => 10]]]);
+$twOther = $twBlank; $twOther['sigs'][1]['signatureID'] = 'zzz999';
+check('a side with another ID: not taken (a hole of its own)', array_values(array_map(function ($a) { return $a['op']; }, array_filter(wanderer_plan($m, [], $twOther, ['scope' => HOLE, 'now' => time()]), function ($a) { return $a['key'] === 's-a'; }))), ['create']);
+
 // row in / out of scope
 check('import row in scope', [wanderer_scope_row_in(maprow('sig', 'x', [5]), $tw, HOLE), wanderer_scope_row_in(maprow('sig', 'x', [3]), $tw, HOLE),
     wanderer_scope_row_in(maprow('whsig', 'x', [10, 1, 2]), $tw, HOLE), wanderer_scope_row_in(maprow('whsig', 'x', [10, 2, 1]), $tw, HOLE),
@@ -274,6 +282,10 @@ $seenMap = ['sys:' . HOLE => prow('sys', (string) HOLE, '', 'created', ['added' 
 $ep = wanderer_push_plan($sd2, $seenMap, $emptyW, time(), ['scope' => HOLE, 'keepSolo' => true]);
 check('empty map, one system: only the system added again, locked', [ops($ep), $ep[0]['lock'] ?? false], [['create sys ' . HOLE], true]);
 check('empty map, whole chain: held', ops(wanderer_push_plan($desired, $seenMap, $emptyW, time())), ['hold map empty']);
+$theirs = ['sys:' . HOLE => prow('sys', (string) HOLE, '', 'adopted', [])] + $seenMap;
+check('empty map, a system Wanderer users had: added again, not locked', array_key_exists('lock', wanderer_push_plan($sd2, $theirs, $emptyW, time(), ['scope' => HOLE, 'keepSolo' => true])[0]), false);
+$tried = $seenMap; $tried['sys:' . HOLE]['seen'] = false; $tried['sys:' . HOLE]['attempts'] = WANDERER_PUSH_ATTEMPTS;
+check('empty map, added every time and never seen: held', ops(wanderer_push_plan($sd2, $tried, $emptyW, time(), ['scope' => HOLE, 'keepSolo' => true])), ['hold map empty']);
 
 // gone from the map (Wanderer's clean-up, or a Wanderer user) while its signatures were seen there: added again
 $gone = $wFull; unset($gone['systems'][HOLE], $gone['pos'][HOLE]); $gone['sigs'] = [];

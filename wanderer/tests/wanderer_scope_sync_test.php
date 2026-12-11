@@ -198,16 +198,23 @@ try {
     // ---- import of one system: its signatures only, no holes; Tripwire's chain elsewhere untouched ----
     cleanup($db, $mask);
     $own = $sig('own001', J2, 'data', 'A pilot\'s own site in J2');
+    // Tripwire's hole HOME - J2 from a jump: no ID on HOME's side yet (Wanderer has ABC-123 there)
+    $blank = $sig(null, HOME);
+    $jumpedFar = $sig('xyz789', J2);
+    $jumped = $hole($blank, $jumpedFar, 'D383', 'initial');
     $db->prepare('INSERT INTO fork_wanderer_maps (maskID, baseUrl, mapSlug, direction, scopeSystemID, token, tokenHint, intervalMin, enabled, live, updatedAt) VALUES (?, ?, ?, "pull", ?, ?, ?, 2, 1, 0, UTC_TIMESTAMP())')
         ->execute([$mask, 'https://wanderer.test', 'otherworld-chain', HOME, wanderer_seal($F['token']), '1234']);
     $writes = [];
     $r = wanderer_sync_mask($db, linkRow($db, $mask), 'requested');
     check('import ok, nothing written to Wanderer', [$r['ok'], $writes], [true, []]);
-    $sys = array_unique(array_map('intval', array_column(q($db, 'SELECT systemID FROM signatures WHERE maskID = ? AND id <> ?', [$mask, $own]), 'systemID')));
+    $sys = array_unique(array_map('intval', array_column(q($db, 'SELECT systemID FROM signatures WHERE maskID = ? AND id NOT IN (?, ?)', [$mask, $own, $jumpedFar]), 'systemID')));
     sort($sys);
     check('import: signatures in the one system only (and the far sides of its wormhole signatures, to "Unknown")', array_values(array_diff($sys, [HOME, 0, WANDERER_UNKNOWN_GENERIC])), []);
-    check('import: no hole between two systems', (int) q($db, 'SELECT COUNT(*) n FROM wormholes w JOIN signatures a ON a.id = w.initialID JOIN signatures b ON b.id = w.secondaryID WHERE w.maskID = ? AND a.systemID > 30000000 AND b.systemID > 30000000', [$mask])[0]['n'], 0);
+    check('import: no hole between two systems (but the pilots\' own)', (int) q($db, 'SELECT COUNT(*) n FROM wormholes w JOIN signatures a ON a.id = w.initialID JOIN signatures b ON b.id = w.secondaryID WHERE w.maskID = ? AND w.id <> ? AND a.systemID > 30000000 AND b.systemID > 30000000', [$mask, $jumped])[0]['n'], 0);
     check('import: the signatures of the system came in', (int) q($db, 'SELECT COUNT(*) n FROM signatures WHERE maskID = ? AND systemID = ?', [$mask, HOME])[0]['n'] >= 5, true);
+    check('import: the jumped hole\'s side got its ID, no second hole for it', [q($db, 'SELECT signatureID FROM signatures WHERE id = ?', [$blank])[0]['signatureID'],
+        (int) q($db, 'SELECT COUNT(*) n FROM signatures WHERE maskID = ? AND systemID = ? AND signatureID = "abc123"', [$mask, HOME])[0]['n']], ['abc123', 1]);
+    check('import: its far side in J2 as it was', array_map('strval', q($db, 'SELECT s.systemID, s.signatureID FROM wormholes w JOIN signatures s ON s.id = w.secondaryID WHERE w.id = ?', [$jumped])[0]), ['systemID' => (string) J2, 'signatureID' => 'xyz789']);
     check('import: a pilot\'s own site elsewhere untouched', q($db, 'SELECT name FROM signatures WHERE id = ?', [$own])[0]['name'], 'A pilot\'s own site in J2');
     check('import: records for the one system only', array_values(array_filter(array_column(q($db, 'SELECT kind FROM fork_wanderer_objects WHERE linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?)', [$mask]), 'kind'), function ($k) { return $k === 'hole'; })), []);
 

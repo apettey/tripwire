@@ -35,8 +35,8 @@ No tip: mask admins see the new field when they add or change a link.
   for it. `wanderer/scope.php` (new, pure) holds the rules.
 - **Import** (`wanderer_model` / `wanderer_plan` with `scope`): only the system's signatures, note and structures. Each
   side of a Wanderer connection in the system becomes a lone wormhole signature (keyed by its Wanderer signature id, its
-  own temporary name), so a Tripwire hole with that signature ID is adopted with its far side as it is, and nothing is
-  created in another system. The system's signatures count even when it has no connection (no solo rule for it). When
+  own temporary name), so a Tripwire hole with that signature ID is adopted with its far side as it is (also one between
+  the same two systems whose side here has no ID yet: the ID is filled in), and nothing is created in another system. The system's signatures count even when it has no connection (no solo rule for it). When
   the system leaves the Wanderer map (Wanderer's clean-up of an unlocked system with no connection, e.g. on an import
   link, which doesn't lock it), its signatures are let go of (missing first), never removed from Tripwire.
 - **Push** (`wanderer_push_plan` with `scope`, `wanderer/push.php`): the system's signatures only, the system needed with
@@ -61,7 +61,7 @@ No tip: mask admins see the new field when they add or change a link.
 - **Usage:** `forkUsage.track("wandererSync", "one_system")` when a save sets a link to a (new) system; added to the
   feature catalog's `use` actions for `wandererSync`.
 - Upstream files touched: none (all Wanderer files are fork-owned). Fork files: `wanderer/scope.php` (new),
-  `wanderer/model.php`, `wanderer/sync.php`, `wanderer/push_model.php`, `wanderer/push.php`, `wanderer/push_layout.php`,
+  `wanderer/model.php`, `wanderer/apply.php`, `wanderer/sync.php`, `wanderer/push_model.php`, `wanderer/push.php`, `wanderer/push_layout.php`,
   `wanderer/both.php`, `wanderer/wanderer.inc.php`, `public/wanderer.php`, `app/js/fork/wanderer-sync.js`,
   `app/css/fork/wanderer-sync.css`, `docker/README.md`.
 - Tests: `wanderer/tests/wanderer_scope_test.php` (new: the import model and plan, the push's desired objects, plan,
@@ -75,7 +75,9 @@ No tip: mask admins see the new field when they add or change a link.
   connection, not on the map), the push added J120335 and the site, then locked it; the map's other 6 systems and 4
   connections were untouched, and Tripwire kept every signature.
 - On a map that held only the one system, now with none (a Wanderer user deleted it), the push adds that system again
-  (and locks it) instead of holding as a whole-chain link does on an empty answer; nothing else is written or removed.
+  (locked when it is the push's own; held after the usual add attempts with nothing seen) instead of holding as a
+  whole-chain link does on an empty answer; nothing else is written or removed. A save that changes a push link's
+  system takes the mask's lock, so a run going on can't lock the old one unseen.
 - Known limits: an import-only link on a map whose only system was the one system, removed, reports "Wanderer returned
   no systems" until the system is back on the map (as a whole-chain link on an empty map); a wormhole signature in Tripwire is always one side of a hole, so when Wanderer drops a synced
   wormhole signature of the system the import removes that hole with its far side (as for any lone wormhole signature,
