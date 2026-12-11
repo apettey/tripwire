@@ -998,7 +998,9 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
         // a link for the chain around one system ($opts['scope'], wanderer/scope.php): a dismissed record of what the map
         // still has outside the chain (a pilot deleted it in Tripwire) is kept as it is, so the delete stays respected if
         // that part of the chain comes back, as on the whole chain while Wanderer lists it
-        if (!empty($opts['scope']) && !empty($row['dismissed']) && isset($model['outside'][$mk])) continue;
+        // (not a signature in a system with no connection: let go of as on the whole chain, below)
+        if (!empty($opts['scope']) && !empty($row['dismissed']) && isset($model['outside'][$mk])
+            && !(in_array($row['kind'], ['sig', 'whsig'], true) && isset($model['soloSys'][$row['key']]))) continue;
         // ... whose root is gone from the map
         // (Wanderer's clean-up of an unlocked system with no connection, or a Wanderer user): there is no chain to tell
         // what left it, so everything is let go of (missing first), never removed

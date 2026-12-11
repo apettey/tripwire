@@ -35,9 +35,10 @@ deletes the connection 31000300 - 31000301, and the push runs again.
     by time, like the push's existing signature hold: Mask Admin's "Remove them now" doesn't apply to it. The link's
     status says so.
   - Nothing is pruned on an answer without wormhole connections (as the import's unsure rule).
-  - Signatures Tripwire can't read count for the hold and go with the system as Wanderer removes it.
+  - Signatures Tripwire can't read count for the hold; they are hidden with the system (Wanderer keeps them, and
+    shows them again if the system comes back), as the push can't name them to remove them.
   - A connection a Wanderer user deleted (a dismissed record the map had shown; not a write Wanderer refused, nor one
-    drawn again) cuts the chain for the push too
+    drawn again, nor one at end of life in Tripwire, which Wanderer removes on its own) cuts the chain for the push too
     (`wanderer_scope_cut`, `wanderer/scope.php`), so a push-only link prunes on the map while Tripwire keeps its hole.
 - **Import** (`wanderer/model.php`, `wanderer/scope.php`):
   - What lies outside the chain in a pruned system (`$model['pruned']`) is removed from Tripwire as one gone from

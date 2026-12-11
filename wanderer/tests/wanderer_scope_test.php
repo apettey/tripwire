@@ -151,6 +151,8 @@ check('left the chain into a locked system: let go of', [opsOf(wanderer_plan($ml
 // a site in a system left with no connection (solo): removed where the chain pruned it; let go of on the whole chain
 $soloRow = ['sig:s-h' => maprow('sig', 's-h', [41], 'adopted', ['sig' => 'GAS-001'], 1)];
 $twH = $tw; $twH['sigs'][41] = ['id' => 41, 'signatureID' => 'gas001', 'systemID' => LONE, 'type' => 'gas', 'name' => null];
+$soloDis = ['sig:s-h' => array_merge($soloRow['sig:s-h'], ['dismissed' => true])];
+check('solo system off the chain, a dismissed record: not kept forever (as on the whole chain)', opsOf(wanderer_plan($m, $soloDis, $twH, ['scope' => ROOT, 'now' => time()]), 'sig', 's-h') !== [], true);
 check('solo system off the chain: its site removed (pruned); the whole chain lets go of it', [opsOf(wanderer_plan($m, $soloRow, $twH, ['scope' => ROOT, 'now' => time()]), 'sig', 's-h'),
     opsOf(wanderer_plan($whole, $soloRow, $twH, ['now' => time()]), 'sig', 's-h')], [['delete>delete'], ['forget']]);
 // a dismissed record (a pilot deleted it in Tripwire, the map still has it) outside the chain, or with the root off the
@@ -286,6 +288,11 @@ $big = $pmap; $big['sys:' . O1]['missing'] = 1; $big['sys:' . O2]['missing'] = 1
 $wBig = $wFull; for ($i = 0; $i < 4; $i++) $wBig['systems'][31000510 + $i] = ['marked' => false, 'locked' => false];
 $pBig = wanderer_push_plan($sd, $big, $wBig, time(), ['scope' => ROOT, 'outside' => $out]);
 check('pruned, a big share: held (missing again), told (pruneHeld: the systems held)', [opsOf($pBig, 'sys', O1), max(array_map(function ($a) { return (int) ($a['pruneHeld'] ?? 0); }, $pBig))], [['miss'], 6]);
+$pBigBoth = wanderer_push_plan($sd, $big, $wBig, time(), ['scope' => ROOT, 'outside' => $out, 'both' => true]);
+$o1 = array_values(array_filter($pBigBoth, function ($a) { return $a['kind'] === 'sys' && (string) $a['key'] === (string) O1; }));
+check('both ways, a system waiting for the import: not told as held (the others are)', [opsOf($pBigBoth, 'sys', O1), isset($o1[0]['pruneHeld']), max(array_map(function ($a) { return (int) ($a['pruneHeld'] ?? 0); }, $pBigBoth))], [['miss'], false, 6]);
+check('status: the push\'s prune hold told, after the other problems', [wanderer_push_problem(false, 0, 0, 6), wanderer_push_problem(false, 0, 0, 0), strpos(wanderer_push_problem(false, 2, 0, 6), '2 change(s)') === 0],
+    ['6 system(s) fell off the chain; removing them from the map only once that stays so for ' . WANDERER_HOLD_RUNS . ' checks and ' . (WANDERER_HOLD_SECONDS / 60) . ' minutes (many at once)', '', true]);
 $bigOld = array_map(function ($r) { if ($r['kind'] === 'sys') { $r['missing'] = WANDERER_HOLD_RUNS; $r['missingSince'] = time() - WANDERER_HOLD_SECONDS - 60; } return $r; }, $big);
 check('pruned, a big share: removed once missing long enough', opsOf(wanderer_push_plan($sd, $bigOld, $wBig, time(), ['scope' => ROOT, 'outside' => $out]), 'sys', O1), ['delete']);
 // with a partial answer (no connections listed): what is outside waits, nothing forgotten or removed
@@ -298,6 +305,8 @@ check('no connections listed: outside rows wait, nothing pruned', [opsOf($pn, 'c
 // a connection a Wanderer user deleted that Tripwire still has (dismissed): a cut for the push
 check('cut: a dismissed connection record', wanderer_scope_cut(['conn:a' => ['kind' => 'conn', 'key' => $key(J2, J3), 'dismissed' => true, 'seen' => true], 'conn:b' => ['kind' => 'conn', 'key' => $key(ROOT, J2), 'dismissed' => false]]), [$key(J2, J3) => true]);
 check('cut: not a connection Wanderer refused (dismissed after its attempts, never seen)', wanderer_scope_cut(['conn:a' => ['kind' => 'conn', 'key' => $key(J2, J3), 'dismissed' => true, 'seen' => false]]), []);
+check('cut: not one at end of life in Tripwire (Wanderer removes those on its own)', wanderer_scope_cut(['conn:a' => ['kind' => 'conn', 'key' => $key(J2, J3), 'dismissed' => true, 'seen' => true, 'state' => ['time_status' => 1]],
+    'conn:b' => ['kind' => 'conn', 'key' => $key(ROOT, J2), 'dismissed' => true, 'seen' => true, 'state' => ['time_status' => 0]]]), [$key(ROOT, J2) => true]);
 check('cut: not once a Wanderer user drew it again', wanderer_scope_cut(['conn:a' => ['kind' => 'conn', 'key' => $key(J2, J3), 'dismissed' => true, 'seen' => true]], ['conns' => [$key(J2, J3) => ['id' => 'c-2']]]), []);
 check('cut: Tripwire\'s chain stops there', array_keys(wanderer_scope_tw_component($twSigs, $twHoles, ROOT, [$key(J2, J3) => true])), [ROOT, J2]);
 $pdis = ['conn:' . $key(O1, O2) => array_merge(prow('conn', $key(O1, O2), 'c-3'), ['dismissed' => true])];

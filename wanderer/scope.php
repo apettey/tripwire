@@ -93,12 +93,18 @@ function wanderer_scope_tw_component(array $sigs, array $holes, $root, array $cu
  * The connections a Wanderer user deleted that Tripwire still has (the push's dismissed connection records of $mapping,
  * wanderer_push_mapping): a cut for the chain around one system's push (#226), so what is past it is pruned on the
  * Wanderer map, also when the link doesn't import (Tripwire keeps its hole then). Only one the map had ('seen': not a
- * write Wanderer refused, dismissed after its attempts), and not one the map has again ($w:
+ * write Wanderer refused, dismissed after its attempts), not one at end of life in Tripwire (Wanderer's own clean-up
+ * removes those), and not one the map has again ($w:
  * wanderer_push_index; a Wanderer user drew it again): the chain goes on through it.
  */
 function wanderer_scope_cut(array $mapping, array $w = []) {
     $out = [];
-    foreach ($mapping as $m) if ($m['kind'] === 'conn' && !empty($m['dismissed']) && !empty($m['seen']) && !isset($w['conns'][(string) $m['key']])) $out[(string) $m['key']] = true;
+    foreach ($mapping as $m) {
+        if ($m['kind'] !== 'conn' || empty($m['dismissed']) || empty($m['seen']) || isset($w['conns'][(string) $m['key']])) continue;
+        // (not one Tripwire has at end of life: Wanderer removes those on its own, which is no user's cut)
+        if (isset($m['state']['time_status']) && !wanderer_push_stable_band($m['state']['time_status'])) continue;
+        $out[(string) $m['key']] = true;
+    }
     return $out;
 }
 

@@ -320,6 +320,22 @@ try {
     check('left the chain: J2\'s own part kept', in_array(min(J2, AMAMAKE) . ':' . max(J2, AMAMAKE), $pairs(), true), true);
     check('left the chain: the pilot\'s own site in the other chain untouched', q($db, 'SELECT name FROM signatures WHERE id = ?', [$own])[0]['name'], 'A pilot\'s own site in S1');
 
+    // ---- import only: a Wanderer user cuts J2 - Amamake; Amamake (nothing guarded) is pruned out of Tripwire (#226) ----
+    cleanup($db, $mask);
+    $F = fixture();
+    $F['signatures'][] = array_merge($F['signatures'][0], ['id' => 'sig-am', 'solar_system_id' => AMAMAKE, 'eve_id' => 'AMA-001', 'group' => 'Data Site', 'name' => 'Site in Amamake', 'type' => null, 'linked_system_id' => null, 'temporary_name' => null, 'description' => null, 'custom_info' => null, 'deleted' => false]);
+    $db->prepare('INSERT INTO fork_wanderer_maps (maskID, baseUrl, mapSlug, direction, scopeSystemID, token, tokenHint, intervalMin, enabled, live, updatedAt) VALUES (?, ?, ?, "pull", ?, ?, ?, 2, 1, 0, UTC_TIMESTAMP())')
+        ->execute([$mask, 'https://wanderer.test', 'otherworld-chain', J2, wanderer_seal($F['token']), '1234']);
+    wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
+    $siteIn = function ($sid) use ($db, $mask) { return (int) q($db, 'SELECT COUNT(*) n FROM signatures WHERE maskID = ? AND signatureID = ?', [$mask, $sid])[0]['n']; };
+    check('import only: Amamake\'s site came in', $siteIn('ama001'), 1);
+    $F['connections'] = array_values(array_filter($F['connections'], function ($c) { return [min($c['solar_system_source'], $c['solar_system_target']), max($c['solar_system_source'], $c['solar_system_target'])] !== [min(J2, AMAMAKE), max(J2, AMAMAKE)]; }));
+    wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
+    check('import only, cut: one run, still there (missing first)', $siteIn('ama001'), 1);
+    wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
+    check('import only, cut: Amamake\'s site and the hole to it removed from Tripwire; J2\'s chain kept',
+        [$siteIn('ama001'), in_array(min(J2, AMAMAKE) . ':' . max(J2, AMAMAKE), $pairs(), true), in_array(min(HOME, J2) . ':' . max(HOME, J2), $pairs(), true)], [0, false, true]);
+
     // ---- both ways: the chain around HOME both ways; another Tripwire chain stays out; a second run writes nothing ----
     cleanup($db, $mask);
     $F = fixture();

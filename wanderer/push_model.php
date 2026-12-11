@@ -103,6 +103,20 @@ function wanderer_push_info_same($mine, $have) {
     return (is_array($theirs) ? $theirs : []) == ($merged === null ? [] : json_decode($merged, true));
 }
 
+/**
+ * A push run's problem for the link's status ('' when none): $held (the answer had no systems), $errors (writes that
+ * failed), $sigsHeld (signatures missing at once, held), $pruneHeld (systems pruned off the chain around one system,
+ * held as a big share, #226).
+ */
+function wanderer_push_problem($held, $errors, $sigsHeld, $pruneHeld) {
+    $wait = WANDERER_HOLD_RUNS . ' checks and ' . (WANDERER_HOLD_SECONDS / 60) . ' minutes';
+    if ($held) return 'Wanderer returned no systems; not changing anything (if the map really is empty, disconnect and link it again)';
+    if ($errors) return $errors . ' change(s) could not be written; see the server log';
+    if ($sigsHeld) return 'Wanderer did not list ' . $sigsHeld . ' of the signatures it had; not taking them as deleted yet (only once they stay missing for ' . $wait . ')';
+    if ($pruneHeld) return $pruneHeld . ' system(s) fell off the chain; removing them from the map only once that stays so for ' . $wait . ' (many at once)';
+    return '';
+}
+
 /** Whether a Wanderer time_status is a stable band (not EOL: 1 and 2) */
 function wanderer_push_stable_band($status) {
     return in_array((int) $status, [0, 3, 4, 5, 6], true);
@@ -639,8 +653,10 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
             $missing = (int) ($row['missing'] ?? 0);
             $since = (int) ($row['missingSince'] ?? 0);
             $ready = $missing >= 1 && (!$pruneHeld || ($missing + 1 >= WANDERER_HOLD_RUNS && $since && $since <= $now - WANDERER_HOLD_SECONDS));
-            if ($both && isset($tripwireHas[$id])) $ready = false;
-            if (!$ready) { $actions[] = ['op' => 'miss', 'kind' => 'sys', 'key' => $row['key'], 'row' => $row] + ($pruneHeld ? ['pruneHeld' => count($prune)] : []); continue; }
+            $waitTw = $both && isset($tripwireHas[$id]);
+            if ($waitTw) $ready = false;
+            // (told as held only when the hold is why: not while it waits for the import)
+            if (!$ready) { $actions[] = ['op' => 'miss', 'kind' => 'sys', 'key' => $row['key'], 'row' => $row] + ($pruneHeld && !$waitTw ? ['pruneHeld' => count($prune)] : []); continue; }
             $pruneNow[$id] = true;
             $actions[] = ['op' => 'delete', 'kind' => 'sys', 'key' => $row['key'], 'row' => $row, 'wid' => (string) $id];
             // its signatures Wanderer users added go with it (one the push has a record of: below)

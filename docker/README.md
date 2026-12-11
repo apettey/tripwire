@@ -1190,9 +1190,10 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
       connections and signatures: missing in one snapshot, removed in the next. Only when everything still connected
       to it on the map (gates and jump bridges count) has fallen off too; a big share waits as the whole chain's
       removals do (`WANDERER_HOLD_*`), shown in the link's status, but it releases only by time, like the push's
-      signature hold: Mask Admin's "Remove them now" doesn't apply to it. Signatures Tripwire can't read go with the
-      system as Wanderer removes it. Only on an answer with wormhole connections. A connection a Wanderer user deleted cuts the chain for the push too
-      (not one Wanderer refused, nor one drawn again).
+      signature hold: Mask Admin's "Remove them now" doesn't apply to it. Signatures Tripwire can't read are hidden
+      with the system (Wanderer keeps them, and shows them again if the system comes back). Only on an answer with wormhole connections. A connection a Wanderer user deleted cuts the chain for the push too
+      (not one Wanderer refused, one at end of life in Tripwire, which Wanderer removes on its own, nor one drawn
+      again).
     - Import: its holes, sites and notes are removed from Tripwire as ones gone from Wanderer (two snapshots, holds;
       approvable in Mask Admin as usual).
       Structures are let go of, not marked gone: they are still there.
