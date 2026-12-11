@@ -291,7 +291,9 @@ function wanderer_push_apply(PDO $db, $linkID, $base, $slug, $token, array $acti
         if ($a['op'] === 'update' && $wid !== '') {
             $r = wanderer_request('PUT', $base, $path . '/signatures/' . rawurlencode($wid), $token, wanderer_push_sig_body($a['obj'], $a['fields'], $a['have'] ?? []));
         } else {
-            $r = wanderer_request('POST', $base, $path . '/signatures', $token, wanderer_push_sig_body($a['obj'], null, $a['have'] ?? []));
+            $body = wanderer_push_sig_body($a['obj'], null, $a['have'] ?? []);
+            if (!empty($a['nolink'])) unset($body['linked_system_id']);   // (one system: wanderer_scope_push_actions)
+            $r = wanderer_request('POST', $base, $path . '/signatures', $token, $body);
         }
         if ($r['error'] !== null) { $fail($a, $r); if ($counts['fatal']) return $counts; continue; }
         $got = (string) ($r['json']['data']['id'] ?? '');
@@ -437,6 +439,7 @@ function wanderer_push_run(PDO $db, array $row, array $opts = []) {
     $held = $actions && $actions[0]['op'] === 'hold';
     // (one system: the map's connections all stay, those the link sent before too: it lets go of them)
     if (!$held) $actions = wanderer_push_layout($actions, $desired, $scope ? array_filter($mapping, function ($m) { return $m['kind'] !== 'conn'; }) : $mapping, $w, $opts['home'], $opts);
+    if ($scope) $actions = wanderer_scope_push_actions($actions, $scope, $w);
     $sigsHeld = $actions && $actions[0]['op'] === 'holdsigs' ? (int) $actions[0]['key'] : 0;
     // the systems' chain names (a system the push adds this run is named on the next, once it is on the map)
     $names = ['actions' => [], 'pending' => 0];

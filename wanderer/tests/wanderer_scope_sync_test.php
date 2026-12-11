@@ -62,9 +62,10 @@ const ONE = 31000200;    // J120335: not on the Wanderer map, no connection
 
 $F = fixture();
 $writes = [];
+$posted = [];   // the signatures' POST bodies
 $refuse = false;
 wanderer_resolver(function ($host) { return ['203.0.113.20']; });
-wanderer_transport(function ($url, $headers, $pin, $method = 'GET', $body = null) use (&$F, &$writes, &$refuse) {
+wanderer_transport(function ($url, $headers, $pin, $method = 'GET', $body = null) use (&$F, &$writes, &$refuse, &$posted) {
     if ($refuse && $method === 'PUT') return $refuse === 404 ? [404, '{"error":"Not found"}', null] : ($refuse === 500 ? [500, '{"error":"Internal server error"}', null] : [503, '{"error":"unavailable"}', null]);
     if (!in_array('Authorization: Bearer ' . $F['token'], $headers, true)) return [401, '{"error":"Unauthorized (invalid token for map)"}', null];
     $path = parse_url($url, PHP_URL_PATH);
@@ -72,6 +73,7 @@ wanderer_transport(function ($url, $headers, $pin, $method = 'GET', $body = null
     if (!preg_match('~^/api/maps/otherworld-chain/(.+)$~', $path, $m)) return [404, '{}', null];
     if ($method !== 'GET') {
         $writes[] = $method . ' ' . $m[1] . ($method === 'PUT' && strpos($m[1], 'systems/') === 0 ? ' ' . $body : '');
+        if ($method === 'POST' && $m[1] === 'signatures') $posted[] = json_decode($body, true);
         [$status, $answer] = wm_write($F, $method, $m[1], $query, $body === null ? null : json_decode($body, true));
         return [$status, $answer === null ? '' : json_encode($answer), null];
     }
@@ -321,6 +323,22 @@ try {
     wanderer_both_mask($db, linkRow($db, $mask), 'interval');
     check('one system both ways, back to the whole chain: Wanderer\'s links as they were', array_values(array_filter(array_map(function ($s) { return $s['solar_system_id'] === HOME && !$s['deleted'] && !empty($s['linked_system_id']) ? $s['eve_id'] . '>' . $s['linked_system_id'] : null; }, $F['signatures']))), $linkedBefore);
     check('one system both ways, back to the whole chain: no second hole in the system', $holesAt(), $holesBefore);
+
+    // ---- a push of one system taking over a Wanderer signature whose connection a Wanderer user removed (its link
+    // stays on the signature): the POST leaves the link out (with it, Wanderer adds the connection again) ----
+    cleanup($db, $mask);
+    $F = fixture();
+    $F['connections'] = array_values(array_filter($F['connections'], function ($c) {
+        return [min($c['solar_system_source'], $c['solar_system_target']), max($c['solar_system_source'], $c['solar_system_target'])] !== [min(HOME, J2), max(HOME, J2)];
+    }));
+    check('stale link: Wanderer\'s signature still links J2, no connection', (int) wsig($F, HOME, 'ABC-123')['linked_system_id'], J2);
+    $hole($sig('abc123', HOME, 'wormhole'), $sig('xyz789', J2), 'D383', 'initial');
+    $db->prepare('INSERT INTO fork_wanderer_maps (maskID, baseUrl, mapSlug, direction, scopeSystemID, token, tokenHint, intervalMin, enabled, live, updatedAt) VALUES (?, ?, ?, "push", ?, ?, ?, 2, 1, 0, UTC_TIMESTAMP())')
+        ->execute([$mask, 'https://wanderer.test', 'otherworld-chain', HOME, wanderer_seal($F['token']), '1234']);
+    $posted = [];
+    check('stale link: push ok', wanderer_push_mask($db, linkRow($db, $mask), 'requested')['ok'], true);
+    check('stale link: the signature taken over, with no link sent; Wanderer\'s kept', [count($posted) > 0, array_filter($posted, function ($b) { return array_key_exists('linked_system_id', $b); }), (int) wsig($F, HOME, 'ABC-123')['linked_system_id']],
+        [true, [], J2]);
 } finally {
     cleanup($db, $mask);
     wanderer_transport(null, true);

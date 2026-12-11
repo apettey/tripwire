@@ -268,6 +268,14 @@ check('push one system: a link Wanderer has already, its connection gone: kept (
 check('whole chain: Wanderer\'s link kept where Tripwire doesn\'t know the far side', wanderer_push_keep_links($dk, $wk)['sigs'][HOLE . ':abc123']['state']['linked_system_id'], J2);
 $dz = $dk; $dz['sigs'][HOLE . ':abc123']['state']['linked_system_id'] = J3;
 check('whole chain: a far side Tripwire knows wins', wanderer_push_keep_links($dz, $wk)['sigs'][HOLE . ':abc123']['state']['linked_system_id'], J3);
+// a POST (create / adopt) whose link leads along no connection: marked so the link is left out (Wanderer adds the connection)
+$adopt = function ($state, $have) { return ['op' => 'adopt', 'kind' => 'sig', 'key' => HOLE . ':abc123', 'obj' => ['key' => HOLE . ':abc123', 'systemID' => HOLE, 'state' => $state], 'have' => $have]; };
+$st = $desired['sigs'][HOLE . ':abc123']['state'];
+$pa = wanderer_scope_push_actions([$adopt(['linked_system_id' => J2] + $st, ['linked_system_id' => J2]), $adopt(['linked_system_id' => null] + $st, ['linked_system_id' => J3]),
+    array_merge($adopt(['linked_system_id' => J2] + $st, ['linked_system_id' => J2]), ['op' => 'update']), $adopt(['linked_system_id' => null] + $st, [])], HOLE, $wn);
+check('push one system: a POST with a link along no connection leaves it out (Tripwire\'s, or Wanderer\'s sent back); an update, or no link, as it is',
+    array_map(function ($a) { return !empty($a['nolink']); }, $pa), [true, true, false, false]);
+check('push one system: ... a link along a connection the map has is sent', empty(wanderer_scope_push_actions([$adopt(['linked_system_id' => J2] + $st, [])], HOLE, $wc)[0]['nolink']), true);
 check('push one system: a link along a connection the map has stays', wanderer_scope_push_desired($desired, HOLE, $wc)['sigs'][HOLE . ':abc123']['state']['linked_system_id'], J2);
 check('push one system: the hole side keeps its type and chain name', [$sd['sigs'][HOLE . ':abc123']['state']['type'], $sd['sigs'][HOLE . ':abc123']['state']['temporary_name']], ['N062', 'A']);
 check('push one system: stats', $sd['stats'], ['holes' => 0, 'signatures' => 3, 'skipped' => 0, 'solo' => 0]);

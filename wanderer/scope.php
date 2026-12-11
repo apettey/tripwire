@@ -127,7 +127,8 @@ function wanderer_scope_push_desired(array $desired, $scope, array $w) {
     foreach ($desired['sigs'] as $key => $s) {
         if ((int) $s['systemID'] !== $scope) continue;
         $linked = $s['state']['linked_system_id'] ?? null;
-        // (Wanderer's signature linked so already: nothing to write, so nothing Wanderer would add a connection for)
+        // (Wanderer's signature linked so already: kept, not unlinked; a POST of it leaves the link out:
+        // wanderer_scope_push_actions)
         if ($linked !== null && !isset($w['conns'][min($scope, (int) $linked) . ':' . max($scope, (int) $linked)])
             && (int) ($w['sigs'][$key]['have']['linked_system_id'] ?? 0) !== (int) $linked) $s['state']['linked_system_id'] = null;
         $out['sigs'][$key] = $s;
@@ -135,6 +136,22 @@ function wanderer_scope_push_desired(array $desired, $scope, array $w) {
     }
     $out['stats'] = ['holes' => 0, 'signatures' => count($out['sigs']), 'skipped' => (int) ($desired['stats']['skipped'] ?? 0), 'solo' => 0];
     return wanderer_push_keep_links($out, $w);
+}
+
+/**
+ * A link for one system: a signature the push sends with POST (a create, or an adopt of one Wanderer has) whose link
+ * leads along a connection the map hasn't got is marked 'nolink' (wanderer_push_apply leaves linked_system_id out of the
+ * body; Wanderer keeps its own then): a POST with a link makes Wanderer add that connection. An adopt sends Wanderer's
+ * own link back when Tripwire has none (wanderer_push_sig_body), so a link left on a signature after its connection was
+ * removed in Wanderer would come back as a connection.
+ */
+function wanderer_scope_push_actions(array $actions, $scope, array $w) {
+    foreach ($actions as $i => $a) {
+        if ($a['kind'] !== 'sig' || !in_array($a['op'], ['create', 'adopt'], true)) continue;
+        $linked = wanderer_push_sig_body($a['obj'], null, $a['have'] ?? [])['linked_system_id'] ?? null;
+        if ($linked !== null && !isset($w['conns'][min((int) $scope, (int) $linked) . ':' . max((int) $scope, (int) $linked)])) $actions[$i]['nolink'] = true;
+    }
+    return $actions;
 }
 
 /** Whether a push mapping row (kind sys / conn / sig, its key) is inside the scope: the system, its signatures */

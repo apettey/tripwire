@@ -70,6 +70,10 @@ No tip: mask admins see the new field when they add or change a link.
   Wanderer refuses to unlock is named in the answer
   ("Couldn't unlock ... on the Wanderer map: unlock it there") and in the audit; a record still there keeps it for the
   push to try again.
+- A push of one system sends a signature with POST (a new one, or one Wanderer has that the push takes over) without
+  `linked_system_id` when the map has no connection along it (`wanderer_scope_push_actions`): with it, Wanderer adds
+  that connection. Wanderer keeps its own link then (a link left on a signature after a Wanderer user removed its
+  connection stays as it is, and the connection stays gone).
 - **Whole chain too:** the push no longer sends `linked_system_id: null` over Wanderer's link for a wormhole signature
   whose far side Tripwire doesn't know (Unknown or only a class) while the map has that connection
   (`wanderer_push_keep_links`): Tripwire not knowing takes nothing away from Wanderer. Needed after a link for one
