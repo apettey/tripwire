@@ -120,15 +120,17 @@ $planW = wanderer_plan($whole, $mapping, $tw, ['now' => time()]);
 check('whole chain: the same mapping stays', [array_values(array_diff(opsOf($planW, 'hole', 'c-3'), ['update', 'rebase'])), array_values(array_diff(opsOf($planW, 'sig', 's-o3'), ['update', 'rebase']))], [[], []]);
 check('chain: Tripwire\'s hole ROOT - J2 taken over', opsOf($plan, 'hole', 'c-1'), ['adopt']);
 // an answer with no wormhole connection at all (Wanderer lists [] on its own errors): the chain can't be told, what the
-// sync created outside the root is let go of, never removed
+// sync created or adopted outside the root is kept as it is (as the whole chain keeps its rows)
 $noConns = $systems; $noConns['data']['connections'] = [];
 $mn = wanderer_model($noConns, $signatures, $structures, 'Map', ['home' => ROOT, 'scope' => ROOT]);
 check('no connection in the answer: unsure', [$mn['scopeUnsure'], $m['scopeUnsure']], [true, false]);
 $mapS = ['sig:s-g' => maprow('sig', 's-g', [6], 'created', ['sig' => 'REL-001'])];
 $twS = $tw; $twS['sigs'][6] = ['id' => 6, 'signatureID' => 'rel001', 'systemID' => J3, 'type' => 'relic', 'name' => null];
-check('no connection in the answer: what the sync created outside missing first', opsOf(wanderer_plan($mn, $mapS, $twS, ['scope' => ROOT, 'now' => time()]), 'sig', 's-g'), ['miss']);
+check('no connection in the answer: what the sync created outside kept as it is', opsOf(wanderer_plan($mn, $mapS, $twS, ['scope' => ROOT, 'now' => time()]), 'sig', 's-g'), []);
 $mapS2 = array_map(function ($r) { $r['missing'] = 1; $r['missingSince'] = time() - 3600; return $r; }, $mapS);
-check('no connection in the answer: then let go of, not removed', opsOf(wanderer_plan($mn, $mapS2, $twS, ['scope' => ROOT, 'now' => time()]), 'sig', 's-g'), ['forget']);
+check('no connection in the answer: also when missing already (not let go of, not removed)', opsOf(wanderer_plan($mn, $mapS2, $twS, ['scope' => ROOT, 'now' => time()]), 'sig', 's-g'), []);
+$mapA = ['sig:s-g' => maprow('sig', 's-g', [6], 'adopted', ['sig' => 'REL-001'])];
+check('no connection in the answer: what it adopted kept too', opsOf(wanderer_plan($mn, $mapA, $twS, ['scope' => ROOT, 'now' => time()]), 'sig', 's-g'), []);
 // the root gone from the map: there is no chain to tell what left it: everything let go of, nothing removed
 check('root off the map: missing first', opsOf(wanderer_plan($off, $mapping, $tw, ['scope' => 31000700, 'now' => time()]), 'hole', 'c-3'), ['miss']);
 $planOff = wanderer_plan($off, $mapping2, $tw, ['scope' => 31000700, 'now' => time()]);

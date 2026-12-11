@@ -65,7 +65,7 @@ system's chain.
   A system that is left with no connection at all is solo, so its signatures are let go of, as on the whole chain.
   When the root leaves the Wanderer map, the import lets go of everything and removes nothing. The same applies
   when Wanderer's answer has no wormhole connection at all (as it lists on its own errors): the chain can't be told,
-  so what is outside the root is let go of, not removed.
+  so what is outside the root's chain is kept as it is until a proper answer.
 - **The mask's home** (Discord settings) stays on the Wanderer map as on the whole chain, also when it has left the
   chain. Layout and chain names start from the root.
 - **Changing the root**, or switching to or from the whole chain, lets go of all the link's records
