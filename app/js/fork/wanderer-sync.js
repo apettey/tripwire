@@ -554,7 +554,7 @@ const wandererSync = {
 	test.ok false with the reason (HTTP 200), not as a failed request. */
 	testMessage: function(t) {
 		if (!t || t.ok !== true) { return { ok: false, text: (t && t.error) || "No answer from Wanderer" }; }
-		const one = t.scope ? " " + wandererSync.scopeName(t.scope.systemID) + (t.scope.onMap ? " is on the map with " + wandererSync.many(t.scope.signatures, "signature") + "." : " isn't on the map yet.") : "";
+		const one = t.scope ? " " + wandererSync.scopeName(t.scope.systemID) + (t.scope.onMap ? " is on the map with " + wandererSync.many(t.scope.signatures, "signature") + "." : " isn't on the map (a push adds it, an import waits for it).") : "";
 		return { ok: true, text: "Connected to " + t.mapName + ": " + t.systems + " systems, " + t.connections + " wormhole connections, " + t.structures + " structures"
 			+ (t.structuresReadable ? "" : " (structures not readable)") + "." + one + " Nothing was changed." };
 	},

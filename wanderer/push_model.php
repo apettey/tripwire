@@ -586,12 +586,13 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
         $actions[] = ['op' => 'forget', 'kind' => 'sys', 'key' => $row['key'], 'row' => $row];
     }
 
-    // One system the push added ('added' in its record; created), on the map and not locked: locked, so Wanderer's
-    // clean-up leaves it while it has no connection. The push locks it right after adding it; this is for a lock that
-    // failed then. Once: one a Wanderer user unlocks afterwards stays unlocked ('locked' in its record) until the push
+    // The one system on the map and not locked: locked, so Wanderer's clean-up leaves it while it has no connection (the
+    // push locks one it adds right after adding it; this is for a lock that failed then, and for one Wanderer users had,
+    // unlocked: its record's 'locked' has it unlocked again when the link stops syncing it; one they locked is never
+    // the push's). Once: one a Wanderer user unlocks afterwards stays unlocked ('locked' in its record) until the push
     // has to add it again (a new record)
     $srow = $scope ? ($mapping['sys:' . $scope] ?? null) : null;
-    if ($srow && (($srow['origin'] ?? '') === 'created' || !empty($srow['state']['added'])) && isset($w['systems'][$scope]) && empty($w['systems'][$scope]['locked']) && empty($srow['state']['locked'])) {
+    if ($srow && isset($w['systems'][$scope]) && empty($w['systems'][$scope]['locked']) && empty($srow['state']['locked'])) {
         $actions[] = ['op' => 'lock', 'kind' => 'sys', 'key' => (string) $scope, 'row' => $srow];
     }
 

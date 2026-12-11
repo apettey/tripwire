@@ -1188,8 +1188,8 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   signature ID keeps its far side, a new one leads to "Unknown"); no other system, no hole between two systems.
   **Push:** the system is added to the Wanderer map even with no connection (the no-solo-systems rule doesn't apply
   to it), placed clear of what is there, and locked in the same run with `PUT /systems/<id> {locked: true}` (Wanderer's
-  clean-up removes unlocked systems with no connection after about 15 minutes; a failed lock is tried again next run; a
-  Wanderer user may unlock it, the push then leaves it so until it has to add it again); its signatures go out (a
+  clean-up removes unlocked systems with no connection after about 15 minutes; a failed lock is tried again next run; one
+  already on the map is locked as well unless Wanderer users locked it; a Wanderer user may unlock it, the push then leaves it so until it has to add it again); its signatures go out (a
   `linked_system_id` only along a connection the map has: Wanderer would add one); no other system, no connection, no
   system chain names (the system's name is the hole leading to it, which isn't synced; a signature's temporary name
   still goes both ways). Changing the scope (whole chain -> one system, another system, or back) lets go of what the

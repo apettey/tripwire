@@ -246,7 +246,8 @@ check('lock: not when locked on the map already', in_array('lock sys ' . HOLE, o
 $once = $pmap; $once['sys:' . HOLE]['state']['locked'] = true;
 check('lock: not again once a Wanderer user unlocked it', in_array('lock sys ' . HOLE, ops(wanderer_push_plan($sd2, $once, $wFull, time(), ['scope' => HOLE, 'keepSolo' => true])), true), false);
 $adopted = $pmap; $adopted['sys:' . HOLE]['origin'] = 'adopted';
-check('lock: not a system Wanderer users had (adopted)', in_array('lock sys ' . HOLE, ops(wanderer_push_plan($sd2, $adopted, $wFull, time(), ['scope' => HOLE, 'keepSolo' => true])), true), false);
+check('lock: a system Wanderer users had, unlocked (the push keeps it on the map)', in_array('lock sys ' . HOLE, ops(wanderer_push_plan($sd2, $adopted, $wFull, time(), ['scope' => HOLE, 'keepSolo' => true])), true), true);
+check('lock: not one they locked (never the push\'s lock)', in_array('lock sys ' . HOLE, ops(wanderer_push_plan($sd2, $adopted, $locked, time(), ['scope' => HOLE, 'keepSolo' => true])), true), false);
 $readded = $adopted; $readded['sys:' . HOLE]['state']['added'] = true;
 check('lock: a system Wanderer users had that the push added again (its lock failed then)', in_array('lock sys ' . HOLE, ops(wanderer_push_plan($sd2, $readded, $wFull, time(), ['scope' => HOLE, 'keepSolo' => true])), true), true);
 $gone2 = $wFull; unset($gone2['systems'][HOLE], $gone2['pos'][HOLE]);

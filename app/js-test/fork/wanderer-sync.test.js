@@ -417,7 +417,7 @@ describe('wanderer-sync (Mask Admin > Wanderer)', () => {
 			assert.strictEqual(wandererSync.testMessage(Object.assign({ scope: { systemID: 31002238, onMap: true, signatures: 2 } }, base)).text,
 				'Connected to M: 6 systems, 3 wormhole connections, 1 structures. J115405 is on the map with 2 signatures. Nothing was changed.');
 			assert.strictEqual(wandererSync.testMessage(Object.assign({ scope: { systemID: 31002238, onMap: false, signatures: 0 } }, base)).text,
-				"Connected to M: 6 systems, 3 wormhole connections, 1 structures. J115405 isn't on the map yet. Nothing was changed.");
+				"Connected to M: 6 systems, 3 wormhole connections, 1 structures. J115405 isn't on the map (a push adds it, an import waits for it). Nothing was changed.");
 			assert.strictEqual(wandererSync.testMessage(Object.assign({ scope: null }, base)).text, 'Connected to M: 6 systems, 3 wormhole connections, 1 structures. Nothing was changed.');
 		});
 	});
