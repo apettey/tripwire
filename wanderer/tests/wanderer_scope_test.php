@@ -73,7 +73,7 @@ check('one system: the side that has the type: that type, this side', array_inte
 check('one system: a K162 side: the far side has the type', array_intersect_key($m['whsigs']['s-c']['state'], array_flip(['sig', 'type', 'parent', 'life', 'eol'])),
     ['sig' => 'kkk162', 'type' => 'H296', 'parent' => 'secondary', 'life' => 'critical', 'eol' => '1h']);
 check('one system: a hole side has the same state keys as a lone wormhole signature', array_keys($m['whsigs']['s-a']['state']), array_keys($m['whsigs']['s-f']['state']));
-check('one system: a lone wormhole signature as before', $m['whsigs']['s-f'], $whole['whsigs']['s-f']);
+check('one system: a lone wormhole signature as before (marked as the one system\'s)', $m['whsigs']['s-f'], array_replace_recursive($whole['whsigs']['s-f'], ['state' => ['_scope' => HOLE]]));
 check('one system: its note only, with its temporary name (no hole carries it in)', [array_keys($m['notes']), strpos($m['notes'][(string) HOLE]['state']['html'], 'Temporary name: HQ') !== false],
     [[HOLE], true]);
 check('one system: its structures only', array_keys($m['structures']), ['st-1']);
@@ -174,6 +174,29 @@ check('signature deleted in Wanderer, its hole leads to a real system: missing, 
 // a lone wormhole signature known to lead to a class, now a connection's side ("Unknown" there): the class stays
 $cls = ['whsig:s-a' => maprow('whsig', 's-a', [10, 1, 2], 'created', ['dest' => 3] + $m['whsigs']['s-a']['state'])];
 check('a connection\'s side doesn\'t turn a known class into "Unknown"', array_values(array_filter(ops(wanderer_plan($m, $cls, $tw, ['scope' => HOLE, 'now' => time()])), function ($o) { return strpos($o, 's-a') !== false; })), []);
+
+// back to the whole chain: lone wormhole signatures of the one system that the whole chain leaves out (not known which
+// connection they are a side of) are let go of, never removed as the whole chain's duplicates
+$aSys = ['data' => ['systems' => [['solar_system_id' => HOLE, 'position_x' => 0, 'position_y' => 0], ['solar_system_id' => J2, 'position_x' => 0, 'position_y' => 0], ['solar_system_id' => J3, 'position_x' => 0, 'position_y' => 0]],
+    'connections' => [['id' => 'ac1', 'solar_system_source' => HOLE, 'solar_system_target' => J2, 'type' => 0, 'time_status' => 0, 'mass_status' => 0],
+        ['id' => 'ac2', 'solar_system_source' => HOLE, 'solar_system_target' => J3, 'type' => 0, 'time_status' => 0, 'mass_status' => 0]]]];
+$aSigs = ['data' => [wsig('aw1', HOLE, 'ABC-123', 'Wormhole'), wsig('aw2', HOLE, 'DEF-456', 'Wormhole')]];
+$aScoped = wanderer_model($aSys, $aSigs, null, 'M', ['scope' => HOLE]);
+$aWhole = wanderer_model($aSys, $aSigs, null, 'M');
+check('ambiguous: lone in the one system, left out by the whole chain', [array_keys($aScoped['whsigs']), array_keys($aWhole['dropped'])], [['aw1', 'aw2'], ['aw1', 'aw2']]);
+$U = WANDERER_UNKNOWN_GENERIC;
+$aTw = ['userDeleted' => null, 'notes' => [], 'structures' => [],
+    'sigs' => [1 => ['id' => 1, 'signatureID' => 'abc123', 'systemID' => HOLE, 'type' => 'wormhole', 'name' => null], 2 => ['id' => 2, 'signatureID' => null, 'systemID' => $U, 'type' => 'wormhole', 'name' => null],
+        3 => ['id' => 3, 'signatureID' => 'def456', 'systemID' => HOLE, 'type' => 'wormhole', 'name' => null], 4 => ['id' => 4, 'signatureID' => null, 'systemID' => $U, 'type' => 'wormhole', 'name' => null]],
+    'holes' => [10 => ['id' => 10, 'initialID' => 1, 'secondaryID' => 2, 'type' => null, 'parent' => null, 'life' => 'stable', 'mass' => 'stable'],
+        11 => ['id' => 11, 'initialID' => 3, 'secondaryID' => 4, 'type' => null, 'parent' => null, 'life' => 'stable', 'mass' => 'stable']]];
+$aMap = ['whsig:aw1' => maprow('whsig', 'aw1', [10, 1, 2], 'created', $aScoped['whsigs']['aw1']['state']), 'whsig:aw2' => maprow('whsig', 'aw2', [11, 3, 4], 'created', $aScoped['whsigs']['aw2']['state'])];
+check('back to the whole chain: the one system\'s lone wormhole signatures let go of, not removed', array_values(array_filter(ops(wanderer_plan($aWhole, $aMap, $aTw, ['now' => time()])), function ($o) { return strpos($o, 'whsig') !== false; })),
+    ['forget whsig aw1', 'forget whsig aw2']);
+$aWholeMap = array_map(function ($r) { unset($r['state']['_scope']); return $r; }, $aMap);
+check('whole chain as before: its own duplicates removed', array_values(array_filter(ops(wanderer_plan($aWhole, $aWholeMap, $aTw, ['now' => time()])), function ($o) { return strpos($o, 'whsig') !== false; })),
+    ['delete whsig aw1', 'delete whsig aw2']);
+check('the marker is no field: a record without it is no change', wanderer_changed($aWholeMap['whsig:aw1']['state'], $aScoped['whsigs']['aw1']['state']), []);
 
 // row in / out of scope
 check('import row in scope', [wanderer_scope_row_in(maprow('sig', 'x', [5]), $tw, HOLE), wanderer_scope_row_in(maprow('sig', 'x', [3]), $tw, HOLE),

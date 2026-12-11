@@ -59,7 +59,9 @@ No tip: mask admins see the new field when they add or change a link.
   own clean-up takes it if it has no connection. A save moving the system also lets go of the push's signature records
   of the old system at once (`wanderer_push_scope_left`, under the mask's lock), also when Wanderer users had that
   system, so the whole chain's no-solo rule never removes what the link sent there. Back to the whole chain, the sync
-  adopts what matches again. A system being unlocked is left where it is by the layout.
+  adopts what matches again; a wormhole signature the one-system import wrote that the whole chain leaves out (not
+  known which connection it is a side of) is let go of, not removed as a duplicate (its record is marked `_scope`, a
+  key `wanderer_changed` skips). A system being unlocked is left where it is by the layout.
   A save that moves or clears the scope (also on a paused link), Disconnect, or a save that starts the link afresh
   takes the push's lock off right away (the systems read under the mask's lock, unlocked after it is let go of (`wanderer_push_locked_systems` /
   `wanderer_push_unlock_systems`, with the token being saved; a system Wanderer hid is unlocked as well; one it has no record of, a 500, is reported). One

@@ -86,6 +86,11 @@ function wanderer_scope_model(array $model, $scope, array $sigNames = []) {
         if (!$in($d['obj']) || isset($out['whsigs'][(string) $key])) continue;
         $out['whsigs'][(string) $key] = $d['obj'];
     }
+    // every wormhole signature of a link for one system is marked so in its record ('_scope', no field: wanderer_changed
+    // skips it): back on the whole chain, one the whole chain leaves out (a connection's side, not known which side) is
+    // let go of, not removed as the whole chain's duplicate (wanderer_plan)
+    foreach ($out['whsigs'] as &$o) $o['state']['_scope'] = (int) $scope;
+    unset($o);
     ksort($out['whsigs']);
     return $out;
 }

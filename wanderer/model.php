@@ -601,7 +601,8 @@ function wanderer_model(array $systems, array $signatures, ?array $structures, $
 function wanderer_changed(?array $old, array $new) {
     if ($old === null) return array_keys($new);
     $out = [];
-    foreach ($new as $k => $v) if (!array_key_exists($k, $old) || $old[$k] !== $v) $out[] = $k;
+    // (a key starting with "_" marks the record, it is no field: wanderer/scope.php's '_scope')
+    foreach ($new as $k => $v) if (!(is_string($k) && strpos($k, '_') === 0) && (!array_key_exists($k, $old) || $old[$k] !== $v)) $out[] = $k;
     return $out;
 }
 
@@ -1029,7 +1030,8 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
             // the sync created for it is removed now (the duplicate hole to "unknown"; for 'ambiguous' only while its far
             // side is as the sync left it, not a system a pilot set), anything else is only forgotten
             $far = $tw['sigs'][(int) ($row['ids'][2] ?? 0)] ?? null;
-            if ($still && !$taken && ($row['origin'] ?? '') === 'created'
+            // (not one a link for one system wrote, '_scope': that one was no duplicate, it is let go of)
+            if ($still && !$taken && ($row['origin'] ?? '') === 'created' && empty($row['state']['_scope'])
                 && ($why === 'paired' || ($far && (int) $far['systemID'] === (int) ($row['state']['dest'] ?? -1)))) $heal[$mk] = $row;
             else $actions[] = ['op' => 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row];
             continue;
