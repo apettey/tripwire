@@ -127,7 +127,9 @@ function wanderer_scope_push_desired(array $desired, $scope, array $w) {
     foreach ($desired['sigs'] as $key => $s) {
         if ((int) $s['systemID'] !== $scope) continue;
         $linked = $s['state']['linked_system_id'] ?? null;
-        if ($linked !== null && !isset($w['conns'][min($scope, (int) $linked) . ':' . max($scope, (int) $linked)])) $s['state']['linked_system_id'] = null;
+        // (Wanderer's signature linked so already: nothing to write, so nothing Wanderer would add a connection for)
+        if ($linked !== null && !isset($w['conns'][min($scope, (int) $linked) . ':' . max($scope, (int) $linked)])
+            && (int) ($w['sigs'][$key]['have']['linked_system_id'] ?? 0) !== (int) $linked) $s['state']['linked_system_id'] = null;
         $out['sigs'][$key] = $s;
         if (isset($desired['tw']['sig:' . $key])) $out['tw']['sig:' . $key] = $desired['tw']['sig:' . $key];
     }

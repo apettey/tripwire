@@ -255,6 +255,9 @@ $dk = $desired; $dk['sigs'][HOLE . ':abc123']['state']['linked_system_id'] = nul
 check('push one system: Wanderer\'s link kept where Tripwire doesn\'t know the far side', wanderer_scope_push_desired($dk, HOLE, $wk)['sigs'][HOLE . ':abc123']['state']['linked_system_id'], J2);
 $wn = $wk; $wn['conns'] = [];
 check('push one system: ... not without its connection', wanderer_scope_push_desired($dk, HOLE, $wn)['sigs'][HOLE . ':abc123']['state']['linked_system_id'], null);
+$wl = $wn; $wl['sigs'][HOLE . ':abc123'] = ['id' => 'x', 'have' => ['linked_system_id' => J2]];
+$dl = $desired; $dl['sigs'][HOLE . ':abc123']['state']['linked_system_id'] = J2;
+check('push one system: a link Wanderer has already, its connection gone: kept (not unlinked)', wanderer_scope_push_desired($dl, HOLE, $wl)['sigs'][HOLE . ':abc123']['state']['linked_system_id'], J2);
 check('whole chain: Wanderer\'s link kept where Tripwire doesn\'t know the far side', wanderer_push_keep_links($dk, $wk)['sigs'][HOLE . ':abc123']['state']['linked_system_id'], J2);
 $dz = $dk; $dz['sigs'][HOLE . ':abc123']['state']['linked_system_id'] = J3;
 check('whole chain: a far side Tripwire knows wins', wanderer_push_keep_links($dz, $wk)['sigs'][HOLE . ':abc123']['state']['linked_system_id'], J3);
