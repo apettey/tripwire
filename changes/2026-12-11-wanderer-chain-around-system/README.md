@@ -60,7 +60,9 @@ system's chain.
   that closes:
   - what the link created is removed: on import after two snapshots, with the usual holds; on push, like a deleted
     signature;
-  - what it adopted is let go of.
+  - what it adopted is let go of;
+  - both ways, what it created is let go of too, so it stays on both sides. If one half removed it, the other half
+    would take that as a delete and remove the other side's copy.
 
   A system that is left with no connection at all is solo, so its signatures are let go of, as on the whole chain.
   When the root leaves the Wanderer map, the import lets go of everything and removes nothing. The same applies

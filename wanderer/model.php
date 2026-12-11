@@ -999,7 +999,9 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
         // the answer at all (Wanderer lists [] on its own errors) the chain can't be told: kept as it is, as the whole
         // chain keeps its rows then
         if (!empty($opts['scope']) && isset($model['outside'][$mk]) && !empty($model['scopeUnsure'])) continue;
-        if (!empty($opts['scope']) && isset($model['outside'][$mk]) && ($row['origin'] ?? '') !== 'created') {
+        // (both ways, also what it created: removing it here would make the push remove Wanderer's copy as one gone from
+        // Tripwire)
+        if (!empty($opts['scope']) && isset($model['outside'][$mk]) && (($row['origin'] ?? '') !== 'created' || !empty($opts['both']))) {
             $actions[] = ['op' => (int) ($row['missing'] ?? 0) < 1 ? 'miss' : 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row];
             continue;
         }

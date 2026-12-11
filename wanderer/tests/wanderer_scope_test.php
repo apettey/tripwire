@@ -116,6 +116,10 @@ check('left the chain: what it adopted is let go of (missing first)', opsOf($pla
 $mapping2 = array_map(function ($r) { $r['missing'] = 1; $r['missingSince'] = time() - 600; return $r; }, $mapping);
 $plan2 = wanderer_plan($m, $mapping2, $tw, ['scope' => ROOT, 'now' => time()]);
 check('left the chain, next run: removed, let go of', [opsOf($plan2, 'hole', 'c-3'), opsOf($plan2, 'sig', 's-o3')], [['delete>delete'], ['forget']]);
+// both ways: what left the chain is let go of also where the sync created it (removing it would make the push remove
+// Wanderer's copy as one gone from Tripwire)
+check('both ways, left the chain: what the sync created let go of, not removed', [opsOf(wanderer_plan($m, $mapping, $tw, ['scope' => ROOT, 'both' => true, 'now' => time()]), 'hole', 'c-3'),
+    opsOf(wanderer_plan($m, $mapping2, $tw, ['scope' => ROOT, 'both' => true, 'now' => time()]), 'hole', 'c-3')], [['miss'], ['forget']]);
 $planW = wanderer_plan($whole, $mapping, $tw, ['now' => time()]);
 check('whole chain: the same mapping stays', [array_values(array_diff(opsOf($planW, 'hole', 'c-3'), ['update', 'rebase'])), array_values(array_diff(opsOf($planW, 'sig', 's-o3'), ['update', 'rebase']))], [[], []]);
 check('chain: Tripwire\'s hole ROOT - J2 taken over', opsOf($plan, 'hole', 'c-1'), ['adopt']);
@@ -208,6 +212,8 @@ $po = wanderer_push_plan($sd, $pmap, $wFull, time(), ['scope' => ROOT, 'outside'
 check('left the chain: the connection and signature the push created removed', [opsOf($po, 'conn', $key(O1, O2)), opsOf($po, 'sig', O1 . ':ooo111')], [['delete'], ['delete']]);
 check('left the chain: a Wanderer user\'s signature it adopted let go of', opsOf($po, 'sig', O1 . ':gas002'), ['forget']);
 check('left the chain: its system kept while the signature it adopted is there (as on the whole chain)', opsOf($po, 'sys', O1), ['forget']);
+$pb = wanderer_push_plan($sd, $pmap, $wFull, time(), ['scope' => ROOT, 'outside' => $out, 'both' => true]);
+check('both ways, left the chain: what the push created let go of, not removed (the import would remove Tripwire\'s copy)', [opsOf($pb, 'conn', $key(O1, O2)), opsOf($pb, 'sig', O1 . ':ooo111')], [['forget'], ['forget']]);
 $wBare = $wFull; unset($wBare['conns'][$key(O1, O2)]); $wBare['sigs'] = []; $wBare['sigsAt'] = []; $wBare['links'][O1] = 0;
 check('left the chain, bare: the system the push created missing first (then removed)',
     opsOf(wanderer_push_plan($sd, ['sys:' . O1 => prow('sys', (string) O1, '', 'created', ['x' => 0, 'y' => 300, 'r' => ROOT])], $wBare, time(), ['scope' => ROOT, 'outside' => $out]), 'sys', O1), ['miss']);

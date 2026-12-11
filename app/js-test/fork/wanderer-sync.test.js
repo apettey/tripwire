@@ -408,6 +408,7 @@ describe('wanderer-sync (Mask Admin > Wanderer)', () => {
 			assert.ok(wandererSync.scopeText(link({ scopeSystemID: 31002238, direction: 'push' })).includes('locked'));
 			assert.ok(wandererSync.scopeText(link({ scopeSystemID: 31002238, direction: 'both' })).startsWith('The chain around J115405, both ways'));
 			assert.ok(one.includes('>The chain around one system</option>'), 'the option\'s text');
+			assert.ok(one.includes("is removed where the sync added it<span class='ws-both-only'>, except both ways: then it stays on both sides</span>."), 'both ways, what drops off the chain stays');
 			assert.strictEqual(wandererSync.scopeText(link()), 'The whole chain');
 		});
 

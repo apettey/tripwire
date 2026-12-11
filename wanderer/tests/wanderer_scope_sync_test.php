@@ -313,6 +313,42 @@ try {
     $writes = [];
     wanderer_both_mask($db, linkRow($db, $mask), 'interval');
     check('both ways: a run with nothing changed writes nothing to Wanderer', $writes, []);
+
+    // ---- both ways, a hole closes in Tripwire: what left the chain stays on both sides (let go of, not removed: the
+    // push removing it would make the import remove Tripwire's copy as one gone from Wanderer) ----
+    $age = function () use ($db, $mask) {
+        foreach (['fork_wanderer_objects', 'fork_wanderer_pushed'] as $t) $db->prepare("UPDATE $t SET missingSince = missingSince - INTERVAL 20 MINUTE WHERE missingSince IS NOT NULL AND linkID IN (SELECT linkID FROM fork_wanderer_maps WHERE maskID = ?)")->execute([$mask]);
+    };
+    $twHole = function ($a, $b) use ($db, $mask) {
+        return (int) q($db, 'SELECT COUNT(*) n FROM wormholes w JOIN signatures x ON x.id = w.initialID JOIN signatures y ON y.id = w.secondaryID WHERE w.maskID = ? AND ((x.systemID = ? AND y.systemID = ?) OR (x.systemID = ? AND y.systemID = ?))', [$mask, $a, $b, $b, $a])[0]['n'];
+    };
+    cleanup($db, $mask);
+    $F = fixture();
+    $h1 = $hole($s1 = $sig('one111', ONE, 'wormhole', 'A'), $s2 = $sig('two111', T2), 'N062', 'initial');
+    $hole($sig('two222', T2, 'wormhole', 'AA'), $sig('thr111', T3), 'H296', 'initial');
+    $sig('rel333', T3, 'relic', 'Relic in T3');
+    $db->prepare('INSERT INTO fork_wanderer_maps (maskID, baseUrl, mapSlug, direction, scopeSystemID, token, tokenHint, intervalMin, enabled, live, updatedAt) VALUES (?, ?, ?, "both", ?, ?, ?, 2, 1, 0, UTC_TIMESTAMP())')
+        ->execute([$mask, 'https://wanderer.test', 'otherworld-chain', ONE, wanderer_seal($F['token']), '1234']);
+    for ($i = 0; $i < 2; $i++) wanderer_both_mask($db, linkRow($db, $mask), 'interval');
+    check('both ways, chain sent', [$hasConn(ONE, T2), $hasConn(T2, T3), wsig($F, T3, 'REL-333') !== null], [true, true, true]);
+    $db->prepare('DELETE FROM wormholes WHERE id = ?')->execute([$h1]);
+    $db->prepare('DELETE FROM signatures WHERE id IN (?, ?)')->execute([$s1, $s2]);
+    for ($i = 0; $i < 5; $i++) { wanderer_both_mask($db, linkRow($db, $mask), 'interval'); $age(); }
+    check('both ways, closed in Tripwire: the hole out of the root removed from Wanderer', $hasConn(ONE, T2), false);
+    check('both ways, closed in Tripwire: the part that left stays on both sides', [$hasConn(T2, T3), wsig($F, T3, 'REL-333') !== null, $twHole(T2, T3),
+        (int) q($db, 'SELECT COUNT(*) n FROM signatures WHERE maskID = ? AND signatureID = "rel333"', [$mask])[0]['n']], [true, true, 1, 1]);
+
+    // ---- both ways, a Wanderer user removes a connection: the part that left stays on both sides ----
+    cleanup($db, $mask);
+    $F = fixture();
+    $db->prepare('INSERT INTO fork_wanderer_maps (maskID, baseUrl, mapSlug, direction, scopeSystemID, token, tokenHint, intervalMin, enabled, live, updatedAt) VALUES (?, ?, ?, "both", ?, ?, ?, 2, 1, 0, UTC_TIMESTAMP())')
+        ->execute([$mask, 'https://wanderer.test', 'otherworld-chain', HOME, wanderer_seal($F['token']), '1234']);
+    for ($i = 0; $i < 2; $i++) wanderer_both_mask($db, linkRow($db, $mask), 'interval');
+    check('both ways, Wanderer\'s chain came in', [$twHole(HOME, J2), $twHole(J2, AMAMAKE)], [1, 1]);
+    $F['connections'] = array_values(array_filter($F['connections'], function ($c) { return [min($c['solar_system_source'], $c['solar_system_target']), max($c['solar_system_source'], $c['solar_system_target'])] !== [min(HOME, J2), max(HOME, J2)]; }));
+    for ($i = 0; $i < 5; $i++) { wanderer_both_mask($db, linkRow($db, $mask), 'interval'); $age(); }
+    check('both ways, removed in Wanderer: the hole out of the root removed from Tripwire', $twHole(HOME, J2), 0);
+    check('both ways, removed in Wanderer: the part that left stays on both sides', [$hasConn(J2, AMAMAKE), $twHole(J2, AMAMAKE)], [true, 1]);
 } finally {
     cleanup($db, $mask);
     wanderer_transport(null, true);

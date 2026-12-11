@@ -17,7 +17,8 @@
 // The chain changes: what leaves it (a hole closed, so the systems beyond it aren't connected to the root any more) is
 // treated as the whole chain treats what it no longer syncs: what the sync created for it is removed (after the same two
 // snapshots, with the same holds), what it adopted (a pilot's or a Wanderer user's) is let go of and stays as it is
-// ('outside': wanderer_plan, wanderer_push_plan). A save that changes the root (or goes from or to the whole chain) lets
+// ('outside': wanderer_plan, wanderer_push_plan). Both ways, what the sync created is let go of too: removing it on one
+// side would make the other half remove the other side's copy as one gone from there. A save that changes the root (or goes from or to the whole chain) lets
 // go of everything the link synced (wanderer_push_scope_left): never removed on either side, the next run takes over again
 // what is in the new chain.
 
