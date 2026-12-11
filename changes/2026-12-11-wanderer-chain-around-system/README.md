@@ -37,6 +37,10 @@ The setting is the same per-link option as #223, renamed: Mask Admin > Wanderer 
 or "The chain around one system". Existing whole-chain links are unchanged. Existing one-system links now sync their
 system's chain.
 
+## Tip
+
+No tip: mask admins see the renamed option when they add or change a link.
+
 ## Change
 
 - **What the chain is.** These are the systems reachable from the root over wormhole connections, in any direction:
@@ -64,7 +68,7 @@ system's chain.
   - both ways, what it created is let go of too, so it stays on both sides. If one half removed it, the other half
     would take that as a delete and remove the other side's copy.
 
-  A system that is left with no connection at all is solo, so its signatures are let go of, as on the whole chain.
+  A system that is left with no connection at all is solo, as on the whole chain: on import its signatures are let go of; on push what the push created there is removed.
   When the root leaves the Wanderer map, the import lets go of everything and removes nothing. The same applies
   when Wanderer's answer has no wormhole connection at all (as it lists on its own errors): the chain can't be told,
   so what is outside the root's chain is kept as it is until a proper answer.
