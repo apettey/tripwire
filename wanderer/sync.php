@@ -45,8 +45,9 @@ function wanderer_is_list(array $a) {
     return $a === [] || array_keys($a) === range(0, count($a) - 1);
 }
 
-/** "Test connection": the map's name and counts, or the error. Never writes. $scope: a link for one system
- *  (wanderer/scope.php): also whether that system is on the map and how many signatures it has there ('scope'). */
+/** "Test connection": the map's name and counts, or the error. Never writes. $scope: the root of a link for the chain
+ *  around one system (wanderer/scope.php): also whether it is on the map and what the chain around it has there ('scope':
+ *  its systems, connections, signatures). */
 function wanderer_test($base, $slug, $token, $scope = 0) {
     $snap = wanderer_fetch_snapshot($base, $slug, $token);
     if (!$snap['ok']) return ['ok' => false, 'error' => $snap['error']];
@@ -55,7 +56,8 @@ function wanderer_test($base, $slug, $token, $scope = 0) {
     $one = null;
     if ($scope) {
         $sm = wanderer_model($snap['systems'], $snap['signatures'], null, '', ['scope' => $scope]);
-        $one = ['systemID' => (int) $scope, 'onMap' => !empty($sm['scopeOnMap']), 'signatures' => count($sm['whsigs']) + count($sm['sigs'])];
+        $one = ['systemID' => (int) $scope, 'onMap' => !empty($sm['scopeOnMap']), 'systems' => count($sm['component']), 'connections' => count($sm['holes']),
+            'signatures' => count($sm['whsigs']) + count($sm['sigs']) + 2 * count($sm['holes'])];
     }
     return ['ok' => true, 'scope' => $one, 'mapName' => $name ?? $slug, 'systems' => $model['stats']['systems'], 'connections' => $model['stats']['connections'],
         'signatures' => count($model['whsigs']) + count($model['sigs']) + 2 * count($model['holes']), 'structures' => count($model['structures']),
@@ -103,8 +105,9 @@ function wanderer_sync_mask(PDO $db, array $row, $reason = 'interval', ?array $p
         wanderer_routes_save($db, $row, $snap);   // (its holes for Favourites routes, wanderer/routes.php)
         $name = $row['mapName'];
         if ($name === '') $name = wanderer_fetch_name($row['baseUrl'], $row['mapSlug'], $token) ?? $row['mapSlug'];
-        $model = wanderer_model($snap['systems'], $snap['signatures'], $snap['structures'], $name, ['home' => wanderer_push_home($db, $mask), 'scope' => wanderer_scope($row),
-            // (both ways: the push's own lock on the one system, which the note doesn't tell; one Wanderer users set, it does)
+        // (the chain around one system, wanderer/scope.php: its chain names counted from that system)
+        $model = wanderer_model($snap['systems'], $snap['signatures'], $snap['structures'], $name, ['home' => wanderer_scope($row) ?: wanderer_push_home($db, $mask), 'scope' => wanderer_scope($row),
+            // (both ways: the push's own lock on the root, which the note doesn't tell; one Wanderer users set, it does)
             'pushLocks' => $push !== null && wanderer_scope($row) && function_exists('wanderer_push_locked_systems') && in_array(wanderer_scope($row), wanderer_push_locked_systems($db, $link), true)]);
         $mapping = wanderer_mapping($db, $link);
         $seeded = !empty($push['first']) && wanderer_both_seed($db, $row, $snap, $mapping);

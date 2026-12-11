@@ -236,7 +236,7 @@ function wanderer_push_desired(array $sigs, array $holes, array $holeTypes, $now
 
 /**
  * A wormhole signature whose far side Tripwire doesn't know (Unknown, or only a class: e.g. a connection's side a link
- * for one system brought in, wanderer/scope.php): Wanderer's link along a connection the map has is kept, never sent as
+ * for one system brought in, #223): Wanderer's link along a connection the map has is kept, never sent as
  * null (Tripwire not knowing where it leads takes nothing away from Wanderer). $w: wanderer_push_index().
  */
 function wanderer_push_keep_links(array $desired, array $w) {
@@ -338,6 +338,8 @@ function wanderer_push_drop_solo(array $desired, array $mapping, array $w, array
         if ($row && empty($row['dismissed']) && !isset($desired['conns'][$key]) && !isset($opts['protect']['conn:' . $key])) continue;
         $anchor[(int) $c['source']] = $anchor[(int) $c['target']] = true;
     }
+    // (the root of a link for the chain around one system is synced with no connection too, wanderer/scope.php)
+    if (!empty($opts['scope'])) $anchor[(int) $opts['scope']] = true;
     $solo = [];
     $desired['stats']['solo'] = 0;
     foreach ($desired['sigs'] as $key => $s) {
@@ -381,18 +383,21 @@ function wanderer_push_drop_solo(array $desired, array $mapping, array $w, array
  * removes some of them this run, it waits for the next run; with others' connections or signatures it is only forgotten.
  * No system is removed while the answer lists no connections at all but the push has seen some (a broken answer), nor
  * the mask's home ($opts['home']: its solar system id; it is left as it is).
- * $opts['scope'] (a link for one system, wanderer/scope.php; $desired from wanderer_scope_push_desired, with keepSolo):
- * that system is needed with no connection or signature too and added again when it is gone (its create has 'lock':
- * locked right after), and locked once (a 'lock' sys action) when that lock failed; every connection, signature or system
- * mapping outside it is forgotten, never removed; a system the push added or locked for a scope that isn't the link's
- * any more is unlocked ('unlock' sys action, then forgotten) or forgotten, also on a whole-chain link.
+ * $opts['scope'] (the root of a link for the chain around one system, wanderer/scope.php; $desired from
+ * wanderer_scope_push_desired): the root is needed with no connection or signature too and added again when it is gone
+ * (its create has 'lock': locked right after), and locked once (a 'lock' sys action) when that lock failed. A connection
+ * or signature mapping Tripwire still has outside the chain ($opts['outside'], wanderer_scope_push_outside: a hole closed)
+ * is removed as one gone from Tripwire where the push created it, else forgotten (both ways, $opts['both'], forgotten
+ * also where it created it; a dismissed one is kept as it is); a system no longer needed, as on the
+ * whole chain. A system the push added or locked for a root that isn't the link's any more is unlocked ('unlock' sys
+ * action, then forgotten) or forgotten, also on a whole-chain link.
  */
 function wanderer_push_plan(array $desired, array $mapping, array $w, $now = null, array $opts = []) {
     $now = $now ?? time();
     $both = !empty($opts['both']);
-    $scope = (int) ($opts['scope'] ?? 0);   // a link for one system (wanderer/scope.php)
+    $scope = (int) ($opts['scope'] ?? 0);   // the root of a link for the chain around it (wanderer/scope.php)
     if (!$w['systems'] && array_filter($mapping, function ($r) { return $r['seen'] && !$r['dismissed']; })) {
-        // (a link for one system, on a map that may hold just that system: only that system is added again, nothing else
+        // (the chain around one system, on a map that may hold just its root: only the root is added again, nothing else
         // is written or removed; on a broken answer that is a harmless upsert of a system the map has)
         // (locked, as any time the push adds it again below, but not one seen without the push's lock or its add: Wanderer
         // users had locked it, so Wanderer's clean-up can't have removed it and the answer is a broken one; after every
@@ -404,8 +409,8 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
         }
         return [['op' => 'hold', 'kind' => 'map', 'key' => 'empty']];
     }
-    // A system the push added or locked for one system (its record's 'added' / 'locked', wanderer/scope.php) that isn't
-    // the link's scope (any more): the push's own lock taken off ('unlock', then forgotten), else forgotten, so it is
+    // A system the push added or locked as a root (its record's 'added' / 'locked', wanderer/scope.php) that isn't
+    // the link's root (any more): the push's own lock taken off ('unlock', then forgotten), else forgotten, so it is
     // ordinary map data again (Wanderer's clean-up takes it as usual) and never removed by the rules below; its signatures
     // too (a whole-chain link would remove them as solo)
     $pre = [];
@@ -422,6 +427,7 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
     }
     foreach ($mapping as $mk => $row) {
         if ($row['kind'] !== 'sig' || !isset($letGo[(int) explode(':', (string) $row['key'])[0]])) continue;
+        if (!empty($row['dismissed'])) continue;   // (a Wanderer user's delete of what Tripwire still has stays respected)
         $pre[] = ['op' => 'forget', 'kind' => 'sig', 'key' => $row['key'], 'row' => $row];
         unset($mapping[$mk]);
     }
@@ -526,8 +532,13 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
     // Gone from Tripwire: removed from Wanderer (what the push wrote or found), or just forgotten when Wanderer has it no more
     foreach ($mapping as $mk => $row) {
         if ($row['kind'] === 'sys') continue;
-        // one system: what the link sent outside it (before the scope was set or moved) is let go of, never removed
-        if ($scope && !wanderer_scope_push_key_in($row['kind'], $row['key'], $scope)) { $actions[] = ['op' => 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row]; continue; }
+        // the chain around one system: what Tripwire still has outside it now (a hole closed) goes on below as gone from
+        // Tripwire where the push created it; one it adopted (a Wanderer user's) is let go of, never removed
+        // (both ways, also what it created: removing it here would make the import remove Tripwire's copy as one gone
+        // from Wanderer, wanderer_plan)
+        // (a dismissed one, a Wanderer user's delete of what Tripwire still has, is kept as it is: respected if it comes back)
+        if ($scope && isset($opts['outside'][$mk]) && !empty($row['dismissed'])) continue;
+        if ($scope && isset($opts['outside'][$mk]) && (($row['origin'] ?? '') !== 'created' || $both)) { $actions[] = ['op' => 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row]; continue; }
         $list = $row['kind'] === 'conn' ? 'conns' : 'sigs';
         if (isset($desired[$list][$row['key']])) continue;
         $there = $w[$list][$row['key']] ?? null;
@@ -547,8 +558,8 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
     // Systems: the needed ones on the map (added when missing). One the push no longer needs (its hole removed or gone
     // in Tripwire, or its signatures now in a system with no connection): removed when the push created it and it is
     // bare, else only forgotten (see above)
-    // One system: on the map with no connection or signature too, and added again whatever took it off (also Wanderer's
-    // clean-up of unlocked systems with no connection)
+    // The root of the chain around one system: on the map with no connection or signature too, and added again whatever
+    // took it off (also Wanderer's clean-up of unlocked systems with no connection)
     if ($scope) $needed[$scope] = true;
     foreach (array_keys($needed) as $id) {
         $row = $mapping['sys:' . $id] ?? null;
@@ -557,7 +568,7 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
         // added but never on the map after every attempt (Wanderer won't take it): not asked again
         if (!$there && $row && !$row['seen'] && (int) $row['attempts'] >= WANDERER_PUSH_ATTEMPTS) continue;
         if (!$there && isset($holding[$id]) && $id !== $scope) continue;
-        // (the one system of a link for one system: locked right after it is added, 'lock')
+        // (the root of a link for the chain around it: locked right after it is added, 'lock')
         if (!$there) $actions[] = ['op' => 'create', 'kind' => 'sys', 'key' => (string) $id, 'obj' => ['key' => (string) $id, 'state' => []], 'row' => $row] + ($id === $scope ? ['lock' => true] : []);
         elseif (!$row) $actions[] = ['op' => 'adopt', 'kind' => 'sys', 'key' => (string) $id, 'obj' => ['key' => (string) $id, 'state' => []]];
         // (needed and on the map: also a system counted bare before is so no more, its count starts again)
@@ -574,8 +585,6 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
     foreach ($mapping as $mk => $row) {
         $id = (int) $row['key'];
         if ($row['kind'] !== 'sys' || isset($needed[$id]) || isset($holding[$id])) continue;
-        // (one system: another system the link added before is let go of, never removed)
-        if ($scope) { $actions[] = ['op' => 'forget', 'kind' => 'sys', 'key' => $row['key'], 'row' => $row]; continue; }
         if ($sigsHeld) continue;
         if ($id === (int) ($opts['home'] ?? 0)) continue;   // the mask's home stays on the map (and the push's) without a connection   // its signatures aren't known this time: decided next run
         // (not one a Wanderer user moved: pinned, or dragged since the push placed it, wanderer_push_dragged)
@@ -605,7 +614,7 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
         $actions[] = ['op' => 'forget', 'kind' => 'sys', 'key' => $row['key'], 'row' => $row];
     }
 
-    // The one system on the map and not locked: locked, so Wanderer's clean-up leaves it while it has no connection (the
+    // The root on the map and not locked: locked, so Wanderer's clean-up leaves it while it has no connection (the
     // push locks one it adds right after adding it; this is for a lock that failed then, and for one Wanderer users had,
     // unlocked: its record's 'locked' has it unlocked again when the link stops syncing it; one they locked is never
     // the push's). Once: one a Wanderer user unlocks afterwards stays unlocked ('locked' in its record) until the push

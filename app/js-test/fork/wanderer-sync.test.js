@@ -399,13 +399,16 @@ describe('wanderer-sync (Mask Admin > Wanderer)', () => {
 			const whole = wandererSync.formHtml({ link: link(), intervals: [2], defaults: { baseUrl: 'https://wanderer.ltd', intervalMin: 2 } });
 			assert.ok(!whole.includes('ws-one\''));
 			assert.ok(whole.includes("<option value='chain' selected>"));
-			assert.strictEqual(wandererSync.linkTitle(link({ scopeSystemID: 31002238, enabled: false, direction: 'both' })), 'Otherworld Chain (both ways, J115405 only, paused)');
-			assert.strictEqual(wandererSync.linkTitle(link({ scopeSystemID: 31002238 })), 'Otherworld Chain (Wanderer -> Tripwire, J115405 only)');
-			assert.strictEqual(row(rowsOf({ link: link({ scopeSystemID: 31002238 }) }), 'Syncs'), 'Only J115405: its signatures, system note and structures');
+			assert.strictEqual(wandererSync.linkTitle(link({ scopeSystemID: 31002238, enabled: false, direction: 'both' })), 'Otherworld Chain (both ways, J115405\'s chain, paused)');
+			assert.strictEqual(wandererSync.linkTitle(link({ scopeSystemID: 31002238 })), 'Otherworld Chain (Wanderer -> Tripwire, J115405\'s chain)');
+			assert.strictEqual(row(rowsOf({ link: link({ scopeSystemID: 31002238 }) }), 'Syncs'), 'The chain around J115405 on the Wanderer map: the systems its holes lead to, any number of jumps away, their holes, signatures, notes and structures');
 			assert.strictEqual(row(rowsOf({ link: link() }), 'Syncs'), null, 'nothing for a whole-chain link');
 			assert.ok(row(rowsOf({ link: link() }), 'Not connected'), 'a whole-chain link says what it can\'t draw');
-			assert.strictEqual(row(rowsOf({ link: link({ scopeSystemID: 31002238 }) }), 'Not connected'), null, 'a one-system link draws no chain');
+			assert.strictEqual(row(rowsOf({ link: link({ scopeSystemID: 31002238 }) }), 'Not connected'), null, 'a link for one system\'s chain leaves the rest out by design');
 			assert.ok(wandererSync.scopeText(link({ scopeSystemID: 31002238, direction: 'push' })).includes('locked'));
+			assert.ok(wandererSync.scopeText(link({ scopeSystemID: 31002238, direction: 'both' })).startsWith('The chain around J115405, both ways'));
+			assert.ok(one.includes('>The chain around one system</option>'), 'the option\'s text');
+			assert.ok(one.includes("is removed where the sync added it<span class='ws-both-only'>, except both ways: then it stays on both sides</span>."), 'both ways, what drops off the chain stays');
 			assert.strictEqual(wandererSync.scopeText(link()), 'The whole chain');
 		});
 
@@ -415,12 +418,12 @@ describe('wanderer-sync (Mask Admin > Wanderer)', () => {
 			assert.strictEqual(wandererSync.unlockText({}), '');
 		});
 
-		it('says in the test whether the system is on the map', () => {
+		it('says in the test whether the system is on the map, and its chain there', () => {
 			const base = { ok: true, mapName: 'M', systems: 6, connections: 3, structures: 1, structuresReadable: true };
-			assert.strictEqual(wandererSync.testMessage(Object.assign({ scope: { systemID: 31002238, onMap: true, signatures: 2 } }, base)).text,
-				'Connected to M: 6 systems, 3 wormhole connections, 1 structures. J115405 is on the map with 2 signatures. Nothing was changed.');
-			assert.strictEqual(wandererSync.testMessage(Object.assign({ scope: { systemID: 31002238, onMap: false, signatures: 0 } }, base)).text,
-				"Connected to M: 6 systems, 3 wormhole connections, 1 structures. J115405 isn't on the map (a push adds it, an import waits for it). Nothing was changed.");
+			assert.strictEqual(wandererSync.testMessage(Object.assign({ scope: { systemID: 31002238, onMap: true, systems: 3, connections: 2, signatures: 1 } }, base)).text,
+				'Connected to M: 6 systems, 3 wormhole connections, 1 structures. J115405 is on the map; its chain there: 3 systems, 2 connections, 1 signature. Nothing was changed.');
+			assert.strictEqual(wandererSync.testMessage(Object.assign({ scope: { systemID: 31002238, onMap: false, systems: 0, connections: 0, signatures: 0 } }, base)).text,
+				"Connected to M: 6 systems, 3 wormhole connections, 1 structures. J115405 isn't on the map (a push adds it and its chain, an import waits for it). Nothing was changed.");
 			assert.strictEqual(wandererSync.testMessage(Object.assign({ scope: null }, base)).text, 'Connected to M: 6 systems, 3 wormhole connections, 1 structures. Nothing was changed.');
 		});
 	});
