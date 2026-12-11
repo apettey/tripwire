@@ -1171,6 +1171,26 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
   never comes back on another hole there. Known limits: a
   name longer than 12 characters is clipped in Wanderer; homes that differ between the two sides can put a name on an
   extra side of a loop; the chain label still goes out as the signature's description too.
+- **One system.** A link's "Sync" field: **The whole chain** (the default; every link from before) or **One system
+  only** and the system (Tripwire's system autocomplete; `fork_wanderer_maps.scopeSystemID`, 0 = the whole chain;
+  `wanderer/scope.php`, #221). One system syncs only that solar system and its signatures, in the link's direction.
+  **Import:** its signatures, its "From Wanderer" note (with its temporary name) and its structures; a wormhole
+  signature comes in as a lone wormhole signature, also one on a Wanderer connection (a Tripwire hole with that
+  signature ID keeps its far side, a new one leads to "Unknown"); no other system, no hole between two systems.
+  **Push:** the system is added to the Wanderer map even with no connection (the no-solo-systems rule doesn't apply
+  to it), placed clear of what is there, and locked in the same run with `PUT /systems/<id> {locked: true}` (Wanderer's
+  clean-up removes unlocked systems with no connection after about 15 minutes; a failed lock is tried again next run; one
+  already on the map is locked as well unless Wanderer users locked it; a Wanderer user may unlock it, the push then leaves it so until it has to add it again); its signatures go out (a
+  `linked_system_id` only along a connection the map has: Wanderer would add one); no other system, no connection, no
+  system chain names (the system's name is the hole leading to it, which isn't synced; a signature's temporary name
+  still goes both ways). Changing the scope (whole chain -> one system, another system, or back) lets go of what the
+  link synced outside it: nothing is removed on either side, it stays as ordinary data (and expires as usual); a
+  system the push added for the old scope is unlocked (while the push's lock is on) and let go of with its signatures,
+  so Wanderer's clean-up takes it as usual (the save itself unlocks it, also on a paused link, as do Disconnect and a save
+  starting the link afresh; one Wanderer refuses is named in the answer and the audit); going back to the whole chain
+  adopts what matches again. The import lets go of (never removes) the system's signatures, structures and note when
+  the system leaves the map. "Test connection"
+  says whether the system is on the map and with how many signatures.
 - **Several maps.** A mask links up to 5 maps (`WANDERER_MAX_LINKS`; the same map once), each in its own direction, with
   "Add a map..." in Mask Admin > Wanderer; each has its own status, Sync now, Change... and Disconnect.... Each link
   (`fork_wanderer_maps.linkID`) keeps its own mappings (`fork_wanderer_objects` / `fork_wanderer_pushed` are keyed by

@@ -11,7 +11,9 @@
 //   PUT    /signatures/<id>         the fields given (the rest stay as Wanderer has them; temporary_name sent whenever
 //                                    Wanderer has one or the update writes it: the API's update would empty it)
 //   PUT    /systems/<solar system id>  {temporary_name}: the chain name of the system (wanderer_push_names; Wanderer's
-//                                    map shows it in place of the system's name)
+//                                    map shows it in place of the system's name); {locked: true}: the one system of a
+//                                    link for one system, unless Wanderer users locked it; {locked: false} when the
+//                                    link stops syncing it (wanderer/scope.php)
 //   DELETE /signatures/<id>, /connections/<id>, /systems/<solar system id> (only a bare system the push added)
 // Every write is made as the map's owner (Wanderer has no other author for Map API writes).
 
@@ -60,6 +62,61 @@ function wanderer_push_tw_rows(PDO $db, $maskID) {
     $stmt->execute([(string) $maskID]);
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) $holes[(int) $r['id']] = $r;
     return [$sigs, $holes];
+}
+
+/**
+ * A save moved a push link's one system away from $old (another system, or the whole chain; wanderer/scope.php): the
+ * records of the signatures the push sent there are let go of, and the system's own unless the push's lock is on it
+ * (that one is unlocked after the save, then let go of by the next run): nothing there is removed, also not by the whole
+ * chain's no-solo rule. Run under the mask's lock.
+ */
+function wanderer_push_scope_left(PDO $db, $linkID, $old) {
+    foreach (wanderer_push_mapping($db, (int) $linkID) as $m) {
+        $in = $m['kind'] === 'sig' ? (int) explode(':', (string) $m['key'])[0] === (int) $old : ($m['kind'] === 'sys' && (int) $m['key'] === (int) $old && empty($m['state']['locked']));
+        if ($in) wanderer_push_forget($db, $linkID, $m['kind'], $m['key']);
+    }
+}
+
+/**
+ * The systems the push locked for a link for one system (wanderer/scope.php; a sys record with 'locked'), but $keep (the
+ * scope the link keeps; 0: none). Read before a save or Disconnect changes the link, for wanderer_push_unlock_systems.
+ */
+function wanderer_push_locked_systems(PDO $db, $linkID, $keep = 0) {
+    $ids = [];
+    foreach (wanderer_push_mapping($db, (int) $linkID) as $m) {
+        if ($m['kind'] === 'sys' && !empty($m['state']['locked']) && (int) $m['key'] !== (int) $keep) $ids[] = (int) $m['key'];
+    }
+    return $ids;
+}
+
+/**
+ * Takes the push's lock off those systems (Mask Admin: the scope moved or cleared, the direction or map changed, or
+ * Disconnect; called after the mask's lock is let go of): PUT /systems/<id> {locked: false}. A record still there loses
+ * 'locked' and is marked 'added' (also one the push created before it had a scope, locked then: the next push run lets go
+ * of it and its signatures, wanderer_push_plan, never removes it). Returns the ids it
+ * couldn't unlock (logged) and those past the fifth (not tried; a record still there keeps 'locked', so a push run tries again).
+ */
+function wanderer_push_unlock_systems(PDO $db, $linkID, $base, $slug, $token, array $ids) {
+    $failed = [];
+    foreach (array_slice($ids, 0, 5) as $id) {
+        $r = $token !== null && $token !== '' ? wanderer_request('PUT', $base, '/api/maps/' . rawurlencode($slug) . '/systems/' . (int) $id, $token, ['locked' => false])
+            : ['error' => 'no token', 'status' => 0];
+        // (Wanderer unlocks a system it hid as well, and answers 500 for one it has no record of: reported; a 404, from a
+        // server in between, is taken as nothing to unlock)
+        if ($r['error'] !== null && (int) $r['status'] !== 404) {
+            $failed[] = (int) $id;
+            wanderer_log('link ' . (int) $linkID . ': unlocking system ' . (int) $id . ' failed: ' . $r['error'] . ' (HTTP ' . (int) $r['status'] . ')');
+            continue;
+        }
+        $row = wanderer_push_mapping($db, (int) $linkID)['sys:' . (int) $id] ?? null;
+        if ($row) {
+            $state = $row['state'];
+            unset($state['locked']);
+            $state['added'] = true;
+            wanderer_push_save($db, $linkID, 'sys', (string) (int) $id, ['state' => $state]);
+        }
+    }
+    return array_merge($failed, array_map('intval', array_slice($ids, 5)));
 }
 
 /** A link's rows of fork_wanderer_pushed: "kind:key" => [...] (wanderer_push_plan's $mapping; not the chain names' records) */
@@ -197,10 +254,31 @@ function wanderer_push_apply(PDO $db, $linkID, $base, $slug, $token, array $acti
             $bump('adopted', $a['kind']);
         } else {
             // a system the push adds keeps its origin when it was the push's before (written again)
+            // (a link for one system: 'added', the push's own, locked below; a new record: a lock taken off before is gone)
             wanderer_push_save($db, $linkID, $a['kind'], $a['key'], ['origin' => $row['origin'] ?? 'created', 'seen' => 0, 'attempts' => min(250, (int) ($row['attempts'] ?? 0) + 1),
-                'missing' => 0, 'state' => $a['obj']['state']]);
+                'missing' => 0, 'state' => $a['obj']['state'] + (!empty($a['lock']) ? ['added' => true] : [])]);
             if (!$row) $bump('created', $a['kind']);
         }
+    }
+
+    // A link for one system (wanderer/scope.php): its system locked right after the push added it (a 'create' with 'lock'
+    // that the batch took) or when that failed before ('lock'): PUT /systems/<id> {locked: true}, then 'locked' in its
+    // record. A system it locked that isn't the scope any more ('unlock'): {locked: false}, then let go of. Before the
+    // signatures, so the write cap leaves them for the next run rather than the lock.
+    $locks = array_merge(array_filter($batch, function ($a) { return $a['op'] === 'create' && !empty($a['lock']); }),
+        array_filter($actions, function ($a) { return in_array($a['op'], ['lock', 'unlock'], true); }));
+    foreach ($locks as $a) {
+        if ($writes >= WANDERER_PUSH_MAX_WRITES) { $counts['pending']++; continue; }
+        $writes++;
+        $on = $a['op'] !== 'unlock';
+        $r = wanderer_request('PUT', $base, $path . '/systems/' . (int) $a['key'], $token, ['locked' => $on]);
+        // (not one that ends the run: Wanderer answers 500 for a system it doesn't have; a record still there is tried again)
+        if ($r['error'] !== null) { $counts['errors']++; wanderer_log('link ' . (int) $linkID . ': push ' . $a['op'] . ' sys ' . $a['key'] . ' failed: ' . $r['error'] . ' (HTTP ' . (int) $r['status'] . ')'); continue; }
+        if (!$on) { wanderer_push_forget($db, $linkID, 'sys', $a['key']); $bump('updated', 'sys'); continue; }
+        // (its record as it is now: written above this run)
+        $cur = wanderer_push_mapping($db, $linkID)['sys:' . $a['key']]['state'] ?? [];
+        wanderer_push_save($db, $linkID, 'sys', $a['key'], ['state' => ['locked' => true] + $cur]);
+        if ($a['op'] === 'lock') $bump('updated', 'sys');
     }
 
     // Signatures, one request each
@@ -213,7 +291,9 @@ function wanderer_push_apply(PDO $db, $linkID, $base, $slug, $token, array $acti
         if ($a['op'] === 'update' && $wid !== '') {
             $r = wanderer_request('PUT', $base, $path . '/signatures/' . rawurlencode($wid), $token, wanderer_push_sig_body($a['obj'], $a['fields'], $a['have'] ?? []));
         } else {
-            $r = wanderer_request('POST', $base, $path . '/signatures', $token, wanderer_push_sig_body($a['obj'], null, $a['have'] ?? []));
+            $body = wanderer_push_sig_body($a['obj'], null, $a['have'] ?? []);
+            if (!empty($a['nolink'])) unset($body['linked_system_id']);   // (one system: wanderer_scope_push_actions)
+            $r = wanderer_request('POST', $base, $path . '/signatures', $token, $body);
         }
         if ($r['error'] !== null) { $fail($a, $r); if ($counts['fatal']) return $counts; continue; }
         $got = (string) ($r['json']['data']['id'] ?? '');
@@ -340,19 +420,31 @@ function wanderer_push_run(PDO $db, array $row, array $opts = []) {
     // (a system marked only by a chain name the push set is still the push's to lay out and remove)
     $nameRows = wanderer_push_name_rows($db, $link);
     $w = wanderer_push_names_unmark($w, $nameRows);
+    // a link for one system (wanderer/scope.php): that system and its signatures only, with no connection too
+    $scope = wanderer_scope($row);
+    if ($scope) {
+        $desired = wanderer_scope_push_desired($desired, $scope, $w);
+        $opts['scope'] = $scope;
+        $opts['keepSolo'] = true;
+    }
+    // (a wormhole signature whose far side Tripwire doesn't know keeps Wanderer's link, as after a link for one system)
+    else $desired = wanderer_push_keep_links($desired, $w);
     if (!empty($opts['both'])) $opts['gone'] = wanderer_both_gone($db, $link, $desired, $sigs, $w);
     if (!empty($opts['both'])) $opts['protect'] = wanderer_both_protect($db, $row, $desired, $mapping, $w);
     // (what goes out: signatures in a system with no connection don't, wanderer_push_drop_solo)
-    [$withoutSolo, $soloKeys] = wanderer_push_drop_solo($desired, $mapping, $w, $opts);
+    [$withoutSolo, $soloKeys] = $scope ? [$desired, []] : wanderer_push_drop_solo($desired, $mapping, $w, $opts);
     $sent = $withoutSolo['stats'];
     $opts['home'] = wanderer_push_home($db, $mask);
     $actions = wanderer_push_plan($desired, $mapping, $w, time(), $opts);
     $held = $actions && $actions[0]['op'] === 'hold';
-    if (!$held) $actions = wanderer_push_layout($actions, $desired, $mapping, $w, $opts['home'], $opts);
+    // (one system: the map's connections all stay, those the link sent before too: it lets go of them)
+    if (!$held) $actions = wanderer_push_layout($actions, $desired, $scope ? array_filter($mapping, function ($m) { return $m['kind'] !== 'conn'; }) : $mapping, $w, $opts['home'], $opts);
+    if ($scope) $actions = wanderer_scope_push_actions($actions, $scope, $w);
     $sigsHeld = $actions && $actions[0]['op'] === 'holdsigs' ? (int) $actions[0]['key'] : 0;
     // the systems' chain names (a system the push adds this run is named on the next, once it is on the map)
     $names = ['actions' => [], 'pending' => 0];
-    if (!$held) {
+    // (one system: no system chain names, the hole leading to it isn't synced; the records stay as they are)
+    if (!$held && !$scope) {
         $creating = [];
         foreach ($actions as $a) if ($a['op'] === 'create' && $a['kind'] === 'sys') $creating[(int) $a['key']] = true;
         // (connections Wanderer won't have are left out, as the import leaves them out: wanderer_push_drop_solo's)

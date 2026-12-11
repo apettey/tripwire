@@ -50,6 +50,52 @@ const wandererSync = {
 		return v === "push" || v === "both" ? v : "pull";
 	},
 
+	/** The one system a link syncs (#221; wanderer/scope.php), or 0: the whole chain */
+	scopeOf: function(link) {
+		const id = Number(link && link.scopeSystemID) || 0;
+		return id >= 30000000 && id < 32000000 ? id : 0;
+	},
+
+	/** A system's name (appData.systems, else the chain's tripwire.systems), else its id */
+	scopeName: function(id) {
+		const systems = typeof appData !== "undefined" && appData.systems ? appData.systems : (typeof tripwire !== "undefined" && tripwire.systems ? tripwire.systems : {});
+		return systems[id] && systems[id].name ? String(systems[id].name) : String(id);
+	},
+
+	/** The Sync field of the form: {id} (0: the whole chain) or {error}. mode: "chain" or "one"; text: the typed system;
+	systems: appData.systems; findByName: name -> id (routeDestinations.findByName) */
+	pickScope: function(mode, text, systems, findByName) {
+		if (mode !== "one") { return { id: 0, error: "" }; }
+		const t = String(text === undefined || text === null ? "" : text).trim();
+		if (!t) { return { id: 0, error: "Type the system to sync (or pick The whole chain)" }; }
+		let id = /^\d+$/.test(t) ? Number(t) : (findByName ? findByName(t) : null);
+		if (!id) {
+			const want = t.toUpperCase();
+			for (const k in (systems || {})) { if (String(systems[k].name).toUpperCase() === want) { id = Number(k); break; } }
+		}
+		if (!id || !(systems || {})[id] || id < 30000000) { return { id: 0, error: "Unknown system \"" + t + "\"" }; }
+		// (Abyssal and other systems Wanderer can't map)
+		if (id >= 32000000) { return { id: 0, error: "Wanderer can't map " + t + ": pick a k-space, wormhole or Pochven system" }; }
+		return { id: Number(id), error: "" };
+	},
+
+	/** After a save or Disconnect: the systems the push locked that Wanderer wouldn't unlock (#221), or "" */
+	unlockText: function(data) {
+		const names = data && Array.isArray(data.unlockFailed) ? data.unlockFailed : [];
+		return names.length ? " Couldn't unlock " + names.join(", ") + " on the Wanderer map: unlock it there, or Wanderer keeps it." : "";
+	},
+
+	/** What a link syncs, in plain words: the whole chain, or one system and what that means for its direction */
+	scopeText: function(link) {
+		const w = wandererSync;
+		const id = w.scopeOf(link);
+		if (!id) { return "The whole chain"; }
+		const name = w.scopeName(id);
+		if (w.isPush(link)) { return "Only " + name + " and its signatures (added to the Wanderer map and locked there, also with no connection)"; }
+		if (w.isBoth(link)) { return "Only " + name + " and its signatures, both ways (the push adds it to the Wanderer map and locks it, also with no connection)"; }
+		return "Only " + name + ": its signatures, system note and structures";
+	},
+
 	/** How the map is kept in step, in plain words */
 	modeText: function(link, serverEnabled) {
 		if (!link) { return "Not linked"; }
@@ -134,6 +180,7 @@ const wandererSync = {
 		let mode = w.escape(w.modeText(link, data.serverEnabled));
 		if (link.enabled && link.live && link.mode !== "live" && link.sseStatus) { mode += " <span class='ws-dim'>(" + w.escape(link.sseStatus) + ")</span>"; }
 		rows.push(["Mode", mode]);
+		if (w.scopeOf(link)) { rows.push(["Syncs", w.escape(w.scopeText(link))]); }
 		if (link.requestedAt) { rows.push(["Sync now", "asked " + w.escape(w.ago(link.requestedAt, now)) + ", starts within seconds"]); }
 		// what the last successful run did (counts are stored per run; a run's own counts only when stored with lastChange)
 		const push = w.isPush(link);
@@ -167,7 +214,7 @@ const wandererSync = {
 				}
 			}
 		}
-		if (link.unconnected) { rows.push(["Not connected", w.escape(link.unconnected + " system" + (link.unconnected === 1 ? "" : "s") + " on the Wanderer map have no wormhole to the chain: Tripwire can't draw them")]); }
+		if (link.unconnected && !w.scopeOf(link)) { rows.push(["Not connected", w.escape(link.unconnected + " system" + (link.unconnected === 1 ? "" : "s") + " on the Wanderer map have no wormhole to the chain: Tripwire can't draw them")]); }
 		if (link.homeSystemID) {
 			const name = systemName ? systemName(link.homeSystemID) : "";
 			rows.push(["Home in Wanderer", w.escape(name || String(link.homeSystemID)) + " <span class='ws-dim'>(not imported: in Tripwire, home is the system of your chain tab)</span>"]);
@@ -269,6 +316,7 @@ const wandererSync = {
 		if (!/^https?:\/\/[^\s/?#]+/i.test(url)) { return "Enter the Wanderer address, e.g. https://wanderer.ltd"; }
 		if (!String(f.mapSlug || "").trim()) { return "Enter the map's slug (the last part of its address in Wanderer)"; }
 		if (!String(f.token || "").trim() && !hasToken) { return "Paste the map's API token (Wanderer: map settings > Public API)"; }
+		if (f.scopeError) { return f.scopeError; }
 		return "";
 	},
 
@@ -282,7 +330,10 @@ const wandererSync = {
 		const tokenHint = link && link.hasToken ? "saved, ends ..." + link.tokenHint : "";
 		const push = w.isPush(link);
 		const both = w.isBoth(link);
-		return "<table class='ws-form" + (push ? " ws-push" : "") + (both ? " ws-both" : "") + "'>"
+		const one = w.scopeOf(link);
+		// (data-scope-was: the system the form is drawn with, sent with a save: the server refuses it when the link's
+		// system changed since, #221; not the link as the poll has it now)
+		return "<table class='ws-form" + (push ? " ws-push" : "") + (both ? " ws-both" : "") + (one ? " ws-one" : "") + "' data-scope-was='" + one + "'>"
 			+ "<tr><th><label for='ws-url-" + k + "'>Wanderer address</label></th><td><input type='text' id='ws-url-" + k + "' class='ws-url' maxlength='255' value='" + w.escape(link ? link.baseUrl : d.baseUrl) + "'>"
 			+ " <span class='ws-dim'>wanderer.ltd or your own Wanderer</span></td></tr>"
 			+ "<tr><th><label for='ws-slug-" + k + "'>Map</label></th><td><input type='text' id='ws-slug-" + k + "' class='ws-slug' maxlength='200' value='" + w.escape(link ? link.mapSlug : "") + "' placeholder='my-map'>"
@@ -294,6 +345,11 @@ const wandererSync = {
 			+ "<option value='push'" + (push ? " selected" : "") + ">Tripwire -&gt; Wanderer (send this mask's chain to Wanderer)</option>"
 			+ "<option value='both'" + (both ? " selected" : "") + ">Both ways (Tripwire wins when both change the same thing)</option>"
 			+ "</select>" + (link ? " <span class='ws-dim'>import &lt;-&gt; push starts the link afresh; to or from both ways keeps what the sync knows</span>" : "") + "</td></tr>"
+			+ "<tr><th><label for='ws-scope-" + k + "'>Sync</label></th><td><select id='ws-scope-" + k + "' class='ws-scope'>"
+			+ "<option value='chain'" + (one ? "" : " selected") + ">The whole chain</option>"
+			+ "<option value='one'" + (one ? " selected" : "") + ">One system only</option></select>"
+			+ "<span class='ws-one-only'> <input type='text' class='ws-scope-system' aria-label='The system to sync' placeholder='e.g. J115405' maxlength='40' value='" + w.escape(one ? w.scopeName(one) : "") + "'></span>"
+			+ "<span class='ws-dim ws-one-only'><br>Only this system and its signatures, in the direction above: never other systems or connections. <span class='ws-push-only'>Sent to Wanderer even with no connection (locked there, so Wanderer keeps it). </span><span class='ws-both-only'>Sent to Wanderer even with no connection (locked there, so Wanderer keeps it). </span><span class='ws-pull-only ws-not-both'>Imported while it is on the Wanderer map (Wanderer removes a system with no connection unless it is locked there; an import doesn't lock it). </span>What the link synced elsewhere before stays where it is.</span></td></tr>"
 			+ "<tr><th><label for='ws-interval-" + k + "'>Sync every</label></th><td><select id='ws-interval-" + k + "' class='ws-interval'>"
 			+ intervals.map(function(m) { return "<option value='" + m + "'" + (m === interval ? " selected" : "") + ">" + m + " min</option>"; }).join("")
 			+ "</select> <span class='ws-dim ws-pull-only'><span class='ws-not-both'>when live updates aren't available</span><span class='ws-both-only'>a full check; Tripwire's changes go out within seconds</span></span><span class='ws-dim ws-push-only'>a full check; changes go out within seconds</span></td></tr>"
@@ -347,7 +403,8 @@ const wandererSync = {
 		const w = wandererSync;
 		const way = w.isPush(link) ? "Tripwire -> Wanderer" : (w.isBoth(link) ? "both ways" : "Wanderer -> Tripwire");
 		const n = data ? w.markNo(data, link) : 0;
-		return (n ? "W" + n + ": " : "") + (link.mapName || link.mapSlug) + " (" + way + (link.enabled ? "" : ", paused") + ")";
+		const one = w.scopeOf(link) ? ", " + w.scopeName(w.scopeOf(link)) + " only" : "";
+		return (n ? "W" + n + ": " : "") + (link.mapName || link.mapSlug) + " (" + way + one + (link.enabled ? "" : ", paused") + ")";
 	},
 
 	statusHtml: function(data, link, now, systemName) {
@@ -481,7 +538,13 @@ const wandererSync = {
 		const link = wandererSync.linkOfBox($box);
 		const f = { baseUrl: $box.find(".ws-url").val(), mapSlug: $box.find(".ws-slug").val(), token: $box.find(".ws-token").val(), direction: wandererSync.direction($box.find(".ws-direction").val()),
 			intervalMin: parseInt($box.find(".ws-interval").val(), 10), live: $box.find(".ws-live").is(":checked"), enabled: $box.find(".ws-enabled").is(":checked") };
-		if (link) { f.linkID = link.linkID; }
+		// (the system the form was shown with: the server refuses the save when another admin changed it since, #221)
+		if (link) { f.linkID = link.linkID; f.scopeWas = parseInt($box.find(".ws-form").attr("data-scope-was"), 10) || 0; }
+		// one system or the whole chain (#221)
+		const scope = wandererSync.pickScope($box.find(".ws-scope").val(), $box.find(".ws-scope-system").val(),
+			(typeof appData !== "undefined" && appData.systems) || {}, typeof routeDestinations !== "undefined" ? routeDestinations.findByName : null);
+		f.scopeSystemID = scope.id;
+		if (scope.error) { f.scopeError = scope.error; }
 		// Discord alerts: only when the form offers them (the mask has Discord); else the link keeps what it has
 		if ($box.find(".ws-alert").length) {
 			f.alertDiscord = $box.find(".ws-alert").is(":checked");
@@ -496,8 +559,9 @@ const wandererSync = {
 	test.ok false with the reason (HTTP 200), not as a failed request. */
 	testMessage: function(t) {
 		if (!t || t.ok !== true) { return { ok: false, text: (t && t.error) || "No answer from Wanderer" }; }
+		const one = t.scope ? " " + wandererSync.scopeName(t.scope.systemID) + (t.scope.onMap ? " is on the map with " + wandererSync.many(t.scope.signatures, "signature") + "." : " isn't on the map (a push adds it, an import waits for it).") : "";
 		return { ok: true, text: "Connected to " + t.mapName + ": " + t.systems + " systems, " + t.connections + " wormhole connections, " + t.structures + " structures"
-			+ (t.structuresReadable ? "" : " (structures not readable)") + ". Nothing was changed." };
+			+ (t.structuresReadable ? "" : " (structures not readable)") + "." + one + " Nothing was changed." };
 	},
 
 	run: function($box, body, working, done) {
@@ -541,13 +605,14 @@ const wandererSync = {
 			w.run($box, Object.assign({ mode: "save" }, f), "Saving...", function(data) {
 				w.data = data;
 				w.render();
-				w.result(w.$box(data.linkID), first ? w.savedText(f.direction) : "Saved.");
+				w.result(w.$box(data.linkID), (first ? w.savedText(f.direction) : "Saved.") + w.unlockText(data));
 				if (first && typeof forkUsage !== "undefined") {
 					if (f.direction === "push") { forkUsage.track("wandererSync", "connected_push"); }
 					else if (f.direction === "both") { forkUsage.track("wandererSync", "connected_both"); }
 					else { forkUsage.track("wandererSync", "connected"); }
 					if (another) { forkUsage.track("wandererSync", "added_map"); }
 				}
+				if (typeof forkUsage !== "undefined" && f.scopeSystemID && f.scopeSystemID !== w.scopeOf(link)) { forkUsage.track("wandererSync", "one_system"); }
 				const alertAction = w.alertAction(link, f);
 				if (alertAction && typeof forkUsage !== "undefined") {
 					if (alertAction === "alerts_on") { forkUsage.track("wandererSync", "alerts_on"); } else { forkUsage.track("wandererSync", "alerts_off"); }
@@ -559,6 +624,17 @@ const wandererSync = {
 			const direction = w.direction($(this).val());
 			$box.find(".ws-form").toggleClass("ws-push", direction === "push").toggleClass("ws-both", direction === "both");
 			$box.find(".ws-save").text(w.saveLabel(w.linkOfBox($box), direction));
+		});
+		$doc.on("change", sel + " .ws-scope", function() {
+			const $form = boxOf(this).find(".ws-form");
+			$form.toggleClass("ws-one", $(this).val() === "one");
+			if ($(this).val() === "one") { $form.find(".ws-scope-system").trigger("focus"); }
+		});
+		// Tripwire's system autocomplete, on first use (as Mask Admin > Discord's home system)
+		$doc.on("focus", sel + " .ws-scope-system", function() {
+			const $input = $(this);
+			if (!$.fn.inlinecomplete || typeof appData === "undefined" || !appData.systems || $input.data("wsComplete")) { return; }
+			$input.data("wsComplete", true).inlinecomplete({ source: appData.systems, renderer: "system", maxSize: 10, delay: 0 });
 		});
 		$doc.on("click", sel + " .ws-edit", function() {
 			const $box = boxOf(this);
@@ -624,7 +700,7 @@ const wandererSync = {
 				w.$window().find("h3").first().after("<p class='ws-result ws-disconnected' aria-live='polite'></p>");
 				w.$window().find(".ws-disconnected").text(name + ": " + (remove ? "disconnected; removed " + data.removed + " synced item(s)."
 					: (wasPush ? "disconnected. What was sent stays on the Wanderer map." : "disconnected. The imported data stays as ordinary Tripwire data"
-						+ (wasBoth ? "; what was sent stays on the Wanderer map." : "."))));
+						+ (wasBoth ? "; what was sent stays on the Wanderer map." : "."))) + w.unlockText(data));
 				if (typeof forkUsage !== "undefined") { forkUsage.track("wandererSync", "disconnected"); }
 			});
 		});

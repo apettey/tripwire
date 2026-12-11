@@ -138,7 +138,7 @@ function wanderer_push_layout(array $actions, array $desired, array $mapping, ar
     if (!$isHere($home)) $home = $isHere((int) ($w['home'] ?? 0)) ? (int) $w['home'] : $home;
     // systems the plan lets go of or removes this run: not the push's to place any more
     $letGo = [];
-    foreach ($actions as $a) if ($a['kind'] === 'sys' && in_array($a['op'], ['forget', 'miss', 'delete'], true)) $letGo[(int) $a['key']] = true;
+    foreach ($actions as $a) if ($a['kind'] === 'sys' && in_array($a['op'], ['forget', 'miss', 'delete', 'unlock'], true)) $letGo[(int) $a['key']] = true;
 
     // What each system is: 'fixed' (on the map, stays), 'move' (the push's, may be moved), 'new' (added now), 'ghost'
     // (neither: not on the map, not added now)
@@ -313,7 +313,9 @@ function wanderer_push_layout(array $actions, array $desired, array $mapping, ar
             } elseif ($class[$id] === 'move') {
                 $row = $mapping['sys:' . $id];
                 $op = $placed[$id] === $w['pos'][$id] ? 'place' : 'move';
-                $out[] = ['op' => $op, 'kind' => 'sys', 'key' => (string) $id, 'row' => $row, 'pos' => $placed[$id], 'state' => $rec];
+                // (a link for one system's record of the system it added and locked stays, wanderer/scope.php)
+                $keep = array_intersect_key(is_array($row['state'] ?? null) ? $row['state'] : [], ['added' => 1, 'locked' => 1]);
+                $out[] = ['op' => $op, 'kind' => 'sys', 'key' => (string) $id, 'row' => $row, 'pos' => $placed[$id], 'state' => $rec + $keep];
             }
         }
     }

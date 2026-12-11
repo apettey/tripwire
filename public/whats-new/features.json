@@ -1,6 +1,15 @@
 {
   "features": [
     {
+      "pr": 223,
+      "date": "2026-12-11",
+      "title": "Wanderer sync: just one system",
+      "description": "A Wanderer link can now sync just one system instead of the whole chain. In Mask Admin > Wanderer, set Sync to \"One system only\" and pick the system. Only that system and its signatures go between Tripwire and Wanderer, in the link's direction (import, push or both ways).\n\nA push adds the system to the Wanderer map even when it has no connections, and locks it there so Wanderer doesn't clean it up. No other systems and no connections are sent. Switching back to the whole chain, or to another system, removes nothing either side has.",
+      "images": [
+        { "src": "whats-new/img/pr-223-wanderer-one-system.png", "caption": "The new Sync row in Mask Admin > Wanderer: one system, picked with the system search" }
+      ]
+    },
+    {
       "pr": 218,
       "date": "2026-12-07",
       "title": "Favourites: routes through your Wanderer maps",

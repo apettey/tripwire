@@ -57,6 +57,19 @@ function wanderer_tw_state(PDO $db, $maskID, array $mapping, $since = null) {
                 'own' => (int) $r['modifiedByID'] === 0 && $r['modifiedByName'] === WANDERER_ACTOR];
         }
     }
+    // the sync's own notes (no pilot changed them) that no link holds: a note let go of (a link for one system, wanderer/
+    // scope.php) is taken over again when its system is synced again, not written a second time (wanderer_plan)
+    $tw['freeNotes'] = [];
+    $held = [];
+    $stmt = $db->prepare("SELECT o.ids FROM fork_wanderer_objects o JOIN fork_wanderer_maps m ON m.linkID = o.linkID WHERE m.maskID = ? AND o.kind = 'note'");
+    $stmt->execute([(string) $maskID]);
+    foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $ids) $held[(int) $ids] = true;
+    $stmt = $db->prepare('SELECT id, systemID, comment FROM comments WHERE maskID = ? AND modifiedByID = 0 AND modifiedByName = ? ORDER BY id');
+    $stmt->execute([(string) $maskID, WANDERER_ACTOR]);
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        // (its header line names the map it was written for: wanderer_note_html)
+        if (!isset($held[(int) $r['id']])) $tw['freeNotes'][(int) $r['systemID']][(int) $r['id']] = wanderer_note_head((string) $r['comment']);
+    }
     try {
         $stmt = $db->prepare('SELECT id, systemID, typeID, name, goneAt FROM fork_structures WHERE maskID = ?');
         $stmt->execute([(string) $maskID]);
@@ -470,9 +483,11 @@ function wanderer_adopt_object(PDO $db, $maskID, $kind, array $obj, array $targe
             $sideA = (int) $s1->id === (int) $target['sig'] ? $s1 : $s2;
             $sideB = $sideA === $s1 ? $s2 : $s1;
             $named = $st + ['sigA' => $st['sig'], 'sigB' => null, 'nameA' => $st['name'] ?? null];
-            if ($write) wanderer_write_hole($db, $w, $sideA, $sideB, $named, ['type', 'parent', 'life', 'mass', 'timeStatus', 'nameA'], true, null, $obj['statusFrom'] ?? null);
-            // (linked as it is: only a chain name its side lacks)
-            elseif (($st['name'] ?? null) !== null && wanderer_name($sideA->name, WANDERER_TW_NAME_MAX) === null) wanderer_write_hole($db, $w, $sideA, $sideB, $named, ['nameA'], true);
+            // (a side with no ID yet gets it: a link for one system's adoption of the hole there, wanderer/scope.php)
+            $fill = wanderer_blank_sig($sideA->signatureID) && ($st['sig'] ?? null) !== null ? ['sigA'] : [];
+            if ($write) wanderer_write_hole($db, $w, $sideA, $sideB, $named, array_merge(['type', 'parent', 'life', 'mass', 'timeStatus', 'nameA'], $fill), true, null, $obj['statusFrom'] ?? null);
+            // (linked as it is: only a chain name its side lacks, and its ID)
+            elseif ($fill || (($st['name'] ?? null) !== null && wanderer_name($sideA->name, WANDERER_TW_NAME_MAX) === null)) wanderer_write_hole($db, $w, $sideA, $sideB, $named, array_merge(['nameA'], $fill), true);
             return [(int) $w->id, (int) $sideA->id, (int) $sideB->id];
         }
         $sig = wanderer_sig_fetch($db, $target['sig']);
@@ -490,6 +505,12 @@ function wanderer_adopt_object(PDO $db, $maskID, $kind, array $obj, array $targe
         return [(int) $sig->id];
     }
     if ($kind === 'structure') return wanderer_structure_write($db, $maskID, (int) $target['structure'], $obj, true);
+    if ($kind === 'note') {
+        // (the sync's own note, let go of before: its text as Wanderer has it now, while still no pilot changed it)
+        $db->prepare('UPDATE comments SET comment = ?, modified = NOW() WHERE id = ? AND maskID = ? AND modifiedByID = 0 AND modifiedByName = ?')
+            ->execute([$st['html'], (int) $target['note'], (string) $maskID, WANDERER_ACTOR]);
+        return [(int) $target['note']];
+    }
     return null;
 }
 

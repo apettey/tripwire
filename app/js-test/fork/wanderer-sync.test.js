@@ -200,7 +200,7 @@ describe('wanderer-sync (Mask Admin > Wanderer)', () => {
 
 		it('offers the direction in the form, with the push words when pushing', () => {
 			const html = wandererSync.formHtml({ link: pushLink(), intervals: [1, 2, 5] });
-			assert.ok(html.indexOf("<table class='ws-form ws-push'>") === 0);
+			assert.ok(html.indexOf("<table class='ws-form ws-push' ") === 0);
 			assert.ok(html.indexOf("<option value='push' selected>") > 0);
 			const fresh = wandererSync.formHtml({ link: null });
 			assert.ok(fresh.indexOf("<option value='pull' selected>") > 0, 'import by default');
@@ -255,7 +255,7 @@ describe('wanderer-sync (Mask Admin > Wanderer)', () => {
 
 		it('offers both ways in the form, with the import rows and both-ways words', () => {
 			const html = wandererSync.formHtml({ link: bothLink(), intervals: [1, 2, 5] });
-			assert.ok(html.indexOf("<table class='ws-form ws-both'>") === 0);
+			assert.ok(html.indexOf("<table class='ws-form ws-both' ") === 0);
 			assert.ok(html.indexOf("<option value='both' selected>") > 0);
 			assert.ok(html.indexOf("<option value='pull' selected>") < 0);
 			assert.ok(html.indexOf("this mask's map and Wanderer in step") > 0);
@@ -355,6 +355,73 @@ describe('wanderer-sync (Mask Admin > Wanderer)', () => {
 			assert.strictEqual(wandererSync.alertAction(link({ alertDiscord: true }), { alertDiscord: false }), 'alerts_off');
 			assert.strictEqual(wandererSync.alertAction(link({ alertDiscord: false }), { alertDiscord: true }), 'alerts_on');
 			assert.strictEqual(wandererSync.alertAction(link(), {}), null, 'no tick in the form');
+		});
+	});
+
+	describe('one system (#221)', () => {
+		const SYSTEMS = { 31002238: { name: 'J115405' }, 31000005: { name: 'J105246' }, 30000142: { name: 'Jita' }, 5: { name: 'C3' } };
+		const find = (name) => { for (const k in SYSTEMS) { if (SYSTEMS[k].name.toUpperCase() === String(name).toUpperCase()) { return Number(k); } } return null; };
+		let had;
+		beforeEach(() => { had = Object.getOwnPropertyDescriptor(global, 'appData'); global.appData = { systems: SYSTEMS }; });
+		afterEach(() => { if (had) { Object.defineProperty(global, 'appData', had); } else { delete global.appData; } });
+
+		it('reads a link\'s scope: a solar system or the whole chain', () => {
+			assert.strictEqual(wandererSync.scopeOf(link({ scopeSystemID: 31002238 })), 31002238);
+			assert.strictEqual(wandererSync.scopeOf(link({ scopeSystemID: 0 })), 0);
+			assert.strictEqual(wandererSync.scopeOf(link()), 0, 'a link from before #221');
+			assert.strictEqual(wandererSync.scopeOf(link({ scopeSystemID: 5 })), 0, 'a class index is not a system');
+			assert.strictEqual(wandererSync.scopeOf(null), 0);
+		});
+
+		it('picks the system typed in the form', () => {
+			assert.deepStrictEqual(wandererSync.pickScope('chain', 'J115405', SYSTEMS, find), { id: 0, error: '' });
+			assert.deepStrictEqual(wandererSync.pickScope('one', ' j115405 ', SYSTEMS, find), { id: 31002238, error: '' });
+			assert.deepStrictEqual(wandererSync.pickScope('one', 'Jita', SYSTEMS, null), { id: 30000142, error: '' }, 'by name without the route lookup');
+			assert.deepStrictEqual(wandererSync.pickScope('one', '31000005', SYSTEMS, find), { id: 31000005, error: '' });
+			assert.ok(wandererSync.pickScope('one', '', SYSTEMS, find).error.startsWith('Type the system'));
+			assert.deepStrictEqual(wandererSync.pickScope('one', 'Nowhere', SYSTEMS, find), { id: 0, error: 'Unknown system "Nowhere"' });
+			assert.ok(wandererSync.pickScope('one', 'C3', SYSTEMS, find).error.startsWith('Unknown system'), 'a class is not a system');
+			assert.ok(wandererSync.pickScope('one', '31009999', SYSTEMS, find).error.startsWith('Unknown system'));
+			assert.ok(wandererSync.pickScope('one', 'AD001', Object.assign({ 32000001: { name: 'AD001' } }, SYSTEMS), find).error.startsWith("Wanderer can't map AD001"), 'an Abyssal system');
+			assert.ok(wandererSync.pickScope('one', 'V-001', Object.assign({ 34000001: { name: 'V-001' } }, SYSTEMS), find).error.startsWith("Wanderer can't map V-001"), 'a Void system');
+		});
+
+		it('refuses to save a one-system link with no system', () => {
+			assert.ok(wandererSync.validate({ baseUrl: 'https://wanderer.ltd', mapSlug: 'x', token: 't', scopeError: 'Unknown system "x"' }, false).startsWith('Unknown system'));
+		});
+
+		it('shows the scope in the form, the title and the status', () => {
+			const one = wandererSync.formHtml({ link: link({ scopeSystemID: 31002238 }), intervals: [2], defaults: { baseUrl: 'https://wanderer.ltd', intervalMin: 2 } });
+			assert.ok(one.includes("data-scope-was='31002238'"), 'the form keeps the system it is drawn with, for the save');
+			assert.ok(one.includes("class='ws-form ws-one'"));
+			assert.ok(one.includes("<option value='one' selected>"));
+			assert.ok(one.includes("value='J115405'"));
+			const whole = wandererSync.formHtml({ link: link(), intervals: [2], defaults: { baseUrl: 'https://wanderer.ltd', intervalMin: 2 } });
+			assert.ok(!whole.includes('ws-one\''));
+			assert.ok(whole.includes("<option value='chain' selected>"));
+			assert.strictEqual(wandererSync.linkTitle(link({ scopeSystemID: 31002238, enabled: false, direction: 'both' })), 'Otherworld Chain (both ways, J115405 only, paused)');
+			assert.strictEqual(wandererSync.linkTitle(link({ scopeSystemID: 31002238 })), 'Otherworld Chain (Wanderer -> Tripwire, J115405 only)');
+			assert.strictEqual(row(rowsOf({ link: link({ scopeSystemID: 31002238 }) }), 'Syncs'), 'Only J115405: its signatures, system note and structures');
+			assert.strictEqual(row(rowsOf({ link: link() }), 'Syncs'), null, 'nothing for a whole-chain link');
+			assert.ok(row(rowsOf({ link: link() }), 'Not connected'), 'a whole-chain link says what it can\'t draw');
+			assert.strictEqual(row(rowsOf({ link: link({ scopeSystemID: 31002238 }) }), 'Not connected'), null, 'a one-system link draws no chain');
+			assert.ok(wandererSync.scopeText(link({ scopeSystemID: 31002238, direction: 'push' })).includes('locked'));
+			assert.strictEqual(wandererSync.scopeText(link()), 'The whole chain');
+		});
+
+		it('says when the push\'s lock could not be taken off', () => {
+			assert.strictEqual(wandererSync.unlockText({ unlockFailed: ['J120335'] }), " Couldn't unlock J120335 on the Wanderer map: unlock it there, or Wanderer keeps it.");
+			assert.strictEqual(wandererSync.unlockText({ unlockFailed: [] }), '');
+			assert.strictEqual(wandererSync.unlockText({}), '');
+		});
+
+		it('says in the test whether the system is on the map', () => {
+			const base = { ok: true, mapName: 'M', systems: 6, connections: 3, structures: 1, structuresReadable: true };
+			assert.strictEqual(wandererSync.testMessage(Object.assign({ scope: { systemID: 31002238, onMap: true, signatures: 2 } }, base)).text,
+				'Connected to M: 6 systems, 3 wormhole connections, 1 structures. J115405 is on the map with 2 signatures. Nothing was changed.');
+			assert.strictEqual(wandererSync.testMessage(Object.assign({ scope: { systemID: 31002238, onMap: false, signatures: 0 } }, base)).text,
+				"Connected to M: 6 systems, 3 wormhole connections, 1 structures. J115405 isn't on the map (a push adds it, an import waits for it). Nothing was changed.");
+			assert.strictEqual(wandererSync.testMessage(Object.assign({ scope: null }, base)).text, 'Connected to M: 6 systems, 3 wormhole connections, 1 structures. Nothing was changed.');
 		});
 	});
 });

@@ -23,6 +23,10 @@
 // last problems and recoveries, fork_wanderer_history, and the Discord alert when a link fails for a while and when it
 // works again: once per outage, per link alertDiscord / alertWebhookID, state in alertedAt).
 //
+// One system (fork_wanderer_maps.scopeSystemID, wanderer/scope.php): a link may sync one solar system instead of the
+// whole chain, in its direction: that system and its signatures (the push adds it with no connection too), never other
+// systems, connections or system chain names; what it synced outside the scope before is let go of, not removed.
+//
 // Several links of one mask: each keeps its own mappings (fork_wanderer_objects / fork_wanderer_pushed, by linkID) and
 // status, and runs on its own schedule; runs of one mask take turns (the mask's lock), so two never write its chain at
 // once. What an import link brings in is an ordinary part of the chain for the mask's other links: a push link sends it
@@ -141,6 +145,8 @@ const WANDERER_COLUMNS = [
     // a history row from a run that worked with one half's problem (an outage with one is "has problems", not "failing")
     ['fork_wanderer_history', 'partial', '`partial` tinyint(1) NOT NULL DEFAULT 0 AFTER `repeats`'],
     ['fork_wanderer_maps', 'alertedAt', '`alertedAt` datetime DEFAULT NULL AFTER `alertWebhookID`'],
+    // what the link syncs: 0 the whole chain, else that one solar system (wanderer/scope.php)
+    ['fork_wanderer_maps', 'scopeSystemID', '`scopeSystemID` int NOT NULL DEFAULT 0 AFTER `direction`'],
 ];
 
 const WANDERER_DIRECTIONS = ['pull', 'push', 'both'];
@@ -334,7 +340,7 @@ function wanderer_public_state(?array $row, $now = null) {
         'firstImportAt' => $iso($row['firstImportAt']), 'homeSystemID' => (int) $row['homeSystemID'], 'unconnected' => (int) $row['unconnected'],
         'updatedBy' => $row['updatedBy'], 'updatedAt' => $iso($row['updatedAt']),
         'alertDiscord' => (bool) ($row['alertDiscord'] ?? 1), 'alertWebhookID' => (int) ($row['alertWebhookID'] ?? 0),
-        'alertedAt' => $iso($row['alertedAt'] ?? null),
+        'alertedAt' => $iso($row['alertedAt'] ?? null), 'scopeSystemID' => wanderer_scope($row),
     ];
 }
 

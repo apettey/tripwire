@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS `fork_wanderer_maps` (
       `baseUrl` varchar(255) NOT NULL,
       `mapSlug` varchar(100) NOT NULL,
       `direction` varchar(4) NOT NULL DEFAULT 'pull',   -- pull (Wanderer -> Tripwire), push (Tripwire -> Wanderer), both
+      `scopeSystemID` int NOT NULL DEFAULT 0,           -- 0: the whole chain; a solar system id: that system only (wanderer/scope.php)
       `token` text NOT NULL,
       `tokenHint` varchar(8) NOT NULL DEFAULT '',
       `intervalMin` tinyint unsigned NOT NULL DEFAULT 2,
