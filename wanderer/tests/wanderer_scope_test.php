@@ -145,6 +145,14 @@ $mapMany = array_map(function ($r) { $r['missingSince'] = time() - 60; return $r
 $mMany = wanderer_model($systems, $sigsMany, $structures, 'Map', ['home' => ROOT, 'scope' => ROOT]);
 $pMany = wanderer_plan($mMany, $mapMany, $twMany, ['scope' => ROOT, 'now' => time()]);
 check('pruned, a big share: held (nothing removed yet)', [array_column(array_filter($pMany, function ($a) { return $a['op'] === 'hold'; }), 'key'), opsOf($pMany, 'sig', 's-o4')], [['share'], ['miss>delete']]);
+// both ways, the push took a signature off the map as solo in the same run (its connection gone, no push cut, an import
+// hold): in a pruned system it is removed from Tripwire, not let go of
+$goneRow = ['sig:gone1' => array_merge(maprow('sig', 'gone1', [23], 'adopted', ['sig' => 'GAS-002'], 1), ['missingSince' => time() - 600]),
+    'hole:c-3' => maprow('hole', 'c-3', [30, 21, 22], 'created', $whole['holes']['c-3']['state'])];
+check('both ways, solo-removed by the push in a pruned system: removed, not let go of; in the chain\'s system: let go of',
+    [opsOf(wanderer_plan($m, $goneRow, $tw, ['scope' => ROOT, 'both' => true, 'soloRemoved' => ['gone1' => true], 'now' => time()]), 'sig', 'gone1'),
+     opsOf(wanderer_plan($m, ['sig:gone2' => maprow('sig', 'gone2', [2], 'adopted', [], 1)], $tw, ['scope' => ROOT, 'both' => true, 'soloRemoved' => ['gone2' => true], 'now' => time()]), 'sig', 'gone2')],
+    [['delete>delete'], ['forget']]);
 // not pruned (in a system Wanderer users locked): let go of, never removed
 check('left the chain into a locked system: let go of', [opsOf(wanderer_plan($ml, $mapping, $tw, ['scope' => ROOT, 'now' => time()]), 'hole', 'c-3'),
     opsOf(wanderer_plan($ml, $mapping2, $tw, ['scope' => ROOT, 'now' => time()]), 'sig', 's-o3')], [['miss'], ['forget']]);
@@ -317,6 +325,7 @@ $cutAged = [1 => ['id' => 1, 'systemID' => J2, 'lifeTime' => date('Y-m-d H:i:s',
 $cutRowThen = ['conn:a' => array_merge($cutRow['conn:a'], ['missingSince' => time() - 25 * 3600])];
 check('cut: one honoured (the hole 5 h old when it went) stays so as the hole ages; one gone at 22 h old is no cut',
     [wanderer_scope_cut($cutRowThen, [], $cutAged, $cutHoles), wanderer_scope_cut(['conn:a' => array_merge($cutRow['conn:a'], ['missingSince' => time() - 8 * 3600])], [], $cutAged, $cutHoles)], [[$key(J2, J3) => true], []]);
+check('cut: not a new hole between the same systems, made after the connection went', wanderer_scope_cut(['conn:a' => array_merge($cutRow['conn:a'], ['missingSince' => time() - 7200])], [], $cutSigs, $cutHoles), []);
 check('cut: not once a Wanderer user drew it again', wanderer_scope_cut(['conn:a' => ['kind' => 'conn', 'key' => $key(J2, J3), 'dismissed' => true, 'seen' => true]], ['conns' => [$key(J2, J3) => ['id' => 'c-2']]]), []);
 check('cut: Tripwire\'s chain stops there', array_keys(wanderer_scope_tw_component($twSigs, $twHoles, ROOT, [$key(J2, J3) => true])), [ROOT, J2]);
 $pdis = ['conn:' . $key(O1, O2) => array_merge(prow('conn', $key(O1, O2), 'c-3'), ['dismissed' => true])];

@@ -39,7 +39,7 @@ deletes the connection 31000300 - 31000301, and the push runs again.
     shows them again if the system comes back), as the push can't name them to remove them.
   - A connection a Wanderer user deleted (a dismissed record the map had shown; not a write Wanderer refused, nor one
     drawn again, nor one at end of life in Tripwire or whose Tripwire hole was 20 h old or more when it went, which Wanderer's own clean-up
-    removes) cuts the chain for the push too
+    removes, nor one a new hole between the same systems replaced) cuts the chain for the push too
     (`wanderer_scope_cut`, `wanderer/scope.php`), so a push-only link prunes on the map while Tripwire keeps its hole.
 - **Import** (`wanderer/model.php`, `wanderer/scope.php`):
   - What lies outside the chain in a pruned system (`wanderer_scope_pruned`, called by `wanderer_plan`) is removed from Tripwire as one gone from
@@ -53,7 +53,8 @@ deletes the connection 31000300 - 31000301, and the push runs again.
 - **Import and both ways: the map decides.** A connection gone from the Wanderer map, whoever removed it (Wanderer's own
   clean-up too), cuts the chain for the import, as the whole chain already removes Tripwire's hole for it. The
   push-only rules on what counts as a cut (above) exist because a push link doesn't read the map's changes back.
-- **Both ways:** pruned on both sides (it used to stay on both). The push removes a system only once Tripwire has
+- **Both ways:** pruned on both sides (it used to stay on both). A signature the push takes off the map as solo in
+  a pruned system is removed from Tripwire too, not let go of. The push removes a system only once Tripwire has
   nothing of it left, so the import removes Tripwire's copies first.
 - **Unchanged:**
   - an answer with no wormhole connection at all is unsure: everything is kept;

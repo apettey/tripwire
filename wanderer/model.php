@@ -718,7 +718,8 @@ function wanderer_blank_type($type) {
 function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []) {
     $now = (int) ($opts['now'] ?? time());
     $actions = [];
-    $prunedSet = !empty($opts['scope']) ? wanderer_scope_pruned($model, $mapping) : [];   // (#226)
+    $prunedSet = !empty($opts['scope']) ? wanderer_scope_pruned($model, $mapping, $tw) : [];   // (#226)
+    $prunedSys = !empty($opts['scope']) ? wanderer_scope_pruned_systems($model, $mapping, $tw) : [];
     $kinds = ['holes' => 'hole', 'whsigs' => 'whsig', 'sigs' => 'sig', 'notes' => 'note', 'structures' => 'structure'];
     $desired = [];
     foreach ($kinds as $list => $kind) foreach ($model[$list] as $key => $obj) $desired[$kind . ':' . $key] = [$kind, $obj];
@@ -994,7 +995,11 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
     foreach ($leaving as $mk => $row) {
         // pruned off the chain around one system (a cut on either side, wanderer_scope_pruned): removed below as
         // one gone from Wanderer, whatever its origin and also both ways (#226)
-        $pruned = !empty($opts['scope']) && isset($prunedSet[$mk]) && empty($model['scopeUnsure']) && !empty($model['scopeOnMap']);
+        // (... or a signature gone from the map whose Tripwire side is in a pruned system: both ways, the push took it off
+        // as solo in the same run, wanderer_push_drop_solo; removed, not let go of)
+        $ownSig = $row['kind'] === 'sig' ? (int) ($row['ids'][0] ?? 0) : ($row['kind'] === 'whsig' ? (int) ($row['ids'][1] ?? 0) : 0);
+        $pruned = !empty($opts['scope']) && empty($model['scopeUnsure']) && !empty($model['scopeOnMap'])
+            && (isset($prunedSet[$mk]) || ($ownSig && isset($prunedSys[(int) ($tw['sigs'][$ownSig]['systemID'] ?? 0)])));
         // a link for the chain around one system ($opts['scope'], wanderer/scope.php): a dismissed record of what the map
         // still has outside the chain (a pilot deleted it in Tripwire) is kept as it is, so the delete stays respected if
         // that part of the chain comes back, as on the whole chain while Wanderer lists it
@@ -1036,7 +1041,7 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
         $soloSys = $own && $still && isset($tw['sigs'][$own]) && $model['connected']
             && !isset($model['connected'][(int) $tw['sigs'][$own]['systemID']]);
         // both ways, the push took it off the map this run, its system having no connection any more: let go of now
-        if (($row['kind'] === 'sig' || $row['kind'] === 'whsig') && $still && isset($opts['soloRemoved'][(string) $row['key']])) {
+        if (($row['kind'] === 'sig' || $row['kind'] === 'whsig') && $still && isset($opts['soloRemoved'][(string) $row['key']]) && !$pruned) {
             $actions[] = ['op' => 'forget', 'kind' => $row['kind'], 'key' => $row['key'], 'row' => $row];
             continue;
         }

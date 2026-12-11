@@ -97,7 +97,8 @@ const WANDERER_SCOPE_CUT_AGE = 72000;   // 20 h: a hole older than this may be g
  * Wanderer map, also when the link doesn't import (Tripwire keeps its hole then). Only one the map had ('seen': not a
  * write Wanderer refused, dismissed after its attempts), not one at end of life in Tripwire, nor one whose Tripwire hole
  * was WANDERER_SCOPE_CUT_AGE old or more when it went from the map ($sigs / $holes: wanderer_push_tw_rows; Wanderer's own clean-up removes such
- * connections, at end of life and after about a day, with no user's cut), and not one the map has again ($w:
+ * connections, at end of life and after about a day, with no user's cut), not one whose Tripwire hole was made after it
+ * went (a new hole between the same systems), and not one the map has again ($w:
  * wanderer_push_index; a Wanderer user drew it again): the chain goes on through it.
  */
 function wanderer_scope_cut(array $mapping, array $w = [], array $sigs = [], array $holes = [], $now = null) {
@@ -120,6 +121,8 @@ function wanderer_scope_cut(array $mapping, array $w = [], array $sigs = [], arr
         // (its age when it went from the map, missingSince: a cut once honoured stays so as the hole ages)
         $gone = !empty($m['missingSince']) ? (int) $m['missingSince'] : $now;
         if (isset($born[(string) $m['key']]) && $born[(string) $m['key']] <= $gone - WANDERER_SCOPE_CUT_AGE) continue;
+        // (nor one Tripwire's newest hole there is younger than: pilots scanned a new hole between them, no cut)
+        if (isset($born[(string) $m['key']]) && $born[(string) $m['key']] > $gone) continue;
         $out[(string) $m['key']] = true;
     }
     return $out;
@@ -206,20 +209,38 @@ function wanderer_scope_model(array $model, $scope, array $onMap, $maskHome = 0)
  * link synced: one of $mapping's (wanderer_mapping) objects is there. A system the import never synced (a Wanderer
  * user's chain the cut part now joins) is another part of the map, so what is connected to it stays.
  */
-function wanderer_scope_pruned(array $model, array $mapping) {
+function wanderer_scope_pruned(array $model, array $mapping, array $tw = []) {
+    $prunable = wanderer_scope_pruned_systems($model, $mapping, $tw);
+    $out = [];
+    foreach ($model['outsideSys'] ?? [] as $mk => $systems) {
+        $ok = (bool) $systems;
+        foreach ($systems as $id) if (!isset($prunable[$id])) $ok = false;
+        if ($ok) $out[$mk] = true;
+    }
+    return $out;
+}
+
+/**
+ * The systems of the parts wanderer_scope_pruned prunes ([system id => true]). A system counts as synced when one of
+ * $mapping's objects is there on the map, or its Tripwire side is ($tw: wanderer_tw_state's 'sigs'; a sig row's
+ * signature is ids[0], a whsig row's ids[1], a hole row's sides ids[1] and ids[2]): so a system whose signatures the push
+ * just took off the map as solo, both ways, is still known as the link's.
+ */
+function wanderer_scope_pruned_systems(array $model, array $mapping, array $tw = []) {
     $synced = [];
-    foreach ($mapping as $mk => $_) foreach ($model['outsideSys'][$mk] ?? [] as $id) $synced[$id] = true;
+    foreach ($mapping as $mk => $row) {
+        foreach ($model['outsideSys'][$mk] ?? [] as $id) $synced[$id] = true;
+        $ids = $row['ids'] ?? [];
+        $own = ($row['kind'] ?? '') === 'sig' ? [$ids[0] ?? 0] : (($row['kind'] ?? '') === 'whsig' ? [$ids[1] ?? 0] : (($row['kind'] ?? '') === 'hole' ? [$ids[1] ?? 0, $ids[2] ?? 0] : []));
+        foreach ($own as $sid) if (isset($tw['sigs'][(int) $sid]['systemID'])) $synced[(int) $tw['sigs'][(int) $sid]['systemID']] = true;
+    }
     $parts = [];
     foreach ($model['pruneComp'] ?? [] as $id => $c) {
         if (!isset($parts[$c])) $parts[$c] = !isset($model['pruneKeep'][$c]);
         if (!isset($synced[$id])) $parts[$c] = false;
     }
     $out = [];
-    foreach ($model['outsideSys'] ?? [] as $mk => $systems) {
-        $ok = (bool) $systems;
-        foreach ($systems as $id) if (empty($parts[$model['pruneComp'][$id] ?? -1])) $ok = false;
-        if ($ok) $out[$mk] = true;
-    }
+    foreach ($model['pruneComp'] ?? [] as $id => $c) if (!empty($parts[$c])) $out[(int) $id] = true;
     return $out;
 }
 
