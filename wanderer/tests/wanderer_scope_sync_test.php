@@ -181,7 +181,8 @@ try {
     wanderer_push_mask($db, linkRow($db, $mask), 'interval');
     check('whole chain: the lock taken off, nothing removed', [in_array('PUT systems/' . ONE . ' {"locked":false}', $writes, true), array_values(array_filter($writes, function ($w) { return strpos($w, 'DELETE') === 0; }))], [true, []]);
     check('whole chain: the system and its site stay on the map, unlocked', [wsys($F, ONE)['visible'], wsys($F, ONE)['locked'], wsig($F, ONE, 'QRS-123') !== null], [true, false, true]);
-    check('whole chain: the root\'s records let go of (not its chain name\'s)', array_values(array_filter(pushed($db, $mask), function ($p) { return strpos($p, (string) ONE) !== false && strpos($p, 'tname') !== 0; })), []);
+    // (the site's record was dismissed when the map went empty above: kept, so that delete stays respected)
+    check('whole chain: the root\'s records let go of (not its chain name\'s, nor a dismissed one)', array_values(array_filter(pushed($db, $mask), function ($p) { return strpos($p, (string) ONE) !== false && strpos($p, 'tname') !== 0; })), ['sig ' . ONE . ':qrs123']);
 
     // ---- Disconnect (or a save starting the link afresh): the push's lock taken off before its records go ----
     foreach ($F['systems'] as &$s) if ($s['solar_system_id'] === ONE) $s['visible'] = false;
@@ -210,7 +211,7 @@ try {
     wanderer_push_save($db, $L['linkID'], 'sig', ONE . ':dis111', ['origin' => 'created', 'seen' => 1, 'wandererID' => 'w-dis', 'dismissed' => 1, 'state' => []]);
     wanderer_push_scope_left($db, $L['linkID']);
     check('root changed: every record let go of but the old root\'s, the chain names\' and the dismissed ones (deletes stay respected)', [array_values(array_filter(pushed($db, $mask), function ($p) { return strpos($p, 'tname') !== 0; })), (int) q($db, 'SELECT COUNT(*) n FROM fork_wanderer_objects WHERE linkID = ?', [$L['linkID']])[0]['n']],
-        [['sig ' . ONE . ':dis111', 'sys ' . ONE], 1]);
+        [['sig ' . ONE . ':dis111', 'sig ' . ONE . ':qrs123', 'sys ' . ONE], 1]);
     $db->prepare('DELETE FROM fork_wanderer_pushed WHERE linkID = ?')->execute([$L['linkID']]);
     check('no records: nothing to unlock', wanderer_push_locked_systems($db, $L['linkID']), []);
 

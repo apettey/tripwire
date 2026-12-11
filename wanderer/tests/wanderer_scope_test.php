@@ -261,6 +261,10 @@ $lmap = ['sys:' . LONE => prow('sys', (string) LONE, '', 'created', ['x' => 0, '
 $lw = $wFull; $lw['systems'][LONE] = ['marked' => true, 'locked' => true]; $lw['pos'][LONE] = [600, 600];
 check('root moved: the old one unlocked', opsOf(wanderer_push_plan($sdF, $lmap, $lw, time(), ['scope' => ROOT]), 'sys', LONE), ['unlock']);
 check('back to the whole chain: unlocked as well', opsOf(wanderer_push_plan($desired, $lmap, $lw, time()), 'sys', LONE), ['unlock']);
+$lmapD = $lmap + ['sig:' . LONE . ':gas001' => array_merge(prow('sig', LONE . ':gas001', 'w-gas1'), ['dismissed' => true])];
+$dGas = wanderer_push_desired([41 => sigRow(41, 'gas001', LONE, 'gas')], [], $types, time());
+check('root moved: a dismissed signature record in the old root kept (a Wanderer user\'s delete stays respected)',
+    [opsOf(wanderer_push_plan($dGas, $lmapD, $lw, time()), 'sig', LONE . ':gas001'), opsOf(wanderer_push_plan($sdF, $lmapD, $lw, time(), ['scope' => ROOT, 'outside' => ['sig:' . LONE . ':gas001' => true]]), 'sig', LONE . ':gas001')], [[], []]);
 
 // a map that held only the root, now with no system at all: the root added again (a whole-chain link holds)
 $emptyW = ['systems' => [], 'conns' => [], 'others' => [], 'links' => [], 'sigs' => [], 'sigsAt' => [], 'pos' => [], 'home' => null];

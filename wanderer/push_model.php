@@ -426,6 +426,7 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
     }
     foreach ($mapping as $mk => $row) {
         if ($row['kind'] !== 'sig' || !isset($letGo[(int) explode(':', (string) $row['key'])[0]])) continue;
+        if (!empty($row['dismissed'])) continue;   // (a Wanderer user's delete of what Tripwire still has stays respected)
         $pre[] = ['op' => 'forget', 'kind' => 'sig', 'key' => $row['key'], 'row' => $row];
         unset($mapping[$mk]);
     }
