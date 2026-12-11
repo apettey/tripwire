@@ -1,6 +1,6 @@
 <?php
 
-// fork: notes are handed out sanitised whoever asks (password API, token API), so a row stored before the sanitiser
+// fork: notes are handed out sanitised to every token client, so a row stored before the sanitiser
 // existed never reaches an API client as markup that runs
 require_once(__DIR__ . '/../../note-html.inc.php');
 

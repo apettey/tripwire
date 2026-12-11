@@ -1,11 +1,10 @@
 <?php
-// Fork-owned: authentication of public/api.php, in place of upstream's api/auth.php (public/api.php requires this file instead).
+// Fork-owned: authentication of public/api.php (it replaced upstream's HTTP Basic password login, api/auth.php, now removed).
 //
 //   Authorization: Bearer twp_...  -> a personal access token (api/tokens.inc.php): read-only, bound to one mask. It serves
 //                                     /api/v1/... (api/v1.inc.php) and the old read endpoints signatures, wormholes and comments for
-//                                     its mask ($maskID is set for them); the old "statistics" endpoint is not available to tokens.
-//   anything else                  -> upstream's HTTP Basic auth with the account name and password (api/auth.php), unless
-//                                     TRIPWIRE_API_PASSWORD_AUTH is off. /api/v1 never accepts passwords.
+//                                     its mask ($maskID is set for them).
+//   anything else                  -> 401. Passwords are not accepted.
 //
 // Included at the top level of public/api.php: it ends the request itself for errors and for /api/v1, and otherwise leaves $maskID
 // for the old endpoints below it.
@@ -29,13 +28,7 @@ if ($twBearer !== null) $_REQUEST['q'] = isset($_GET['q']) && is_string($_GET['q
 $twPath = explode('/', isset($_REQUEST['q']) && is_string($_REQUEST['q']) ? $_REQUEST['q'] : '');   // "/v1/chain" -> ['', 'v1', 'chain']
 
 if ($twBearer === null) {
-    if (isset($twPath[1]) && $twPath[1] === 'v1') {
-        api_fail(401, 'Authentication required: send Authorization: Bearer <token>', ['WWW-Authenticate: Bearer realm="Tripwire"']);
-    }
-    if (!api_password_auth_enabled()) {
-        api_fail(401, 'Password authentication is turned off on this server: use a personal access token (Settings > General > API tokens)', ['WWW-Authenticate: Bearer realm="Tripwire"']);
-    }
-    require(__DIR__ . '/auth.php');   // upstream: HTTP Basic with the account's password
+    api_fail(401, 'Authentication required: send Authorization: Bearer <token> (a personal access token from Settings > General > API tokens)', ['WWW-Authenticate: Bearer realm="Tripwire"']);
 } else {
     if (!isset($mysql) || !($mysql instanceof PDO)) api_fail(503, 'Database unavailable');
     try {
