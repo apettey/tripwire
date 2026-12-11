@@ -591,7 +591,8 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
     // import's removals do, WANDERER_HOLD_*)
     $prune = [];
     $pruneNow = [];
-    $pruneRan = $scope && $connsListed && !$sigsHeld;   // (else what is outside waits: decided on a full answer)
+    // (else what is outside waits: decided on a full answer, one with wormhole connections, as the import's 'scopeUnsure')
+    $pruneRan = $scope && $connsListed && !empty($w['conns']) && !$sigsHeld;
     if ($pruneRan) {
         $cand = [];
         foreach ($mapping as $row) {
@@ -620,11 +621,16 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
             }
             if ($all) $prune += $seen;
         }
+        // (the systems, every signature on them, also one Tripwire can't read, and the connections the push has a record of)
         $objects = count($prune);
-        foreach ($w['sigs'] as $sk => $_) if (isset($prune[(int) explode(':', (string) $sk)[0]]) && !isset($mapping['sig:' . $sk])) $objects++;
+        foreach ($prune as $id => $_) $objects += (int) ($w['sigsAt'][$id] ?? 0);
+        // both ways: a system waits while Tripwire still has something of it (the import removes that first, so it isn't
+        // left in Tripwire when the system goes from the map before the import saw it pruned)
+        $tripwireHas = [];
         foreach ($deferred as $row) {
             $ends = $row['kind'] === 'conn' ? array_map('intval', explode(':', (string) $row['key'])) : [(int) explode(':', (string) $row['key'])[0]];
-            if (array_filter($ends, function ($e) use ($prune) { return isset($prune[$e]); })) $objects++;
+            if ($row['kind'] === 'conn' && array_filter($ends, function ($e) use ($prune) { return isset($prune[$e]); })) $objects++;
+            foreach ($ends as $e) $tripwireHas[$e] = true;
         }
         $kept = count(array_filter($mapping, function ($r) { return empty($r['dismissed']); }));
         $pruneHeld = $objects >= WANDERER_HOLD_MIN && $objects > WANDERER_HOLD_SHARE * $kept;
@@ -633,7 +639,8 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
             $missing = (int) ($row['missing'] ?? 0);
             $since = (int) ($row['missingSince'] ?? 0);
             $ready = $missing >= 1 && (!$pruneHeld || ($missing + 1 >= WANDERER_HOLD_RUNS && $since && $since <= $now - WANDERER_HOLD_SECONDS));
-            if (!$ready) { $actions[] = ['op' => 'miss', 'kind' => 'sys', 'key' => $row['key'], 'row' => $row]; continue; }
+            if ($both && isset($tripwireHas[$id])) $ready = false;
+            if (!$ready) { $actions[] = ['op' => 'miss', 'kind' => 'sys', 'key' => $row['key'], 'row' => $row] + ($pruneHeld ? ['pruneHeld' => count($prune)] : []); continue; }
             $pruneNow[$id] = true;
             $actions[] = ['op' => 'delete', 'kind' => 'sys', 'key' => $row['key'], 'row' => $row, 'wid' => (string) $id];
             // its signatures Wanderer users added go with it (one the push has a record of: below)
@@ -659,6 +666,7 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
         $id = (int) $row['key'];
         if ($row['kind'] !== 'sys' || isset($needed[$id]) || isset($holding[$id]) || isset($prune[$id])) continue;
         if ($sigsHeld) continue;
+        if ($scope && !$pruneRan && isset($w['systems'][$id])) continue;   // (an unsure answer: decided on a full one, the prune above)
         if ($id === (int) ($opts['home'] ?? 0)) continue;   // the mask's home stays on the map (and the push's) without a connection   // its signatures aren't known this time: decided next run
         // (not one a Wanderer user moved: pinned, or dragged since the push placed it, wanderer_push_dragged)
         if (($row['origin'] ?? '') === 'created' && isset($w['systems'][$id]) && empty($w['systems'][$id]['marked']) && empty($row['state']['pin'])

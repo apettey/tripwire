@@ -361,6 +361,24 @@ try {
     check('both ways, closed in Tripwire: the part that left removed on both sides', [$hasConn(T2, T3), wsig($F, T3, 'REL-333') !== null, $twHole(T2, T3),
         (int) q($db, 'SELECT COUNT(*) n FROM signatures WHERE maskID = ? AND signatureID = "rel333"', [$mask])[0]['n'], $vis(T2), $vis(T3), $vis(ONE)], [false, false, 0, 0, false, false, true]);
 
+    // ---- both ways, a small part cut in Tripwire (one system and its site: below the holds, the user's case in #226):
+    // pruned on both sides, its site not left behind in Tripwire ----
+    cleanup($db, $mask);
+    $F = fixture();
+    $hole($sig('one111', ONE, 'wormhole', 'A'), $sig('two111', T2), 'N062', 'initial');
+    $h23 = $hole($s23a = $sig('two222', T2, 'wormhole', 'AA'), $s23b = $sig('thr111', T3), 'H296', 'initial');
+    $sig('rel333', T3, 'relic', 'Relic in T3');
+    $db->prepare('INSERT INTO fork_wanderer_maps (maskID, baseUrl, mapSlug, direction, scopeSystemID, token, tokenHint, intervalMin, enabled, live, updatedAt) VALUES (?, ?, ?, "both", ?, ?, ?, 2, 1, 0, UTC_TIMESTAMP())')
+        ->execute([$mask, 'https://wanderer.test', 'otherworld-chain', ONE, wanderer_seal($F['token']), '1234']);
+    for ($i = 0; $i < 2; $i++) wanderer_both_mask($db, linkRow($db, $mask), 'interval');
+    check('both ways, small cut: chain sent', [$vis(T3), wsig($F, T3, 'REL-333') !== null], [true, true]);
+    $db->prepare('DELETE FROM wormholes WHERE id = ?')->execute([$h23]);
+    $db->prepare('DELETE FROM signatures WHERE id IN (?, ?)')->execute([$s23a, $s23b]);
+    for ($i = 0; $i < 4; $i++) wanderer_both_mask($db, linkRow($db, $mask), 'interval');
+    check('both ways, small cut in Tripwire: T3 off the map with its site, the site gone from Tripwire; the root\'s chain intact',
+        [$vis(T3), wsig($F, T3, 'REL-333'), (int) q($db, 'SELECT COUNT(*) n FROM signatures WHERE maskID = ? AND signatureID = "rel333"', [$mask])[0]['n'], $hasConn(ONE, T2), $twHole(ONE, T2), $vis(T2)],
+        [false, null, 0, true, 1, true]);
+
     // ---- both ways, a Wanderer user removes a connection: the part that left is pruned on both sides (#226) ----
     cleanup($db, $mask);
     $F = fixture();

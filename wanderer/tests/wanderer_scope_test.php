@@ -264,10 +264,12 @@ check('pruned: removals in order, signatures and connections before their system
     ['delete sig ' . O1 . ':ooo111', 'delete sig ' . O1 . ':gas002', 'delete conn ' . $key(O1, O2), 'delete sys ' . O1, 'delete sys ' . O2]);
 $wUser = $wFull; $wUser['sigs'][O1 . ':usr777'] = ['id' => 'w-usr', 'have' => []];
 check('pruned: a signature Wanderer users added there goes with it', opsOf(wanderer_push_plan($sd, $pmap2, $wUser, time(), ['scope' => ROOT, 'outside' => $out]), 'sig', O1 . ':usr777'), ['delete']);
-$wUser2 = $wUser; $wUser2['sigs'][O1 . ':usr888'] = ['id' => 'w-usr2', 'have' => []];
-check('pruned: Wanderer users\' signatures there count for the big-share hold', opsOf(wanderer_push_plan($sd, $pmap2, $wUser2, time(), ['scope' => ROOT, 'outside' => $out]), 'sys', O1), ['miss']);
+$wUser2 = $wUser; $wUser2['sigs'][O1 . ':usr888'] = ['id' => 'w-usr2', 'have' => []]; $wUser2['sigsAt'][O1] = 4;
+check('pruned: all the signatures there count for the big-share hold (also ones Tripwire can\'t read)', opsOf(wanderer_push_plan($sd, $pmap2, $wUser2, time(), ['scope' => ROOT, 'outside' => $out]), 'sys', O1), ['miss']);
 $pb = wanderer_push_plan($sd, $pmap2, $wFull, time(), ['scope' => ROOT, 'outside' => $out, 'both' => true]);
-check('both ways, pruned: removed as well', [opsOf($pb, 'sys', O1), opsOf($pb, 'conn', $key(O1, O2))], [['delete'], ['delete']]);
+check('both ways, pruned: waits while Tripwire still has something of it (the import removes that first)', [opsOf($pb, 'sys', O1), opsOf($pb, 'sys', O2), opsOf($pb, 'conn', $key(O1, O2))], [['miss'], ['miss'], []]);
+$pb2 = wanderer_push_plan($sd, $pmap2, $wFull, time(), ['scope' => ROOT, 'outside' => [], 'both' => true]);
+check('both ways, pruned: then removed, with what Tripwire no longer has', [opsOf($pb2, 'sys', O1), opsOf($pb2, 'sys', O2), opsOf($pb2, 'conn', $key(O1, O2))], [['delete'], ['delete'], ['delete']]);
 // guards: the mask's home, a system Wanderer users locked, one still connected to another chain
 $wLock = $wFull; $wLock['systems'][O2]['locked'] = true;
 $pl = wanderer_push_plan($sd, $pmap2, $wLock, time(), ['scope' => ROOT, 'outside' => $out]);
@@ -282,12 +284,16 @@ check('not pruned: still connected by a gate', opsOf(wanderer_push_plan($sd, $pm
 // a big share of what the push keeps: held as the import's removals are (WANDERER_HOLD_RUNS snapshots over WANDERER_HOLD_SECONDS)
 $big = $pmap; $big['sys:' . O1]['missing'] = 1; $big['sys:' . O2]['missing'] = 1; for ($i = 0; $i < 4; $i++) { $id = 31000510 + $i; $big['sys:' . $id] = array_merge(prow('sys', (string) $id, ''), ['missing' => 1, 'missingSince' => time() - 60]); }
 $wBig = $wFull; for ($i = 0; $i < 4; $i++) $wBig['systems'][31000510 + $i] = ['marked' => false, 'locked' => false];
-check('pruned, a big share: held (missing again)', opsOf(wanderer_push_plan($sd, $big, $wBig, time(), ['scope' => ROOT, 'outside' => $out]), 'sys', O1), ['miss']);
+$pBig = wanderer_push_plan($sd, $big, $wBig, time(), ['scope' => ROOT, 'outside' => $out]);
+check('pruned, a big share: held (missing again), told (pruneHeld: the systems held)', [opsOf($pBig, 'sys', O1), max(array_map(function ($a) { return (int) ($a['pruneHeld'] ?? 0); }, $pBig))], [['miss'], 6]);
 $bigOld = array_map(function ($r) { if ($r['kind'] === 'sys') { $r['missing'] = WANDERER_HOLD_RUNS; $r['missingSince'] = time() - WANDERER_HOLD_SECONDS - 60; } return $r; }, $big);
 check('pruned, a big share: removed once missing long enough', opsOf(wanderer_push_plan($sd, $bigOld, $wBig, time(), ['scope' => ROOT, 'outside' => $out]), 'sys', O1), ['delete']);
 // with a partial answer (no connections listed): what is outside waits, nothing forgotten or removed
 $wNo = $wFull; $wNo['conns'] = []; $wNo['others'] = [];
 $pn = wanderer_push_plan($sd, $pmap2, $wNo, time(), ['scope' => ROOT, 'outside' => $out]);
+$wGates = $wFull; $wGates['conns'] = []; $wGates['others'] = [$key(O1, O2) => ['id' => 'g-9']];
+$pg = wanderer_push_plan($sd, $pmap2, $wGates, time(), ['scope' => ROOT, 'outside' => $out]);
+check('no wormhole connection listed (gates only, unsure): nothing pruned', [opsOf($pg, 'sys', O1), opsOf($pg, 'conn', $key(O1, O2))], [[], []]);
 check('no connections listed: outside rows wait, nothing pruned', [opsOf($pn, 'conn', $key(O1, O2)), opsOf($pn, 'sig', O1 . ':ooo111'), opsOf($pn, 'sys', O1)], [[], [], []]);
 // a connection a Wanderer user deleted that Tripwire still has (dismissed): a cut for the push
 check('cut: a dismissed connection record', wanderer_scope_cut(['conn:a' => ['kind' => 'conn', 'key' => $key(J2, J3), 'dismissed' => true, 'seen' => true], 'conn:b' => ['kind' => 'conn', 'key' => $key(ROOT, J2), 'dismissed' => false]]), [$key(J2, J3) => true]);

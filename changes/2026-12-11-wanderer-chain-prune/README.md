@@ -32,7 +32,10 @@ deletes the connection 31000300 - 31000301, and the push runs again.
   - A pruned system is missed in one snapshot and removed in the next (`DELETE /systems/<id>`), with its connections
     and signatures, whoever added them.
   - A big share of what the push keeps waits as the whole chain's removals do (`WANDERER_HOLD_*`), but releases only
-    by time, like the push's existing signature hold: Mask Admin's "Remove them now" doesn't apply to it.
+    by time, like the push's existing signature hold: Mask Admin's "Remove them now" doesn't apply to it. The link's
+    status says so.
+  - Nothing is pruned on an answer without wormhole connections (as the import's unsure rule).
+  - Signatures Tripwire can't read count for the hold and go with the system as Wanderer removes it.
   - A connection a Wanderer user deleted (a dismissed record the map had shown; not a write Wanderer refused, nor one
     drawn again) cuts the chain for the push too
     (`wanderer_scope_cut`, `wanderer/scope.php`), so a push-only link prunes on the map while Tripwire keeps its hole.
@@ -46,7 +49,8 @@ deletes the connection 31000300 - 31000301, and the push runs again.
     only let go of.
   - Structures are let go of, never marked gone: they still exist.
   - A connection a Wanderer user deleted and then drew again no longer cuts the chain.
-- **Both ways:** pruned on both sides (it used to stay on both).
+- **Both ways:** pruned on both sides (it used to stay on both). The push removes a system only once Tripwire has
+  nothing of it left, so the import removes Tripwire's copies first.
 - **Unchanged:**
   - an answer with no wormhole connection at all is unsure: everything is kept;
   - with the root off the map, the import removes nothing;
@@ -55,6 +59,8 @@ deletes the connection 31000300 - 31000301, and the push runs again.
 - **Decision:** a pruned system that Wanderer users added themselves (the sync never created it) is removed too, with
   what is in it, unless they locked it, once the link has synced it (it is part of the link's chain). A system on the
   map the link never synced counts as another part of the map, so what is connected to it stays (push and import).
+  Only locking guards a system: one Wanderer users only named, tagged, pinned or moved is pruned like any other (the
+  spec names locked systems).
 - **On or off:** this is part of the existing per-link "The chain around one system" option (default: the whole
   chain, which is unchanged). No new setting.
 - Help text in Mask Admin > Wanderer > Sync (`app/js/fork/wanderer-sync.js`) and `docker/README.md` updated.

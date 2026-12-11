@@ -507,10 +507,14 @@ function wanderer_push_run(PDO $db, array $row, array $opts = []) {
     $counts['holes'] = $desired['stats']['holes'];
     $counts['signatures'] = $sent['signatures'];
     $counts['solo'] = $sent['solo'];   // signatures not sent: in a system with no connection
+    $pruneHeld = 0;
+    foreach ($actions as $a) if (!empty($a['pruneHeld'])) $pruneHeld = (int) $a['pruneHeld'];
     $problem = $held ? 'Wanderer returned no systems; not changing anything (if the map really is empty, disconnect and link it again)'
         : ($counts['errors'] ? $counts['errors'] . ' change(s) could not be written; see the server log'
         : ($sigsHeld ? 'Wanderer did not list ' . $sigsHeld . ' of the signatures it had; not taking them as deleted yet (only once they stay missing for '
-            . WANDERER_HOLD_RUNS . ' checks and ' . (WANDERER_HOLD_SECONDS / 60) . ' minutes)' : ''));
+            . WANDERER_HOLD_RUNS . ' checks and ' . (WANDERER_HOLD_SECONDS / 60) . ' minutes)'
+        : ($pruneHeld ? $pruneHeld . ' system(s) fell off the chain; removing them from the map only once that stays so for '
+            . WANDERER_HOLD_RUNS . ' checks and ' . (WANDERER_HOLD_SECONDS / 60) . ' minutes (many at once)' : '')));
     return ['ok' => true, 'counts' => $counts, 'fingerprint' => $fingerprint, 'mapName' => $name, 'problem' => $problem, 'held' => $held, 'unsent' => $unsent,
         'soloRemoved' => $soloRemoved,
         // the history's words for a problem (not a hold: on purpose); without the count, so repeats group
