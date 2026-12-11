@@ -256,6 +256,9 @@ try {
 						failures = 0, lastError = \'\', nextRunAt = NULL, requestedAt = IF(? = 1, UTC_TIMESTAMP(), NULL)' . ($fresh ? ', mapName = \'\', firstImportAt = NULL, lastEventID = \'\', lastCounts = NULL, mode = \'polling\', sseStatus = \'\', removeHeld = NULL, plannedAt = NULL, homeSystemID = 0, unconnected = 0, alertedAt = NULL' : '') . ' WHERE linkID = ? AND baseUrl = ? AND mapSlug = ? AND direction = ?')
 					->execute(array($check['base'], $slug, $direction, $scope, $sealed, $hint, $interval, $enabled, $live, $keepAlert, $alert, $keepAlert, $alertHook, mb_substr($characterName, 0, 100), $enabled, $linkID,
 						$row['baseUrl'], $row['mapSlug'], wanderer_direction($row)));   // (only the link as it was read: see below)
+				// (a push link's one system changed, its push records kept: what it sent to the old one let go of, under the
+				// lock taken for that, wanderer/scope.php)
+				if (wanderer_scope($row) && wanderer_scope($row) !== $scope && wanderer_direction($row) !== 'pull' && (!$fresh || $keepPush)) wanderer_push_scope_left($mysql, $linkID, wanderer_scope($row));
 			}
 		} finally {
 			if ($locked) wanderer_unlock($mysql, $mask);

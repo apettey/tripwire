@@ -42,7 +42,8 @@ No tip: mask admins see the new field when they add or change a link.
 - **Push** (`wanderer_push_plan` with `scope`, `wanderer/push.php`): the system's signatures only, the system needed with
   no connection (and added again when it goes), laid out by the #214 layout clear of the map, and locked in the same run
   with `PUT /systems/<id> {locked: true}` (Wanderer removes unlocked systems with no connection after about 15 minutes;
-  a lock that fails is tried again on the next run). A Wanderer user may unlock it: the push leaves it so until it has
+  a lock that fails, also a 500, doesn't fail the run and is tried again on the next run; the lock goes before the
+  signature writes, so the write cap delays signatures, not the lock). A Wanderer user may unlock it: the push leaves it so until it has
   to add the system again. A signature's `linked_system_id` only along a connection the map already has (Wanderer
   would add the connection otherwise); no connections and no system chain names. A signature's temporary name still
   goes both ways (#217).
@@ -50,7 +51,10 @@ No tip: mask admins see the new field when they add or change a link.
   removed from Tripwire or Wanderer; it stays as ordinary data and expires as usual. A system the push added for the
   old scope is unlocked first (`{locked: false}`, only while the push's own lock is on) and let go of with its
   signatures, also when going back to the whole chain (whose no-solo rule would otherwise remove them), so Wanderer's
-  own clean-up takes it if it has no connection. Back to the whole chain, the sync adopts what matches again.
+  own clean-up takes it if it has no connection. A save moving the system also lets go of the push's signature records
+  of the old system at once (`wanderer_push_scope_left`, under the mask's lock), also when Wanderer users had that
+  system, so the whole chain's no-solo rule never removes what the link sent there. Back to the whole chain, the sync
+  adopts what matches again. A system being unlocked is left where it is by the layout.
   A save that moves or clears the scope (also on a paused link), Disconnect, or a save that starts the link afresh
   takes the push's lock off right away (the systems read under the mask's lock, unlocked after it is let go of (`wanderer_push_locked_systems` /
   `wanderer_push_unlock_systems`, with the token being saved; a system no longer on the map, 404, needs none). One
@@ -75,7 +79,7 @@ No tip: mask admins see the new field when they add or change a link.
   connection, not on the map), the push added J120335 and the site, then locked it; the map's other 6 systems and 4
   connections were untouched, and Tripwire kept every signature.
 - On a map that held only the one system, now with none (a Wanderer user deleted it), the push adds that system again
-  (locked when it is the push's own; held after the usual add attempts with nothing seen) instead of holding as a
+  (and locks it, as any re-add; held after the usual add attempts with nothing seen) instead of holding as a
   whole-chain link does on an empty answer; nothing else is written or removed. A save that changes a push link's
   system takes the mask's lock, so a run going on can't lock the old one unseen.
 - Known limits: an import-only link on a map whose only system was the one system, removed, reports "Wanderer returned

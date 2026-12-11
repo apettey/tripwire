@@ -65,7 +65,7 @@ $writes = [];
 $refuse = false;
 wanderer_resolver(function ($host) { return ['203.0.113.20']; });
 wanderer_transport(function ($url, $headers, $pin, $method = 'GET', $body = null) use (&$F, &$writes, &$refuse) {
-    if ($refuse && $method === 'PUT') return $refuse === 404 ? [404, '{"error":"Not found"}', null] : [503, '{"error":"unavailable"}', null];
+    if ($refuse && $method === 'PUT') return $refuse === 404 ? [404, '{"error":"Not found"}', null] : ($refuse === 500 ? [500, '{"error":"Internal server error"}', null] : [503, '{"error":"unavailable"}', null]);
     if (!in_array('Authorization: Bearer ' . $F['token'], $headers, true)) return [401, '{"error":"Unauthorized (invalid token for map)"}', null];
     $path = parse_url($url, PHP_URL_PATH);
     parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
@@ -115,7 +115,7 @@ try {
     // ---- first push: the system with no connection, its site, locked at once; nothing else ----
     $r = wanderer_push_mask($db, linkRow($db, $mask), 'requested');
     check('first push ok', [$r['ok'], $r['counts']['errors']], [true, 0]);
-    check('first push: the system, its site, then the lock', $writes, ['POST systems', 'POST signatures', 'PUT systems/' . ONE . ' {"locked":true}']);
+    check('first push: the system, the lock, then its site', $writes, ['POST systems', 'PUT systems/' . ONE . ' {"locked":true}', 'POST signatures']);
     check('the system is on the map, locked', [wsys($F, ONE)['visible'], wsys($F, ONE)['locked']], [true, true]);
     check('its site', wsig($F, ONE, 'QRS-123')['name'], 'Forgotten Test Site');
     check('nothing else sent: no connection added (one signature write above: the site)', count($F['connections']), $connsBefore);
@@ -140,8 +140,19 @@ try {
     unset($s);
     $writes = [];
     wanderer_push_mask($db, linkRow($db, $mask), 'interval');
-    check('gone from the map: added again and locked in the same run', [in_array('POST systems', $writes, true), end($writes), wsys($F, ONE)['visible'], wsys($F, ONE)['locked']],
-        [true, 'PUT systems/' . ONE . ' {"locked":true}', true, true]);
+    check('gone from the map: added again and locked in the same run', [in_array('POST systems', $writes, true), in_array('PUT systems/' . ONE . ' {"locked":true}', $writes, true), wsys($F, ONE)['visible'], wsys($F, ONE)['locked']],
+        [true, true, true, true]);
+
+    // ---- the lock refused (Wanderer answers 500): the run goes on, the next run locks it ----
+    foreach ($F['systems'] as &$s) if ($s['solar_system_id'] === ONE) { $s['visible'] = false; $s['locked'] = false; }
+    unset($s);
+    $refuse = 500;
+    $r = wanderer_push_mask($db, linkRow($db, $mask), 'interval');
+    check('lock refused: the run is not failed, the system added unlocked', [$r['ok'], $r['counts']['errors'], wsys($F, ONE)['visible'], wsys($F, ONE)['locked']], [true, 1, true, false]);
+    $refuse = false;
+    $writes = [];
+    wanderer_push_mask($db, linkRow($db, $mask), 'interval');
+    check('lock refused: the next run locks it', [in_array('PUT systems/' . ONE . ' {"locked":true}', $writes, true), wsys($F, ONE)['locked']], [true, true]);
 
     // ---- a map holding only the one system, which goes (a Wanderer user deletes it): added again and locked ----
     $hidden = [];
@@ -191,6 +202,16 @@ try {
     wanderer_push_mask($db, linkRow($db, $mask), 'interval');
     check('scope moved: no second unlock, the old system and its site let go of, nothing removed', [array_values(array_filter($writes, function ($w) { return strpos($w, 'systems/' . ONE) !== false || strpos($w, 'DELETE') === 0; })),
         array_values(array_filter(pushed($db, $mask), function ($p) { return strpos($p, (string) ONE) !== false; })), wsys($F, ONE)['visible'], wsig($F, ONE, 'QRS-123') !== null], [[], [], true, true]);
+    // a save moving the scope away from a system Wanderer users had (no lock of the push's): its signature records and
+    // its own let go of at once, so the whole chain's no-solo rule can't remove what the link sent there
+    $db->prepare('INSERT INTO fork_wanderer_pushed (linkID, kind, pushKey, wandererID, origin, seen, state, updatedAt) VALUES (?, "sys", ?, "", "adopted", 1, "{}", UTC_TIMESTAMP()), (?, "sig", ?, "w-x", "created", 1, "{}", UTC_TIMESTAMP())')
+        ->execute([$L['linkID'], (string) J2, $L['linkID'], J2 . ':abc999']);
+    wanderer_push_scope_left($db, $L['linkID'], J2);
+    check('scope left: the old system\'s records let go of (its chain name record stays as it was)', array_values(array_filter(pushed($db, $mask), function ($p) { return strpos($p, (string) J2) !== false && strpos($p, 'tname') !== 0; })), []);
+    wanderer_push_save($db, $L['linkID'], 'sys', (string) HOME, ['origin' => 'created', 'seen' => 1, 'state' => ['locked' => true, 'added' => true]]);
+    wanderer_push_scope_left($db, $L['linkID'], HOME);
+    check('scope left: a system with the push\'s lock keeps its record (unlocked after the save)', in_array('sys ' . HOME, pushed($db, $mask), true), true);
+
     // Disconnect: the records gone after the unlock (as the endpoint does): nothing left to unlock
     $db->prepare('DELETE FROM fork_wanderer_pushed WHERE linkID = ?')->execute([$L['linkID']]);
     check('no records: nothing to unlock', wanderer_push_locked_systems($db, $L['linkID']), []);

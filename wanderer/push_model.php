@@ -378,11 +378,10 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
     if (!$w['systems'] && array_filter($mapping, function ($r) { return $r['seen'] && !$r['dismissed']; })) {
         // (a link for one system, on a map that may hold just that system: only that system is added again, nothing else
         // is written or removed; on a broken answer that is a harmless upsert of a system the map has)
-        // (locked when it is the push's own, as below; after every attempt with no system seen, held as well)
+        // (locked, as any time the push adds it again below; after every attempt with no system seen, held as well)
         $srow = $scope ? ($mapping['sys:' . $scope] ?? null) : null;
         if ($scope && !($srow && !$srow['seen'] && (int) $srow['attempts'] >= WANDERER_PUSH_ATTEMPTS)) {
-            $own = !$srow || ($srow['origin'] ?? '') === 'created' || !empty($srow['state']['added']);
-            return [['op' => 'create', 'kind' => 'sys', 'key' => (string) $scope, 'obj' => ['key' => (string) $scope, 'state' => []], 'row' => $srow] + ($own ? ['lock' => true] : [])];
+            return [['op' => 'create', 'kind' => 'sys', 'key' => (string) $scope, 'obj' => ['key' => (string) $scope, 'state' => []], 'row' => $srow, 'lock' => true]];
         }
         return [['op' => 'hold', 'kind' => 'map', 'key' => 'empty']];
     }

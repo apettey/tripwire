@@ -261,6 +261,17 @@ check('a Wanderer user unlocked it already: only let go of', ops(wanderer_push_p
 $bareW = $unl; $bareW['systems'][LONE]['marked'] = false; $bareW['sigs'] = []; $bareW['sigsAt'] = [];
 check('whole chain without such a record: as before (a bare system the push added goes, missing first)', ops(wanderer_push_plan(wanderer_push_desired([], [], $types, time()), ['sys:' . LONE => prow('sys', (string) LONE, '', 'created')], $bareW, time())), ['miss sys ' . LONE]);
 
+// the layout leaves a system being unlocked (let go of) where it is, also one the push added that has a connection now
+$uw = ['systems' => [LONE => ['marked' => false, 'locked' => true], J2 => ['marked' => false, 'locked' => false]], 'conns' => [min(LONE, J2) . ':' . max(LONE, J2) => ['id' => 'c-9', 'source' => LONE, 'target' => J2, 'have' => []]],
+    'others' => [], 'links' => [LONE => 1, J2 => 1], 'sigs' => [], 'sigsAt' => [], 'pos' => [LONE => [10, 0], J2 => [0, 0]], 'home' => null];   // (LONE on top of J2: the layout would move one of its own)
+// (recorded under its own label, as a system added alone for a scope: the layout would lay the group out again)
+$umap = ['sys:' . LONE => prow('sys', (string) LONE, '', 'created', ['x' => 10, 'y' => 0, 'r' => LONE, 'added' => true, 'locked' => true])];
+// (with a system added in the same group this run, J2 -> J3: the layout places the group)
+$j3d = wanderer_push_desired([41 => sigRow(41, 'jtw111', J2), 42 => sigRow(42, 'jth222', J3)], [50 => ['id' => 50, 'initialID' => 41, 'secondaryID' => 42, 'type' => 'N062', 'parent' => 'initial', 'life' => 'stable', 'mass' => 'stable']], $types, time());
+$ulay = wanderer_push_layout([['op' => 'unlock', 'kind' => 'sys', 'key' => (string) LONE, 'row' => $umap['sys:' . LONE]], ['op' => 'create', 'kind' => 'sys', 'key' => (string) J3, 'obj' => ['key' => (string) J3, 'state' => []], 'row' => null]], $j3d, $umap, $uw, J2);
+check('layout: the group placed (J3 added)', isset($ulay[1]['pos']), true);
+check('layout: nothing written for a system being unlocked', array_values(array_filter(ops($ulay), function ($o) { return strpos($o, (string) LONE) !== false && strpos($o, 'unlock') !== 0; })), []);
+
 // known systems (the server's check of the form)
 check('known system', [wanderer_scope_known(HOLE, [HOLE => 'X']), wanderer_scope_known(J2, [HOLE => 'X']), wanderer_scope_known(5, [5 => 'C3']), wanderer_scope_known(31002238), wanderer_scope_known(31999999)], [true, false, false, true, false]);
 check('a system\'s name for the audit', [wanderer_scope_name(31002238), wanderer_scope_name(31999999)], ['J115405', '31999999']);
@@ -283,7 +294,7 @@ $ep = wanderer_push_plan($sd2, $seenMap, $emptyW, time(), ['scope' => HOLE, 'kee
 check('empty map, one system: only the system added again, locked', [ops($ep), $ep[0]['lock'] ?? false], [['create sys ' . HOLE], true]);
 check('empty map, whole chain: held', ops(wanderer_push_plan($desired, $seenMap, $emptyW, time())), ['hold map empty']);
 $theirs = ['sys:' . HOLE => prow('sys', (string) HOLE, '', 'adopted', [])] + $seenMap;
-check('empty map, a system Wanderer users had: added again, not locked', array_key_exists('lock', wanderer_push_plan($sd2, $theirs, $emptyW, time(), ['scope' => HOLE, 'keepSolo' => true])[0]), false);
+check('empty map, a system Wanderer users had: added again and locked (as any re-add)', wanderer_push_plan($sd2, $theirs, $emptyW, time(), ['scope' => HOLE, 'keepSolo' => true])[0]['lock'] ?? false, true);
 $tried = $seenMap; $tried['sys:' . HOLE]['seen'] = false; $tried['sys:' . HOLE]['attempts'] = WANDERER_PUSH_ATTEMPTS;
 check('empty map, added every time and never seen: held', ops(wanderer_push_plan($sd2, $tried, $emptyW, time(), ['scope' => HOLE, 'keepSolo' => true])), ['hold map empty']);
 
