@@ -245,6 +245,13 @@ check('push one system: its signatures only', array_keys($sd['sigs']), [HOLE . '
 check('push one system: no connections, no names, just the system', [$sd['conns'], $sd['names'], $sd['systems']], [[], [], [HOLE => true]]);
 check('push one system: no link to another system without a connection there (Wanderer would add the connection)', [$sd['sigs'][HOLE . ':abc123']['state']['linked_system_id'], $sd['sigs'][HOLE . ':def456']['state']['linked_system_id']], [null, null]);
 $wc = $w; $wc['conns'] = [min(HOLE, J2) . ':' . max(HOLE, J2) => ['id' => 'c-1', 'source' => HOLE, 'target' => J2, 'have' => []]];
+// a wormhole signature whose far side Tripwire doesn't know (as the one system's import brings a connection's side in):
+// Wanderer's link along its connection is kept
+$wk = $wc; $wk['sigs'][HOLE . ':abc123'] = ['id' => 'x', 'have' => ['linked_system_id' => J2]];
+$dk = $desired; $dk['sigs'][HOLE . ':abc123']['state']['linked_system_id'] = null;
+check('push one system: Wanderer\'s link kept where Tripwire doesn\'t know the far side', wanderer_scope_push_desired($dk, HOLE, $wk)['sigs'][HOLE . ':abc123']['state']['linked_system_id'], J2);
+$wn = $wk; $wn['conns'] = [];
+check('push one system: ... not without its connection', wanderer_scope_push_desired($dk, HOLE, $wn)['sigs'][HOLE . ':abc123']['state']['linked_system_id'], null);
 check('push one system: a link along a connection the map has stays', wanderer_scope_push_desired($desired, HOLE, $wc)['sigs'][HOLE . ':abc123']['state']['linked_system_id'], J2);
 check('push one system: the hole side keeps its type and chain name', [$sd['sigs'][HOLE . ':abc123']['state']['type'], $sd['sigs'][HOLE . ':abc123']['state']['temporary_name']], ['N062', 'A']);
 check('push one system: stats', $sd['stats'], ['holes' => 0, 'signatures' => 3, 'skipped' => 0, 'solo' => 0]);

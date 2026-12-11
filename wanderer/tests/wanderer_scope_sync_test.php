@@ -289,6 +289,20 @@ try {
     $writes = [];
     wanderer_both_mask($db, linkRow($db, $mask), 'interval');
     check('both ways: the second run writes nothing to Wanderer', $writes, []);
+
+    // ---- an import of one system switched to both ways: the connection sides it brought in (their far side "Unknown"
+    // in Tripwire) keep their link in Wanderer ----
+    cleanup($db, $mask);
+    $F = fixture();
+    $linkedBefore = array_values(array_filter(array_map(function ($s) { return $s['solar_system_id'] === HOME && !$s['deleted'] && !empty($s['linked_system_id']) ? $s['eve_id'] . '>' . $s['linked_system_id'] : null; }, $F['signatures'])));
+    $db->prepare('INSERT INTO fork_wanderer_maps (maskID, baseUrl, mapSlug, direction, scopeSystemID, token, tokenHint, intervalMin, enabled, live, updatedAt) VALUES (?, ?, ?, "pull", ?, ?, ?, 2, 1, 0, UTC_TIMESTAMP())')
+        ->execute([$mask, 'https://wanderer.test', 'otherworld-chain', HOME, wanderer_seal($F['token']), '1234']);
+    check('import then both: import ok', wanderer_sync_mask($db, linkRow($db, $mask), 'requested')['ok'], true);
+    $db->prepare('UPDATE fork_wanderer_maps SET direction = "both" WHERE maskID = ?')->execute([$mask]);
+    $writes = [];
+    check('import then both: both ways ok', wanderer_both_mask($db, linkRow($db, $mask), 'requested')['ok'] ?? null, true);
+    check('import then both: the system\'s links in Wanderer as they were', [count($linkedBefore) > 0, array_values(array_filter(array_map(function ($s) { return $s['solar_system_id'] === HOME && !$s['deleted'] && !empty($s['linked_system_id']) ? $s['eve_id'] . '>' . $s['linked_system_id'] : null; }, $F['signatures'])))],
+        [true, $linkedBefore]);
 } finally {
     cleanup($db, $mask);
     wanderer_transport(null, true);

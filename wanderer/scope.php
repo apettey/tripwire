@@ -128,6 +128,11 @@ function wanderer_scope_push_desired(array $desired, $scope, array $w) {
         if ((int) $s['systemID'] !== $scope) continue;
         $linked = $s['state']['linked_system_id'] ?? null;
         if ($linked !== null && !isset($w['conns'][min($scope, (int) $linked) . ':' . max($scope, (int) $linked)])) $s['state']['linked_system_id'] = null;
+        // a wormhole signature whose far side Tripwire doesn't know (Unknown, or a class: the one system's import makes a
+        // connection's side so): Wanderer's link along a connection it has is kept, never sent as null
+        $theirs = (int) ($w['sigs'][$key]['have']['linked_system_id'] ?? 0);
+        if ($linked === null && array_key_exists('linked_system_id', $s['state']) && ($s['state']['group'] ?? null) === 'Wormhole' && $theirs
+            && isset($w['conns'][min($scope, $theirs) . ':' . max($scope, $theirs)])) $s['state']['linked_system_id'] = $theirs;
         $out['sigs'][$key] = $s;
         if (isset($desired['tw']['sig:' . $key])) $out['tw']['sig:' . $key] = $desired['tw']['sig:' . $key];
     }

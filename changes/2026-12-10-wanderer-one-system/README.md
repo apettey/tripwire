@@ -50,7 +50,8 @@ No tip: mask admins see the new field when they add or change a link.
   signature writes, so the write cap delays signatures, not the lock). One already on the map, unlocked, is locked in
   the run that takes it over too (and unlocked when the link stops syncing it); one Wanderer users locked stays theirs. A Wanderer user may unlock it: the push leaves it so until it has
   to add the system again. A signature's `linked_system_id` only along a connection the map already has (Wanderer
-  would add the connection otherwise); no connections and no system chain names. A signature's temporary name still
+  would add the connection otherwise; where Tripwire doesn't know the far side, as for a connection's side the
+  one-system import brought in, Wanderer's link along its connection is kept); no connections and no system chain names. A signature's temporary name still
   goes both ways (#217).
 - **Changing the scope** lets go of ("forget") every mapping outside it on both sides: nothing the sync wrote before is
   removed from Tripwire or Wanderer; it stays as ordinary data and expires as usual. A system the push added for the
