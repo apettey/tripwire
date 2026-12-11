@@ -99,5 +99,7 @@ No tip: mask admins see the new field when they add or change a link.
   is on the map, locked by Wanderer users, takes that lock as its own and so unlocks it when the link stops syncing the
   system (an empty answer can't tell that apart from the system being cleaned up, which needs the lock); a Wanderer user
   who unlocks the push's lock and later locks the system again can have that lock taken off when the link stops syncing
-  it (the push can't tell the two apart); favourite routes (#218) still use the whole map's holes; the system's temporary
+  it (the push can't tell the two apart); switching a link for one system to import only (Wanderer -> Tripwire)
+  takes the push's lock off as the push stops (an import never locks; a lock left behind would be nobody's), so a
+  system with no connection may then be cleaned up by Wanderer and the import lets go of its signatures; favourite routes (#218) still use the whole map's holes; the system's temporary
   name isn't synced as a chain name (it shows in the "From Wanderer" note).
