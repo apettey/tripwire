@@ -1,6 +1,15 @@
 {
   "features": [
     {
+      "pr": 227,
+      "date": "2026-12-11",
+      "title": "Wanderer sync: what falls off the chain is removed",
+      "description": "On a Wanderer link for the chain around one system, cutting a connection now removes what fell off the chain instead of leaving it behind. That works whether you delete the hole in Tripwire or the connection on the Wanderer map. The systems no longer connected to the picked system are removed from the Wanderer map with their connections and signatures. An import, or a link both ways, also removes their holes and sites from Tripwire.\n\nNothing is removed from the picked system, your mask's home, a system Wanderer users locked, or a system still connected to them or to another part of the map. When a lot falls off at once, it waits a little first, as other big removals do.",
+      "images": [
+        { "src": "whats-new/img/pr-227-wanderer-chain-prune.jpg", "caption": "After a Wanderer user cut the chain around J000200: the systems past the cut are gone from the map, the root's chain stays" }
+      ]
+    },
+    {
       "pr": 225,
       "date": "2026-12-11",
       "title": "Wanderer sync: the chain around one system",
