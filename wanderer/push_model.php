@@ -592,7 +592,9 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
     // the push's). Once: one a Wanderer user unlocks afterwards stays unlocked ('locked' in its record) until the push
     // has to add it again (a new record)
     $srow = $scope ? ($mapping['sys:' . $scope] ?? null) : null;
-    if ($srow && isset($w['systems'][$scope]) && empty($w['systems'][$scope]['locked']) && empty($srow['state']['locked'])) {
+    // (also in the run that adopts it: Wanderer's clean-up may come before the next run)
+    $adoptNow = $scope && !$srow && array_filter($actions, function ($a) use ($scope) { return $a['op'] === 'adopt' && $a['kind'] === 'sys' && (int) $a['key'] === (int) $scope; });
+    if (($srow || $adoptNow) && isset($w['systems'][$scope]) && empty($w['systems'][$scope]['locked']) && empty($srow['state']['locked'])) {
         $actions[] = ['op' => 'lock', 'kind' => 'sys', 'key' => (string) $scope, 'row' => $srow];
     }
 

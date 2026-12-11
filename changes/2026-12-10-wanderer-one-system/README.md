@@ -47,8 +47,8 @@ No tip: mask admins see the new field when they add or change a link.
   no connection (and added again when it goes), laid out by the #214 layout clear of the map, and locked in the same run
   with `PUT /systems/<id> {locked: true}` (Wanderer removes unlocked systems with no connection after about 15 minutes;
   a lock that fails, also a 500, doesn't fail the run and is tried again on the next run; the lock goes before the
-  signature writes, so the write cap delays signatures, not the lock). One already on the map, unlocked, is locked by
-  the next run too (and unlocked when the link stops syncing it); one Wanderer users locked stays theirs. A Wanderer user may unlock it: the push leaves it so until it has
+  signature writes, so the write cap delays signatures, not the lock). One already on the map, unlocked, is locked in
+  the run that takes it over too (and unlocked when the link stops syncing it); one Wanderer users locked stays theirs. A Wanderer user may unlock it: the push leaves it so until it has
   to add the system again. A signature's `linked_system_id` only along a connection the map already has (Wanderer
   would add the connection otherwise); no connections and no system chain names. A signature's temporary name still
   goes both ways (#217).
