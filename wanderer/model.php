@@ -706,7 +706,7 @@ function wanderer_blank_type($type) {
  * map this run because their system has no connection any more: let go of at once (Tripwire keeps them), not removed.
  * $opts['scope'] (a solar system id, the root of a link for the chain around it, wanderer/scope.php): a mapping of an
  * object the map still has outside that chain ($model['outside']) is removed as one gone from Wanderer when it is pruned
- * off the chain ($model['pruned']: not in the mask's home nor a system Wanderer users locked; any origin, also both ways,
+ * off the chain (wanderer_scope_pruned: not tied to the mask's home, a system Wanderer users locked, the chain or a system the link never synced; any origin, also both ways,
  * #226), else let go of (missing first; Tripwire keeps it). A dismissed mapping is kept as it is; on an answer with no wormhole connection at all ('scopeUnsure')
  * every mapping outside is kept as it is; with the root not on the map, every mapping is let go of so, nothing removed.
  * $opts['both'] (a link both ways, wanderer/both.php): a field Tripwire has already as Wanderer now does is not written,
@@ -718,6 +718,7 @@ function wanderer_blank_type($type) {
 function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []) {
     $now = (int) ($opts['now'] ?? time());
     $actions = [];
+    $prunedSet = !empty($opts['scope']) ? wanderer_scope_pruned($model, $mapping) : [];   // (#226)
     $kinds = ['holes' => 'hole', 'whsigs' => 'whsig', 'sigs' => 'sig', 'notes' => 'note', 'structures' => 'structure'];
     $desired = [];
     foreach ($kinds as $list => $kind) foreach ($model[$list] as $key => $obj) $desired[$kind . ':' . $key] = [$kind, $obj];
@@ -991,9 +992,9 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
     // once it was missing from two snapshots in a row; removals that look like a broken answer are held (WANDERER_HOLD_*)
     $pending = [];
     foreach ($leaving as $mk => $row) {
-        // pruned off the chain around one system (a cut on either side, wanderer_scope_model 'pruned'): removed below as
+        // pruned off the chain around one system (a cut on either side, wanderer_scope_pruned): removed below as
         // one gone from Wanderer, whatever its origin and also both ways (#226)
-        $pruned = !empty($opts['scope']) && isset($model['pruned'][$mk]) && empty($model['scopeUnsure']) && !empty($model['scopeOnMap']);
+        $pruned = !empty($opts['scope']) && isset($prunedSet[$mk]) && empty($model['scopeUnsure']) && !empty($model['scopeOnMap']);
         // a link for the chain around one system ($opts['scope'], wanderer/scope.php): a dismissed record of what the map
         // still has outside the chain (a pilot deleted it in Tripwire) is kept as it is, so the delete stays respected if
         // that part of the chain comes back, as on the whole chain while Wanderer lists it

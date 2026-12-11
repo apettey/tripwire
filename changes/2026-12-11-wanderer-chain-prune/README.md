@@ -31,15 +31,19 @@ deletes the connection 31000300 - 31000301, and the push runs again.
     still connected to another chain stays.
   - A pruned system is missed in one snapshot and removed in the next (`DELETE /systems/<id>`), with its connections
     and signatures, whoever added them.
-  - A big share of what the push keeps waits as the whole chain's removals do (`WANDERER_HOLD_*`).
-  - A connection a Wanderer user deleted (a dismissed record) cuts the chain for the push too
+  - A big share of what the push keeps waits as the whole chain's removals do (`WANDERER_HOLD_*`), but releases only
+    by time, like the push's existing signature hold: Mask Admin's "Remove them now" doesn't apply to it.
+  - A connection a Wanderer user deleted (a dismissed record the map had shown; not a write Wanderer refused, nor one
+    drawn again) cuts the chain for the push too
     (`wanderer_scope_cut`, `wanderer/scope.php`), so a push-only link prunes on the map while Tripwire keeps its hole.
 - **Import** (`wanderer/model.php`, `wanderer/scope.php`):
   - What lies outside the chain in a pruned system (`$model['pruned']`) is removed from Tripwire as one gone from
     Wanderer, whoever added it, with the usual two snapshots and holds.
   - This also covers the sites of a system left with no connection at all.
-  - Systems that are guarded (the mask's home, `maskHome` from `wanderer/sync.php`, or locked by Wanderer users), and
-    every system tied to one by any connection on the map (gates too, `$model['links']`), are only let go of.
+  - A part of the map off the chain (systems tied by any connection, gates too, `$model['links']`) is pruned only if
+    it holds no guarded system (the mask's home, `maskHome` from `wanderer/sync.php`, or one Wanderer users locked),
+    has no gate tie to the chain, and the link synced every system in it (`wanderer_scope_pruned`); otherwise it is
+    only let go of.
   - Structures are let go of, never marked gone: they still exist.
   - A connection a Wanderer user deleted and then drew again no longer cuts the chain.
 - **Both ways:** pruned on both sides (it used to stay on both).
@@ -49,9 +53,8 @@ deletes the connection 31000300 - 31000301, and the push runs again.
   - dismissed records are kept;
   - whole-chain links are as before.
 - **Decision:** a pruned system that Wanderer users added themselves (the sync never created it) is removed too, with
-  what is in it, unless they locked it, once the link has synced it (it is part of the link's chain). On a push-only
-  link, a system on the map that the push never synced (it isn't in Tripwire) counts as another part of the map, so
-  what is connected to it stays.
+  what is in it, unless they locked it, once the link has synced it (it is part of the link's chain). A system on the
+  map the link never synced counts as another part of the map, so what is connected to it stays (push and import).
 - **On or off:** this is part of the existing per-link "The chain around one system" option (default: the whole
   chain, which is unchanged). No new setting.
 - Help text in Mask Admin > Wanderer > Sync (`app/js/fork/wanderer-sync.js`) and `docker/README.md` updated.

@@ -4,8 +4,10 @@
 // written to by docker/dev/wanderer-writes.inc.php). Covers: a root with no connection added and locked, kept so, added
 // again after Wanderer's clean-up; back to the whole chain unlocking it, removing nothing; a save that changes the root
 // letting go of the link's records; a push sending the root's chain (3 systems) and not another chain on the mask, with
-// chain names; a hole closing in Tripwire taking out what the push sent past it; an import of the chain around a
-// system (any number of jumps), not another chain on the map, and a system leaving it; both ways; "Test connection".
+// chain names; a hole closing in Tripwire (the part past it kept: tied to the mask's home); a Wanderer user's cut pruning
+// the part past it off the map (push); an import of the chain around a
+// system (any number of jumps), not another chain on the map, and a part leaving it tied to a locked system (kept); both
+// ways, pruned on both sides after a cut in Tripwire and one in Wanderer; "Test connection".
 // Own test mask; cleans up.
 //   docker compose -f docker-compose.dev.yml exec -T app php wanderer/tests/wanderer_scope_sync_test.php
 if (php_sapi_name() !== 'cli') { http_response_code(404); exit(); }

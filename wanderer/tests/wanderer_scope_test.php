@@ -1,7 +1,8 @@
 <?php
 // Fork-owned: a Wanderer link for the chain around one system (wanderer/scope.php, #221, #224): the import's model and
-// plan, and the push's desired objects, plan and layout, with a root; what leaves the chain (a hole closed) is removed
-// where the sync created it and let go of otherwise. No database, no network.
+// plan, and the push's desired objects, plan and layout, with a root; what a cut takes off the chain is pruned (#226):
+// removed whoever added it, but what is tied to the mask's home, a system Wanderer users locked, the chain or another
+// part of the map. No database, no network.
 //   docker compose -f docker-compose.dev.yml exec -T app php wanderer/tests/wanderer_scope_test.php
 if (php_sapi_name() !== 'cli') { http_response_code(404); exit(); }
 
@@ -83,17 +84,21 @@ check('chain: its holes, as the whole chain has them (chain names counted from t
 check('chain: chain names in', [$m['holes']['c-1']['state']['nameA'] ?? null, $m['holes']['c-2']['state']['nameB'] ?? null], ['A', 'AA']);
 check('chain: its sites, structures and notes only', [array_keys($m['sigs']), array_keys($m['structures']), array_keys($m['notes'])], [['s-e', 's-g'], ['st-1'], [ROOT, J3]]);
 check('chain: the other chain is outside, and the signatures of systems with no connection (solo)', array_keys($m['outside']), ['hole:c-3', 'sig:s-o3', 'note:' . LONE, 'note:' . O1, 'structure:st-2', 'sig:s-h', 'whsig:s-h', 'sig:s-k', 'whsig:s-k']);
-check('chain: all of it pruned (nothing guarded), but the structure (let go of: it is still there)', array_keys($m['pruned']), array_values(array_diff(array_keys($m['outside']), ['structure:st-2'])));
+// (what wanderer_plan prunes: wanderer_scope_pruned, with a mapping of everything outside: all synced by the link)
+$pr = function ($m, ?array $only = null) { return wanderer_scope_pruned($m, array_fill_keys($only ?? array_keys($m['outside']), true)); };
+check('chain: pruned all but the structure (let go of: it is still there) and K1\'s (tied to the chain by a gate)', array_keys($pr($m)),
+    ['hole:c-3', 'sig:s-o3', 'note:' . LONE, 'note:' . O1, 'sig:s-h', 'whsig:s-h']);
+check('chain: a part with a system the link never synced is not pruned (another part of the map)', array_keys($pr($m, ['sig:s-o3', 'note:' . LONE])), ['note:' . LONE, 'sig:s-h', 'whsig:s-h']);
 $mg = wanderer_model($systems, $signatures, $structures, 'Map', ['home' => ROOT, 'scope' => ROOT, 'maskHome' => O2]);
 $lockedO1 = $systems; foreach ($lockedO1['data']['systems'] as &$s) if ($s['solar_system_id'] === O1) $s['locked'] = true; unset($s);
 $ml = wanderer_model($lockedO1, $signatures, $structures, 'Map', ['home' => ROOT, 'scope' => ROOT]);
 check('pruned: not in the mask\'s home, nor in a system Wanderer users locked (a hole with a side there neither)',
-    [isset($mg['pruned']['hole:c-3']), isset($ml['pruned']['hole:c-3']), isset($ml['pruned']['sig:s-o3']), isset($ml['pruned']['note:' . LONE])], [false, false, false, true]);
-check('pruned: nor in a system tied to the mask\'s home by a connection (one hop away)', isset($mg['pruned']['sig:s-o3']), false);
+    [isset($pr($mg)['hole:c-3']), isset($pr($ml)['hole:c-3']), isset($pr($ml)['sig:s-o3']), isset($pr($ml)['note:' . LONE])], [false, false, false, true]);
+check('pruned: nor in a system tied to the mask\'s home by a connection (one hop away)', isset($pr($mg)['sig:s-o3']), false);
 $gated = $systems; $gated['data']['connections'][] = conn('c-g2', O2, LONE, ['type' => 1]);
 foreach ($gated['data']['systems'] as &$s) if ($s['solar_system_id'] === LONE) $s['locked'] = true; unset($s);
 $mgl = wanderer_model($gated, $signatures, $structures, 'Map', ['home' => ROOT, 'scope' => ROOT]);
-check('pruned: nor in systems tied by a gate to one Wanderer users locked', [isset($mgl['pruned']['hole:c-3']), isset($mgl['pruned']['sig:s-o3']), isset($mgl['outside']['sig:s-o3']), isset($mgl['pruned']['sig:s-k'])], [false, false, true, true]);
+check('pruned: nor in systems tied by a gate to one Wanderer users locked', [isset($pr($mgl)['hole:c-3']), isset($pr($mgl)['sig:s-o3']), isset($mgl['outside']['sig:s-o3'])], [false, false, true]);
 check('chain: on the map', $m['scopeOnMap'], true);
 check('chain: a system reached by a gate only is solo, as on the whole chain', [isset($m['solo']['s-k']), isset($whole['solo']['s-k'])], [true, true]);
 $lone = wanderer_model($systems, $signatures, $structures, 'Map', ['scope' => LONE]);
@@ -129,6 +134,17 @@ $plan2 = wanderer_plan($m, $mapping2, $tw, ['scope' => ROOT, 'now' => time()]);
 check('left the chain, next run: both removed', [opsOf($plan2, 'hole', 'c-3'), opsOf($plan2, 'sig', 's-o3')], [['delete>delete'], ['delete>delete']]);
 check('both ways, left the chain: removed as well (pruned on both sides, #226)', [opsOf(wanderer_plan($m, $mapping, $tw, ['scope' => ROOT, 'both' => true, 'now' => time()]), 'hole', 'c-3'),
     opsOf(wanderer_plan($m, $mapping2, $tw, ['scope' => ROOT, 'both' => true, 'now' => time()]), 'hole', 'c-3')], [['miss>delete'], ['delete>delete']]);
+// a big share of what the link keeps pruned at once: held as on the whole chain (WANDERER_HOLD_*)
+$sigsMany = $signatures; $twMany = $tw; $mapMany = $mapping2;
+for ($i = 4; $i <= 7; $i++) {
+    $sigsMany['data'][] = wsig('s-o' . $i, O1, 'REL-00' . $i, 'Relic Site');
+    $twMany['sigs'][20 + $i] = ['id' => 20 + $i, 'signatureID' => 'rel00' . $i, 'systemID' => O1, 'type' => 'relic', 'name' => null];
+    $mapMany['sig:s-o' . $i] = array_merge(maprow('sig', 's-o' . $i, [20 + $i], 'adopted', [], 1), ['missingSince' => time() - 60]);
+}
+$mapMany = array_map(function ($r) { $r['missingSince'] = time() - 60; return $r; }, $mapMany);
+$mMany = wanderer_model($systems, $sigsMany, $structures, 'Map', ['home' => ROOT, 'scope' => ROOT]);
+$pMany = wanderer_plan($mMany, $mapMany, $twMany, ['scope' => ROOT, 'now' => time()]);
+check('pruned, a big share: held (nothing removed yet)', [array_column(array_filter($pMany, function ($a) { return $a['op'] === 'hold'; }), 'key'), opsOf($pMany, 'sig', 's-o4')], [['share'], ['miss>delete']]);
 // not pruned (in a system Wanderer users locked): let go of, never removed
 check('left the chain into a locked system: let go of', [opsOf(wanderer_plan($ml, $mapping, $tw, ['scope' => ROOT, 'now' => time()]), 'hole', 'c-3'),
     opsOf(wanderer_plan($ml, $mapping2, $tw, ['scope' => ROOT, 'now' => time()]), 'sig', 's-o3')], [['miss'], ['forget']]);
@@ -274,8 +290,9 @@ $wNo = $wFull; $wNo['conns'] = []; $wNo['others'] = [];
 $pn = wanderer_push_plan($sd, $pmap2, $wNo, time(), ['scope' => ROOT, 'outside' => $out]);
 check('no connections listed: outside rows wait, nothing pruned', [opsOf($pn, 'conn', $key(O1, O2)), opsOf($pn, 'sig', O1 . ':ooo111'), opsOf($pn, 'sys', O1)], [[], [], []]);
 // a connection a Wanderer user deleted that Tripwire still has (dismissed): a cut for the push
-check('cut: a dismissed connection record', wanderer_scope_cut(['conn:a' => ['kind' => 'conn', 'key' => $key(J2, J3), 'dismissed' => true], 'conn:b' => ['kind' => 'conn', 'key' => $key(ROOT, J2), 'dismissed' => false]]), [$key(J2, J3) => true]);
-check('cut: not once a Wanderer user drew it again', wanderer_scope_cut(['conn:a' => ['kind' => 'conn', 'key' => $key(J2, J3), 'dismissed' => true]], ['conns' => [$key(J2, J3) => ['id' => 'c-2']]]), []);
+check('cut: a dismissed connection record', wanderer_scope_cut(['conn:a' => ['kind' => 'conn', 'key' => $key(J2, J3), 'dismissed' => true, 'seen' => true], 'conn:b' => ['kind' => 'conn', 'key' => $key(ROOT, J2), 'dismissed' => false]]), [$key(J2, J3) => true]);
+check('cut: not a connection Wanderer refused (dismissed after its attempts, never seen)', wanderer_scope_cut(['conn:a' => ['kind' => 'conn', 'key' => $key(J2, J3), 'dismissed' => true, 'seen' => false]]), []);
+check('cut: not once a Wanderer user drew it again', wanderer_scope_cut(['conn:a' => ['kind' => 'conn', 'key' => $key(J2, J3), 'dismissed' => true, 'seen' => true]], ['conns' => [$key(J2, J3) => ['id' => 'c-2']]]), []);
 check('cut: Tripwire\'s chain stops there', array_keys(wanderer_scope_tw_component($twSigs, $twHoles, ROOT, [$key(J2, J3) => true])), [ROOT, J2]);
 $pdis = ['conn:' . $key(O1, O2) => array_merge(prow('conn', $key(O1, O2), 'c-3'), ['dismissed' => true])];
 check('dismissed push record outside the chain: kept as it is (a Wanderer user\'s delete stays respected)', [opsOf(wanderer_push_plan($sd, $pdis, $wFull, time(), ['scope' => ROOT, 'outside' => $out]), 'conn', $key(O1, O2)),
