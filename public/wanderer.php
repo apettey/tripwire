@@ -236,7 +236,7 @@ try {
 			// the link as it is now (another admin may have changed or disconnected it since it was read)
 			$current = $row ? wanderer_link_row($mysql, $linkID, $mask) : null;
 			if ($row && !$current) $refused = array(404, 'That Wanderer link is gone: reload the page');
-			elseif ($row && ($current['baseUrl'] !== $row['baseUrl'] || $current['mapSlug'] !== $row['mapSlug'] || wanderer_direction($current) !== wanderer_direction($row))) $refused = array(409, 'Someone changed this link meanwhile: reload the page');
+			elseif ($row && ($current['baseUrl'] !== $row['baseUrl'] || $current['mapSlug'] !== $row['mapSlug'] || wanderer_direction($current) !== wanderer_direction($row) || wanderer_scope($current) !== wanderer_scope($row))) $refused = array(409, 'Someone changed this link meanwhile: reload the page');
 			elseif ($locked && ($dup = $linkedAlready()) !== null) $refused = array(409, $dup);
 			elseif (!$row && count(wanderer_mask_links($mysql, $mask)) >= WANDERER_MAX_LINKS) $refused = array(409, 'This mask has ' . WANDERER_MAX_LINKS . ' Wanderer maps linked, the most it may: disconnect one first');
 			elseif (!$row) {
@@ -253,9 +253,9 @@ try {
 				// (failed runs in a row start over; an outage already told in Discord stays told until a run works, or the
 				// link is pointed at another map or direction)
 				$mysql->prepare('UPDATE fork_wanderer_maps SET baseUrl = ?, mapSlug = ?, direction = ?, scopeSystemID = ?, token = ?, tokenHint = ?, intervalMin = ?, enabled = ?, live = ?, alertDiscord = IF(? = 1, alertDiscord, ?), alertWebhookID = IF(? = 1, alertWebhookID, ?), updatedBy = ?, updatedAt = UTC_TIMESTAMP(),
-						failures = 0, lastError = \'\', nextRunAt = NULL, requestedAt = IF(? = 1, UTC_TIMESTAMP(), NULL)' . ($fresh ? ', mapName = \'\', firstImportAt = NULL, lastEventID = \'\', lastCounts = NULL, mode = \'polling\', sseStatus = \'\', removeHeld = NULL, plannedAt = NULL, homeSystemID = 0, unconnected = 0, alertedAt = NULL' : '') . ' WHERE linkID = ? AND baseUrl = ? AND mapSlug = ? AND direction = ?')
+						failures = 0, lastError = \'\', nextRunAt = NULL, requestedAt = IF(? = 1, UTC_TIMESTAMP(), NULL)' . ($fresh ? ', mapName = \'\', firstImportAt = NULL, lastEventID = \'\', lastCounts = NULL, mode = \'polling\', sseStatus = \'\', removeHeld = NULL, plannedAt = NULL, homeSystemID = 0, unconnected = 0, alertedAt = NULL' : '') . ' WHERE linkID = ? AND baseUrl = ? AND mapSlug = ? AND direction = ? AND scopeSystemID = ?')
 					->execute(array($check['base'], $slug, $direction, $scope, $sealed, $hint, $interval, $enabled, $live, $keepAlert, $alert, $keepAlert, $alertHook, mb_substr($characterName, 0, 100), $enabled, $linkID,
-						$row['baseUrl'], $row['mapSlug'], wanderer_direction($row)));   // (only the link as it was read: see below)
+						$row['baseUrl'], $row['mapSlug'], wanderer_direction($row), wanderer_scope($row)));   // (only the link as it was read: see below)
 				// (a push link's one system changed, its push records kept: what it sent to the old one let go of, under the
 				// lock taken for that, wanderer/scope.php)
 				if (wanderer_scope($row) && wanderer_scope($row) !== $scope && wanderer_direction($row) !== 'pull' && (!$fresh || $keepPush)) wanderer_push_scope_left($mysql, $linkID, wanderer_scope($row));
