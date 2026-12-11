@@ -303,9 +303,8 @@ try {
     check('chain import: nothing of the other chain (but the pilot\'s own site)', array_map('intval', array_column(q($db, 'SELECT id FROM signatures WHERE maskID = ? AND systemID IN (?, ?)', [$mask, S1, S2]), 'id')), [$own]);
     check('chain import: the chain\'s sites came in', [(int) q($db, 'SELECT COUNT(*) n FROM signatures WHERE maskID = ? AND systemID = ?', [$mask, HOME])[0]['n'] >= 5,
         (int) q($db, 'SELECT COUNT(*) n FROM signatures WHERE maskID = ? AND systemID = ? AND signatureID = "sit105"', [$mask, J105443])[0]['n']], [true, 1]);
-    // a Wanderer user removes the connection HOME - J2: HOME and J105443 leave J2's chain. J105443's site is pruned
-    // (removed after two runs); HOME is locked by Wanderer users (the fixture's): what is in it, and the hole with a
-    // side there, only let go of
+    // a Wanderer user removes the connection HOME - J2: HOME and J105443 leave J2's chain. HOME is locked by Wanderer
+    // users (the fixture's): what is in it and in J105443 (tied to it) is only let go of, not removed
     $homeSites = function () use ($db, $mask) { return (int) q($db, 'SELECT COUNT(*) n FROM signatures WHERE maskID = ? AND signatureID IN ("sit105", "ghi789", "jkl012")', [$mask])[0]['n']; };
     check('before: the sites of HOME and J105443 in Tripwire', $homeSites() >= 1, true);
     $F['connections'] = array_values(array_filter($F['connections'], function ($c) { return [min($c['solar_system_source'], $c['solar_system_target']), max($c['solar_system_source'], $c['solar_system_target'])] !== [min(HOME, J2), max(HOME, J2)]; }));
@@ -314,8 +313,8 @@ try {
     check('left the chain: one run, still there (missing first)', [$homeSites(), in_array(min(HOME, J105443) . ':' . max(HOME, J105443), $pairs(), true)], [$had, true]);
     wanderer_sync_mask($db, linkRow($db, $mask), 'interval');
     $siteIn = function ($sid) use ($db, $mask) { return (int) q($db, 'SELECT COUNT(*) n FROM signatures WHERE maskID = ? AND signatureID = ?', [$mask, $sid])[0]['n']; };
-    check('left the chain: then J105443\'s site removed (pruned); HOME\'s sites and the hole to it kept (locked by Wanderer users)',
-        [$siteIn('sit105'), $siteIn('ghi789') + $siteIn('jkl012'), in_array(min(HOME, J105443) . ':' . max(HOME, J105443), $pairs(), true)], [0, $had - 1, true]);
+    check('left the chain: HOME\'s sites, J105443\'s (tied to HOME, locked by Wanderer users) and the hole between kept',
+        [$siteIn('sit105'), $siteIn('ghi789') + $siteIn('jkl012'), in_array(min(HOME, J105443) . ':' . max(HOME, J105443), $pairs(), true)], [1, $had - 1, true]);
     check('left the chain: J2\'s own part kept', in_array(min(J2, AMAMAKE) . ':' . max(J2, AMAMAKE), $pairs(), true), true);
     check('left the chain: the pilot\'s own site in the other chain untouched', q($db, 'SELECT name FROM signatures WHERE id = ?', [$own])[0]['name'], 'A pilot\'s own site in S1');
 

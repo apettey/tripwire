@@ -1191,9 +1191,13 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
       to it on the map (gates and jump bridges count) has fallen off too; a big share waits as the whole chain's
       removals do (`WANDERER_HOLD_*`). A connection a Wanderer user deleted cuts the chain for the push too.
     - Import: its holes, sites and notes are removed from Tripwire as ones gone from Wanderer (two snapshots, holds).
+      Structures are let go of, not marked gone: they are still there.
     - Both ways, on both sides.
     - Never the root, the mask's home or a system Wanderer users locked: such a system, what is in it and what is
-      connected to it are let go of.
+      connected to it on the map (gates count) are let go of.
+    - Systems Wanderer users added are pruned too, unless locked, once the link synced them (both ways and imports
+      bring them into Tripwire). On a push-only link, a system the push never synced is another part of the map: what
+      is connected to it stays.
     - Dismissed records are kept.
     - With the root off the Wanderer map, the import lets go of everything and removes nothing.
     - With no wormhole connection at all in Wanderer's answer, rows outside the chain are kept.

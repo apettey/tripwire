@@ -419,12 +419,14 @@ function wanderer_model(array $systems, array $signatures, ?array $structures, $
 
     $used = [];
     $connected = [];
+    $links = [];
     $connRaw = [];
     foreach ($connList as $c) {
         if (!is_array($c) || empty($c['id'])) continue;
         $a = (int) ($c['solar_system_source'] ?? 0);
         $b = (int) ($c['solar_system_target'] ?? 0);
         if ($a < 30000000 || $b < 30000000 || $a === $b) continue;
+        $links[] = [$a, $b];   // (any type: what ties systems together on the map, wanderer_scope_model's prune)
         if ((int) ($c['type'] ?? 0) !== WANDERER_CONN_WORMHOLE) { $out['stats']['gates']++; continue; }
         $out['stats']['connections']++;
         $connected[$a] = $connected[$b] = true;
@@ -593,6 +595,7 @@ function wanderer_model(array $systems, array $signatures, ?array $structures, $
         ]];
     }
     $out['connected'] = $connected;
+    $out['links'] = $links;
     return $scope ? wanderer_scope_model($out, $scope, $onMap, (int) ($opts['maskHome'] ?? 0)) : $out;
 }
 

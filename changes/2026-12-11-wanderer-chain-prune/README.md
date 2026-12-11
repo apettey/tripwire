@@ -38,8 +38,10 @@ deletes the connection 31000300 - 31000301, and the push runs again.
   - What lies outside the chain in a pruned system (`$model['pruned']`) is removed from Tripwire as one gone from
     Wanderer, whoever added it, with the usual two snapshots and holds.
   - This also covers the sites of a system left with no connection at all.
-  - Systems that are guarded (the mask's home, `maskHome` from `wanderer/sync.php`, or locked by Wanderer users) are
-    only let go of.
+  - Systems that are guarded (the mask's home, `maskHome` from `wanderer/sync.php`, or locked by Wanderer users), and
+    every system tied to one by any connection on the map (gates too, `$model['links']`), are only let go of.
+  - Structures are let go of, never marked gone: they still exist.
+  - A connection a Wanderer user deleted and then drew again no longer cuts the chain.
 - **Both ways:** pruned on both sides (it used to stay on both).
 - **Unchanged:**
   - an answer with no wormhole connection at all is unsure: everything is kept;
@@ -47,7 +49,9 @@ deletes the connection 31000300 - 31000301, and the push runs again.
   - dismissed records are kept;
   - whole-chain links are as before.
 - **Decision:** a pruned system that Wanderer users added themselves (the sync never created it) is removed too, with
-  what is in it, unless they locked it.
+  what is in it, unless they locked it, once the link has synced it (it is part of the link's chain). On a push-only
+  link, a system on the map that the push never synced (it isn't in Tripwire) counts as another part of the map, so
+  what is connected to it stays.
 - **On or off:** this is part of the existing per-link "The chain around one system" option (default: the whole
   chain, which is unchanged). No new setting.
 - Help text in Mask Admin > Wanderer > Sync (`app/js/fork/wanderer-sync.js`) and `docker/README.md` updated.

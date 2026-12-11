@@ -591,7 +591,8 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
     // import's removals do, WANDERER_HOLD_*)
     $prune = [];
     $pruneNow = [];
-    if ($scope && $connsListed && !$sigsHeld) {
+    $pruneRan = $scope && $connsListed && !$sigsHeld;   // (else what is outside waits: decided on a full answer)
+    if ($pruneRan) {
         $cand = [];
         foreach ($mapping as $row) {
             $id = (int) $row['key'];
@@ -620,6 +621,7 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
             if ($all) $prune += $seen;
         }
         $objects = count($prune);
+        foreach ($w['sigs'] as $sk => $_) if (isset($prune[(int) explode(':', (string) $sk)[0]]) && !isset($mapping['sig:' . $sk])) $objects++;
         foreach ($deferred as $row) {
             $ends = $row['kind'] === 'conn' ? array_map('intval', explode(':', (string) $row['key'])) : [(int) explode(':', (string) $row['key'])[0]];
             if (array_filter($ends, function ($e) use ($prune) { return isset($prune[$e]); })) $objects++;
@@ -642,6 +644,7 @@ function wanderer_push_plan(array $desired, array $mapping, array $w, $now = nul
         }
     }
     foreach ($deferred as $mk => $row) {
+        if (!$pruneRan) continue;
         $ends = $row['kind'] === 'conn' ? array_map('intval', explode(':', (string) $row['key'])) : [(int) explode(':', (string) $row['key'])[0]];
         $inPrune = array_filter($ends, function ($e) use ($prune) { return isset($prune[$e]); });
         // outside the chain in a system that isn't pruned (still connected to another chain, the mask's home, locked by

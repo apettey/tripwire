@@ -408,7 +408,7 @@ describe('wanderer-sync (Mask Admin > Wanderer)', () => {
 			assert.ok(wandererSync.scopeText(link({ scopeSystemID: 31002238, direction: 'push' })).includes('locked'));
 			assert.ok(wandererSync.scopeText(link({ scopeSystemID: 31002238, direction: 'both' })).startsWith('The chain around J115405, both ways'));
 			assert.ok(one.includes('>The chain around one system</option>'), 'the option\'s text');
-			assert.ok(one.includes("is removed: from the Wanderer map<span class='ws-pull-only'> and from Tripwire</span>, except the mask's home and systems Wanderer users locked."), 'what drops off the chain is removed (#226)');
+			assert.ok(one.includes("is removed <span class='ws-push-only'>from the Wanderer map</span><span class='ws-pull-only ws-not-both'>from Tripwire</span><span class='ws-both-only'>from the Wanderer map and from Tripwire</span>, except the mask's home, systems Wanderer users locked and what is still connected to them<span class='ws-push-only'> or to another part of the map</span><span class='ws-both-only'> or to another part of the map</span>."), 'what drops off the chain is removed (#226)');
 			assert.strictEqual(wandererSync.scopeText(link()), 'The whole chain');
 		});
 
