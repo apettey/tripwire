@@ -1,6 +1,15 @@
 {
   "features": [
     {
+      "pr": 225,
+      "date": "2026-12-11",
+      "title": "Wanderer sync: the chain around one system",
+      "description": "A Wanderer link for one system now syncs the chain around it, not the system alone. In Mask Admin > Wanderer, set Sync to \"The chain around one system\" and pick the system. That system and every system its wormholes lead to, any number of jumps away, go between Tripwire and Wanderer with their connections, signatures and chain names, in the link's direction. Other chains are left out, and gates don't count.\n\nA push still adds the picked system to the Wanderer map even with no connections, and locks it there. When a hole closes, the part beyond it drops out of the sync: what the sync added is removed where it added it (both ways, it stays on both sides).",
+      "images": [
+        { "src": "whats-new/img/pr-225-wanderer-chain-around-system.jpg", "caption": "A push of the chain around J000200: its three systems and their connections on the Wanderer map; another chain on the mask isn't sent" }
+      ]
+    },
+    {
       "pr": 223,
       "date": "2026-12-11",
       "title": "Wanderer sync: just one system",
