@@ -196,6 +196,9 @@ function wanderer_scope_model(array $model, $scope, array $onMap, $maskHome = 0)
     }
     $out['component'] = array_keys($comp);
     $out['scopeOnMap'] = isset($onMap[$scope]);
+    // (the systems on the map, and the mask's home: a system gone from the map is pruned too, wanderer_plan)
+    $out['mapSystems'] = array_fill_keys(array_map('intval', array_keys($onMap)), true);
+    $out['maskHome'] = (int) $maskHome;
     // an answer with no wormhole connection at all (Wanderer lists [] on its own errors): the chain can't be told, so
     // what is outside it is kept as it is (wanderer_plan), as the whole chain ignores its solo rule then
     $out['scopeUnsure'] = !$model['holes'];

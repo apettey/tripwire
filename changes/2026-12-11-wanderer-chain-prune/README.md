@@ -53,6 +53,9 @@ deletes the connection 31000300 - 31000301, and the push runs again.
 - **Import and both ways: the map decides.** A connection gone from the Wanderer map, whoever removed it (Wanderer's own
   clean-up too), cuts the chain for the import, as the whole chain already removes Tripwire's hole for it. The
   push-only rules on what counts as a cut (above) exist because a push link doesn't read the map's changes back.
+  Sites in a system gone from the map altogether are removed from Tripwire too (except the mask's home). That covers
+  Wanderer's clean-up of a cut-off system with no connection before the import saw it pruned, and a Wanderer user's
+  delete of a system.
 - **Both ways:** pruned on both sides (it used to stay on both). A signature the push takes off the map as solo in
   a pruned system is removed from Tripwire too, not let go of. The push removes a system only once Tripwire has
   nothing of it left, so the import removes Tripwire's copies first.

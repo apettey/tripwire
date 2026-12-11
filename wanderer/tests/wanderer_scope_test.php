@@ -153,6 +153,14 @@ check('both ways, solo-removed by the push in a pruned system: removed, not let 
     [opsOf(wanderer_plan($m, $goneRow, $tw, ['scope' => ROOT, 'both' => true, 'soloRemoved' => ['gone1' => true], 'now' => time()]), 'sig', 'gone1'),
      opsOf(wanderer_plan($m, ['sig:gone2' => maprow('sig', 'gone2', [2], 'adopted', [], 1)], $tw, ['scope' => ROOT, 'both' => true, 'soloRemoved' => ['gone2' => true], 'now' => time()]), 'sig', 'gone2')],
     [['delete>delete'], ['forget']]);
+// a site in a system gone from the map altogether (Wanderer's clean-up of the system a cut left with no connection):
+// removed, as pruned; not the mask's home
+$twGone = $tw; $twGone['sigs'][51] = ['id' => 51, 'signatureID' => 'rel777', 'systemID' => 31000777, 'type' => 'relic', 'name' => null];
+$offRow = ['sig:s-off' => array_merge(maprow('sig', 's-off', [51], 'adopted', ['sig' => 'REL-777'], 1), ['missingSince' => time() - 600])];
+$mHome = $m; $mHome['maskHome'] = 31000777;
+check('a site in a system gone from the map: removed (the map decides); in the mask\'s home: let go of',
+    [opsOf(wanderer_plan($m, $offRow, $twGone, ['scope' => ROOT, 'now' => time()]), 'sig', 's-off'), opsOf(wanderer_plan($mHome, $offRow, $twGone, ['scope' => ROOT, 'now' => time()]), 'sig', 's-off'),
+     opsOf(wanderer_plan($m, $offRow, $twGone, ['now' => time()]), 'sig', 's-off')], [['delete>delete'], ['forget'], ['forget']]);
 // not pruned (in a system Wanderer users locked): let go of, never removed
 check('left the chain into a locked system: let go of', [opsOf(wanderer_plan($ml, $mapping, $tw, ['scope' => ROOT, 'now' => time()]), 'hole', 'c-3'),
     opsOf(wanderer_plan($ml, $mapping2, $tw, ['scope' => ROOT, 'now' => time()]), 'sig', 's-o3')], [['miss'], ['forget']]);

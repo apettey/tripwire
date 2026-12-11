@@ -998,8 +998,12 @@ function wanderer_plan(array $model, array $mapping, array $tw, array $opts = []
         // (... or a signature gone from the map whose Tripwire side is in a pruned system: both ways, the push took it off
         // as solo in the same run, wanderer_push_drop_solo; removed, not let go of)
         $ownSig = $row['kind'] === 'sig' ? (int) ($row['ids'][0] ?? 0) : ($row['kind'] === 'whsig' ? (int) ($row['ids'][1] ?? 0) : 0);
+        // (... or one whose Tripwire side is in a system gone from the map altogether: Wanderer's clean-up of a system the
+        // cut left with no connection, or a Wanderer user's delete; not the mask's home. The map decides.)
+        $ownSys = $ownSig ? (int) ($tw['sigs'][$ownSig]['systemID'] ?? 0) : 0;
+        $offMap = $ownSys && isset($model['mapSystems']) && !isset($model['mapSystems'][$ownSys]) && $ownSys !== (int) ($model['maskHome'] ?? 0);
         $pruned = !empty($opts['scope']) && empty($model['scopeUnsure']) && !empty($model['scopeOnMap'])
-            && (isset($prunedSet[$mk]) || ($ownSig && isset($prunedSys[(int) ($tw['sigs'][$ownSig]['systemID'] ?? 0)])));
+            && (isset($prunedSet[$mk]) || isset($prunedSys[$ownSys]) || $offMap);
         // a link for the chain around one system ($opts['scope'], wanderer/scope.php): a dismissed record of what the map
         // still has outside the chain (a pilot deleted it in Tripwire) is kept as it is, so the delete stays respected if
         // that part of the chain comes back, as on the whole chain while Wanderer lists it

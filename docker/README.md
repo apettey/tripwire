@@ -1196,7 +1196,8 @@ Admin page), `app/js/fork/wanderer-marks.js` (the W marks), tables `fork_wandere
       Wanderer's own clean-up removes, nor one a new hole between the same systems replaced, nor one drawn again).
     - Import: its holes, sites and notes are removed from Tripwire as ones gone from Wanderer (two snapshots, holds;
       approvable in Mask Admin as usual). The map decides: a connection gone from it, Wanderer's own clean-up too,
-      cuts the chain.
+      cuts the chain, and the sites of a system gone from the map (Wanderer's clean-up of one left with no
+      connection, or a user's delete) are removed too, except in the mask's home.
       Structures are let go of, not marked gone: they are still there.
     - Both ways, on both sides: the push removes a system once Tripwire has nothing of it left (the import first).
     - Never the root, the mask's home or a system Wanderer users locked: such a system, what is in it and what is
