@@ -106,7 +106,8 @@ No tip: mask admins see the new field when they add or change a link.
   system takes the mask's lock, so a run going on can't lock the old one unseen; a save from a form shown before
   another admin changed the link's system is refused ("Someone changed this link meanwhile"): the form sends the
   system it was shown with (`scopeWas`), and the server checks it, and the link as read, again under the lock.
-- Known limits: an import-only link on a map whose only system was the one system, removed, reports "Wanderer returned
+- Known limits: a note let go of is matched to its map by the map name in its header, so after the Wanderer map is
+  renamed (and the link has read the new name) a second "From Wanderer" note is written next to the old one; an import-only link on a map whose only system was the one system, removed, reports "Wanderer returned
   no systems" until the system is back on the map (as a whole-chain link on an empty map); a wormhole signature in Tripwire is always one side of a hole, so when Wanderer drops a synced
   wormhole signature of the system whose hole still leads to "Unknown" or a class, the import removes that hole (as for
   any lone wormhole signature, and as deleting it in Tripwire does), while one whose hole leads to a real system is

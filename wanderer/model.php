@@ -247,13 +247,13 @@ function wanderer_note_fields(array $sys) {
     return $f ? $f : null;
 }
 
-/** The note's HTML: every value escaped (third-party text), a clear "From Wanderer" heading */
 /** A "From Wanderer" note's header line (with the map it is written for, wanderer_note_html) */
 function wanderer_note_head($html) {
     $end = strpos((string) $html, '</p>');
     return $end === false ? '' : substr((string) $html, 0, $end);
 }
 
+/** The note's HTML: every value escaped (third-party text), a clear "From Wanderer" heading */
 function wanderer_note_html(array $f, $mapName) {
     $e = function ($s) { return htmlspecialchars((string) $s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); };
     $lines = ['<p><strong>From Wanderer</strong>' . ($mapName !== '' ? ' (' . $e($mapName) . ')' : '') . ' <em>kept in step by the Wanderer sync; edit it and the sync leaves it alone</em></p>'];
