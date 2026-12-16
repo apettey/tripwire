@@ -76,6 +76,16 @@
 					"N062"
 				]
 			},
+			"31000880": {
+				"name": "J160650",
+				"security": -0.99,
+				"regionID": 11000009,
+				"constellationID": 21000076,
+				"class": 3,
+				"statics": [
+					"U210"
+				]
+			},
 			"31001088": {
 				"name": "J133207",
 				"security": -0.99,
@@ -85,6 +95,17 @@
 				"effect": "Pulsar",
 				"statics": [
 					"D845"
+				]
+			},
+			"31001375": {
+				"name": "J160225",
+				"security": -0.99,
+				"regionID": 11000016,
+				"constellationID": 21000153,
+				"class": 4,
+				"statics": [
+					"X877",
+					"N766"
 				]
 			},
 			"31001882": {
@@ -106,6 +127,43 @@
 				"class": 5,
 				"statics": [
 					"H296"
+				]
+			},
+			"31002527": {
+				"name": "J011563",
+				"security": -0.99,
+				"regionID": 11000009,
+				"constellationID": 21000327,
+				"class": 3,
+				"effect": "Black Hole",
+				"statics": [
+					"D845",
+					"U210"
+				]
+			},
+			"31002544": {
+				"name": "J010556",
+				"security": -0.99,
+				"regionID": 11000016,
+				"constellationID": 21000328,
+				"class": 4,
+				"effect": "Pulsar",
+				"statics": [
+					"D845",
+					"P060",
+					"N766"
+				]
+			},
+			"31002552": {
+				"name": "J005299",
+				"security": -0.99,
+				"regionID": 11000016,
+				"constellationID": 21000328,
+				"class": 4,
+				"statics": [
+					"K346",
+					"C247",
+					"H900"
 				]
 			},
 			"31002604": {
@@ -1016,6 +1074,79 @@
 					]
 				}
 			}
+		},
+		{
+			"in": {
+				"id": "s",
+				"name": "Sansha",
+				"conditions": {
+					"classes": [
+						"Sansha",
+						"Shattered",
+						"C4"
+					]
+				}
+			},
+			"out": {
+				"id": "s",
+				"name": "Sansha",
+				"enabled": true,
+				"discord": true,
+				"sound": true,
+				"conditions": {
+					"classes": [
+						"Sansha",
+						"Shattered",
+						"C4"
+					]
+				}
+			}
+		},
+		{
+			"in": {
+				"id": "t",
+				"name": "Leads to Sansha",
+				"conditions": {
+					"classes": [
+						"Sansha"
+					],
+					"staticLeadsTo": "Sansha",
+					"whLeadsTo": "Sansha"
+				}
+			},
+			"out": {
+				"id": "t",
+				"name": "Leads to Sansha",
+				"enabled": true,
+				"discord": true,
+				"sound": true,
+				"conditions": {
+					"classes": [
+						"Sansha"
+					]
+				}
+			}
+		},
+		{
+			"in": {
+				"id": "u",
+				"name": "Leads to Shattered",
+				"conditions": {
+					"staticLeadsTo": "Shattered",
+					"whLeadsTo": "C4"
+				}
+			},
+			"out": {
+				"id": "u",
+				"name": "Leads to Shattered",
+				"enabled": true,
+				"discord": true,
+				"sound": true,
+				"conditions": {
+					"staticLeadsTo": "Shattered",
+					"whLeadsTo": "C4"
+				}
+			}
 		}
 	],
 	"normaliseFilters": [
@@ -1142,6 +1273,54 @@
 		{
 			"system": null,
 			"keys": []
+		},
+		{
+			"systemID": 31002527,
+			"keys": [
+				"C3",
+				"Shattered"
+			]
+		},
+		{
+			"systemID": 31000880,
+			"keys": [
+				"C3"
+			]
+		},
+		{
+			"systemID": 31002552,
+			"keys": [
+				"C4",
+				"Shattered",
+				"Sansha"
+			]
+		},
+		{
+			"systemID": 31002544,
+			"keys": [
+				"C4",
+				"Shattered",
+				"Sansha"
+			]
+		},
+		{
+			"system": {
+				"name": "j011195",
+				"class": 4
+			},
+			"keys": [
+				"C4",
+				"Shattered",
+				"Sansha"
+			]
+		},
+		{
+			"system": {
+				"class": 3
+			},
+			"keys": [
+				"C3"
+			]
 		}
 	],
 	"leadsTo": [
@@ -3671,6 +3850,121 @@
 					"systemID": 31002604,
 					"wormholeIDs": [
 						7
+					]
+				}
+			]
+		},
+		{
+			"name": "Sansha matches a Sansha-held shattered C4, not a normal C4",
+			"chain": {
+				"systems": [
+					31001375
+				],
+				"links": [
+					{
+						"wormholeID": 21,
+						"a": 31001375,
+						"b": 31002544,
+						"type": "X877",
+						"size": "L"
+					},
+					{
+						"wormholeID": 22,
+						"a": 31001375,
+						"b": 31002527,
+						"type": "K162",
+						"size": "L"
+					},
+					{
+						"wormholeID": 23,
+						"a": 31002527,
+						"b": 31000880,
+						"type": "N968",
+						"size": "L"
+					}
+				]
+			},
+			"filters": [
+				{
+					"id": "a",
+					"name": "Filter a",
+					"enabled": true,
+					"conditions": {
+						"classes": [
+							"Sansha"
+						]
+					}
+				}
+			],
+			"expected": [
+				{
+					"key": "a|31002544",
+					"filterID": "a",
+					"systemID": 31002544,
+					"wormholeIDs": [
+						21
+					]
+				}
+			]
+		},
+		{
+			"name": "Shattered matches shattered C1-C6 too, not a normal C3",
+			"chain": {
+				"systems": [
+					31001375
+				],
+				"links": [
+					{
+						"wormholeID": 21,
+						"a": 31001375,
+						"b": 31002544,
+						"type": "X877",
+						"size": "L"
+					},
+					{
+						"wormholeID": 22,
+						"a": 31001375,
+						"b": 31002527,
+						"type": "K162",
+						"size": "L"
+					},
+					{
+						"wormholeID": 23,
+						"a": 31002527,
+						"b": 31000880,
+						"type": "N968",
+						"size": "L"
+					}
+				]
+			},
+			"filters": [
+				{
+					"id": "a",
+					"name": "Filter a",
+					"enabled": true,
+					"conditions": {
+						"classes": [
+							"Shattered"
+						]
+					}
+				}
+			],
+			"expected": [
+				{
+					"key": "a|31002544",
+					"filterID": "a",
+					"systemID": 31002544,
+					"wormholeIDs": [
+						21
+					]
+				},
+				{
+					"key": "a|31002527",
+					"filterID": "a",
+					"systemID": 31002527,
+					"wormholeIDs": [
+						22,
+						23
 					]
 				}
 			]

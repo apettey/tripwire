@@ -217,7 +217,7 @@
 
 #dialog-watchlist .wl-check-grid {
 	display: grid;
-	grid-template-columns: repeat(7, auto);
+	grid-template-columns: repeat(8, auto);	/* the classes in two rows */
 	justify-content: start;
 	column-gap: 6px;
 }

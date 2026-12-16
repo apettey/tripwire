@@ -51,8 +51,19 @@ jobs:
   php:
     name: PHP syntax
     runs-on: ubuntu-latest
+    env:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Pull the PHP image as the repository's Docker Hub account: anonymous pulls from GitHub's shared runners
+      # hit Docker Hub's rate limit (429). Skipped when the secrets aren't there (PRs from forks; Dependabot PRs
+      # unless the same secrets are also set as Dependabot secrets), which then pull anonymously as before.
+      - name: Log in to Docker Hub
+        if: env.DOCKERHUB_USERNAME != ''
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ env.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
       # Same PHP as the image (version read from docker/Dockerfile, which Dependabot bumps), so compile-time
       # deprecations of that version fail the job too; the dev stack's PHP image must match it
       - name: php -l

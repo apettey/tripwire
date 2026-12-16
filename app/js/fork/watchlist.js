@@ -31,7 +31,8 @@ const watchlist = {
 		{ key: "C1", label: "C1" }, { key: "C2", label: "C2" }, { key: "C3", label: "C3" },
 		{ key: "C4", label: "C4" }, { key: "C5", label: "C5" }, { key: "C6", label: "C6" },
 		{ key: "C13", label: "C13" }, { key: "Thera", label: "Thera" },
-		{ key: "Shattered", label: "Shattered", title: "C13 and the Drifter systems (Tripwire's data doesn't mark shattered C1-C6)" },
+		{ key: "Shattered", label: "Shattered", title: "Shattered C1-C6, C13 and the Drifter systems" },
+		{ key: "Sansha", label: "Sansha", title: "The Sansha-held shattered C4s: J010556, J005299 and J011195", leadsTo: false },
 		{ key: "Drifter", label: "Drifter", title: "Sentinel, Barbican, Vidette, Conflux, Redoubt" },
 		{ key: "Pochven", label: "Pochven" },
 		{ key: "HS", label: "High-sec" }, { key: "LS", label: "Low-sec" }, { key: "NS", label: "Null-sec" }
@@ -42,6 +43,16 @@ const watchlist = {
 		{ key: "Magnetar", label: "Magnetar" }, { key: "Black Hole", label: "Black Hole" },
 		{ key: "Cataclysmic Variable", label: "Cataclysmic Variable" }, { key: "Red Giant", label: "Red Giant" }
 	],
+
+	// Shattered C1-C6 and C13 systems are the J0xxxxx systems (every one of the 100 is named J0 + 5 digits, and no other
+	// wormhole system is; Tripwire's data has no shattered flag). Source: EVE University wiki, "List of shattered systems"
+	// and "Shattered wormhole systems" (checked 2026-12-16 against appData: 75 C1-C6 + 25 C13).
+	SHATTERED_NAME: /^J0\d{5}$/,
+	// The shattered C4s Sansha's Nation holds (Sansha Incursion rats, Sansha DED sites). Nothing in ESI or the SDE marks
+	// them, so this list is kept by hand: EVE University wiki, "Shattered wormhole systems" and "List of shattered
+	// systems" (edited 2025-11, checked 2026-12-16). Update it (and WATCHLIST_SANSHA_SYSTEMS in
+	// watchlist/watchlist.inc.php) if CCP changes them.
+	SANSHA_SYSTEMS: ["J010556", "J005299", "J011195"],
 
 	/** Size classes of the size tags feature (sizeTags.classes), smallest first */
 	SIZES: ["S", "M", "L", "VL", "XL"],
@@ -122,6 +133,8 @@ const watchlist = {
 		c = c && typeof c === "object" ? c : {};
 		const result = {};
 		const classKeys = watchlist.CLASSES.map(function(x) { return x.key; });
+		// The classes a hole can lead to (no hole type names a Sansha system)
+		const leadsToKeys = watchlist.CLASSES.filter(function(x) { return x.leadsTo !== false; }).map(function(x) { return x.key; });
 		const effectKeys = watchlist.EFFECTS.map(function(x) { return x.key; });
 		const pick = function(list, allowed) {
 			const out = [];
@@ -147,12 +160,12 @@ const watchlist = {
 		if (classes.length) { result.classes = classes; }
 		const effects = pick(c.effects, effectKeys);
 		if (effects.length) { result.effects = effects; }
-		if (classKeys.indexOf(c.staticLeadsTo) >= 0) { result.staticLeadsTo = c.staticLeadsTo; }
+		if (leadsToKeys.indexOf(c.staticLeadsTo) >= 0) { result.staticLeadsTo = c.staticLeadsTo; }
 		const staticType = watchlist.typeCode(c.staticType);
 		if (staticType) { result.staticType = staticType; }
 		const whType = watchlist.typeCode(c.whType);
 		if (whType) { result.whType = whType; }
-		if (classKeys.indexOf(c.whLeadsTo) >= 0) { result.whLeadsTo = c.whLeadsTo; }
+		if (leadsToKeys.indexOf(c.whLeadsTo) >= 0) { result.whLeadsTo = c.whLeadsTo; }
 		if (watchlist.SIZES.indexOf(c.minSize) >= 0) { result.minSize = c.minSize; }
 		const me = watchlist.positiveInt(c.maxJumpsMe);
 		if (me !== null) { result.maxJumpsMe = me; }
@@ -189,11 +202,16 @@ const watchlist = {
 
 	// ---- Classes, statics (pure) ----
 
-	/** Class keys of a system, e.g. ["C5"], ["C13", "Shattered"], ["Drifter", "Shattered"], ["HS"], ["Pochven"] */
+	/** Class keys of a system, e.g. ["C5"], ["C3", "Shattered"], ["C4", "Shattered", "Sansha"], ["C13", "Shattered"],
+	["Drifter", "Shattered"], ["HS"], ["Pochven"] */
 	classKeys: function(system) {
 		if (!system) { return []; }
 		const cls = Array.isArray(system.class) ? Number(system.class[0]) : Number(system.class);
-		if (cls >= 1 && cls <= 6) { return ["C" + cls]; }
+		if (cls >= 1 && cls <= 6) {
+			const name = String(system.name || "").toUpperCase();
+			if (!watchlist.SHATTERED_NAME.test(name)) { return ["C" + cls]; }
+			return watchlist.SANSHA_SYSTEMS.indexOf(name) >= 0 ? ["C" + cls, "Shattered", "Sansha"] : ["C" + cls, "Shattered"];
+		}
 		if (cls === 13) { return ["C13", "Shattered"]; }
 		if (cls === 12) { return ["Thera"]; }
 		if (cls >= 14 && cls <= 18) { return ["Drifter", "Shattered"]; }
@@ -1278,7 +1296,8 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 
 		function classSelect(name, anyLabel) {
 			return "<select name='" + name + "'><option value=''>" + wl.escape(anyLabel) + "</option>"
-				+ wl.CLASSES.map(function(x) { return "<option value='" + wl.escape(x.key) + "'>" + wl.escape(x.label) + "</option>"; }).join("")
+				+ wl.CLASSES.filter(function(x) { return x.leadsTo !== false; })	// no hole type names a Sansha system
+					.map(function(x) { return "<option value='" + wl.escape(x.key) + "'>" + wl.escape(x.label) + "</option>"; }).join("")
 				+ "</select>";
 		}
 

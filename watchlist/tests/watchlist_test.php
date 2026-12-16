@@ -246,6 +246,27 @@ check('home chain: ... a new hole on the new chain is announced', $hcPoll(array_
 $wl->exec("UPDATE fork_watchlist_baseline SET stamp = '1000:100' WHERE maskID = '$hcMask'");
 check('home chain: stamps from before the upgrade re-baseline silently', [$hcPoll(array_merge($hcBase, [$hc(28, $C2c, 31000706), $hc(29, $C2b, 31000707)]), $C2b),
     $wl->query("SELECT stamp FROM fork_watchlist_baseline WHERE maskID = '$hcMask'")->fetchColumn()], [[], '1000:100:' . $C2b]);
+// The matcher version: "Shattered" now matches shattered C1-C6. A filter baselined before (stamp without the version) has
+// no seen record for the shattered C3 already on the chain; after the upgrade it is recorded silently, not posted
+$svMask = '98000006.2';
+$svFilter = ['id' => 'fs', 'name' => 'Shattered', 'enabled' => true, 'discord' => true, 'sound' => true, 'conditions' => ['classes' => ['Shattered']], 'updatedAt' => 100];
+$svOld = $hc(41, $HOME, 31002527);   // J011563, a shattered C3 (not "Shattered" before)
+$wl->prepare('INSERT INTO fork_watchlist_baseline (maskID, filterID, stamp, createdAt) VALUES (?, ?, ?, ?)')->execute([$svMask, 'fs', '1000:100:31002238', '2026-12-01 00:00:00']);
+check('match version: a shattered C1-C6 already on the chain is not posted after the upgrade', [$poll([$svFilter], [$svOld], 1000, $HOME, $svMask),
+    $wl->query("SELECT stamp FROM fork_watchlist_baseline WHERE maskID = '$svMask'")->fetchColumn()], [[], '1000:100:31002238:v2']);
+check('match version: ... a new shattered system after that is posted', $poll([$svFilter], [$svOld, $hc(42, 31002527, 31002544)], 1000, $HOME, $svMask),
+    ['fs:31002544:42']);
+check('match version: only filters with "Shattered" in their classes get it', [discord_watchlist_stamp($svFilter, 1000, $HOME),
+    discord_watchlist_stamp(['conditions' => ['classes' => ['C5']], 'updatedAt' => 100], 1000, $HOME), discord_watchlist_stamp(['updatedAt' => 100], 1000, $HOME),
+    discord_watchlist_stamp(['conditions' => ['staticLeadsTo' => 'Shattered'], 'updatedAt' => 100], 1000, $HOME)],
+    ['1000:100:' . $HOME . ':v2', '1000:100:' . $HOME, '1000:100:' . $HOME, '1000:100:' . $HOME]);
+// Any other filter baselined before the upgrade keeps its stamp: not re-baselined, so a new match in the rollout is posted
+$svC2 = ['id' => 'fc', 'name' => 'C2', 'enabled' => true, 'discord' => true, 'sound' => true, 'conditions' => ['classes' => ['C2']], 'updatedAt' => 100];
+$svC2Mask = '98000007.2';
+$poll([$svC2], [$hc(43, $HOME, 31000702)], 1000, $HOME, $svC2Mask);   // baselined before the upgrade (the same stamp then)
+check('match version: another filter keeps its stamp', $wl->query("SELECT stamp FROM fork_watchlist_baseline WHERE maskID = '$svC2Mask'")->fetchColumn(), '1000:100:' . $HOME);
+check('match version: ... and still posts a new match after the upgrade', $poll([$svC2], [$hc(43, $HOME, 31000702), $hc(44, $HOME, 31000703)], 1000, $HOME, $svC2Mask),
+    ['fc:31000703:44']);
 // Re-baselining keeps what was posted: posted, cut off, filter saved (or home moved), reconnected: not news
 $rbMask = '98000003.2';
 $rbPoll = function (array $links, $updatedAt = 100, $home = 31002238) use ($poll, $filters, $rbMask) {

@@ -15,7 +15,15 @@
 const WATCHLIST_MAX_FILTERS = 50;
 const WATCHLIST_MAX_NAME = 60;
 const WATCHLIST_MAX_SYSTEMS = 50;   // systems one filter can name (any of them matches)
-const WATCHLIST_CLASSES = ['C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C13', 'Thera', 'Shattered', 'Drifter', 'Pochven', 'HS', 'LS', 'NS'];
+const WATCHLIST_CLASSES = ['C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C13', 'Thera', 'Shattered', 'Sansha', 'Drifter', 'Pochven', 'HS', 'LS', 'NS'];
+// The classes a hole can lead to (staticLeadsTo / whLeadsTo): no hole type names a Sansha system (watchlist.CLASSES leadsTo: false)
+const WATCHLIST_LEADS_TO_CLASSES = ['C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C13', 'Thera', 'Shattered', 'Drifter', 'Pochven', 'HS', 'LS', 'NS'];
+// Shattered C1-C6 and C13 systems are the J0xxxxx systems (watchlist.SHATTERED_NAME; EVE University wiki, "List of
+// shattered systems", checked 2026-12-16 against appData: 75 C1-C6 + 25 C13).
+const WATCHLIST_SHATTERED_NAME = '/^J0\d{5}$/';
+// The shattered C4s Sansha's Nation holds, kept by hand like watchlist.SANSHA_SYSTEMS (EVE University wiki,
+// "Shattered wormhole systems" and "List of shattered systems", edited 2025-11, checked 2026-12-16). Keep both identical.
+const WATCHLIST_SANSHA_SYSTEMS = ['J010556', 'J005299', 'J011195'];
 const WATCHLIST_EFFECTS = ['Wolf-Rayet Star', 'Pulsar', 'Magnetar', 'Black Hole', 'Cataclysmic Variable', 'Red Giant'];
 const WATCHLIST_SIZES = ['S', 'M', 'L', 'VL', 'XL'];
 const WATCHLIST_SIZE_MAX = [5000000, 62000000, 410000000, 1000000000];   // kg per size class (sizeTags.classes); above: XL
@@ -194,12 +202,12 @@ function watchlist_normalise_conditions($c) {
     if ($classes) $out['classes'] = $classes;
     $effects = watchlist_pick($c['effects'] ?? null, WATCHLIST_EFFECTS);
     if ($effects) $out['effects'] = $effects;
-    if (is_string($c['staticLeadsTo'] ?? null) && in_array($c['staticLeadsTo'], WATCHLIST_CLASSES, true)) $out['staticLeadsTo'] = $c['staticLeadsTo'];
+    if (is_string($c['staticLeadsTo'] ?? null) && in_array($c['staticLeadsTo'], WATCHLIST_LEADS_TO_CLASSES, true)) $out['staticLeadsTo'] = $c['staticLeadsTo'];
     $staticType = watchlist_type_code($c['staticType'] ?? null);
     if ($staticType) $out['staticType'] = $staticType;
     $whType = watchlist_type_code($c['whType'] ?? null);
     if ($whType) $out['whType'] = $whType;
-    if (is_string($c['whLeadsTo'] ?? null) && in_array($c['whLeadsTo'], WATCHLIST_CLASSES, true)) $out['whLeadsTo'] = $c['whLeadsTo'];
+    if (is_string($c['whLeadsTo'] ?? null) && in_array($c['whLeadsTo'], WATCHLIST_LEADS_TO_CLASSES, true)) $out['whLeadsTo'] = $c['whLeadsTo'];
     if (is_string($c['minSize'] ?? null) && in_array($c['minSize'], WATCHLIST_SIZES, true)) $out['minSize'] = $c['minSize'];
     $me = watchlist_positive_int($c['maxJumpsMe'] ?? null);
     if ($me !== null) $out['maxJumpsMe'] = $me;
@@ -263,14 +271,19 @@ function watchlist_uses_location($c) {
 
 // ---- Classes, statics, sizes ----
 
-/** Like watchlist.classKeys: ['C5'], ['C13', 'Shattered'], ['Drifter', 'Shattered'], ['HS'], ['Pochven'] ... */
+/** Like watchlist.classKeys: ['C5'], ['C3', 'Shattered'], ['C4', 'Shattered', 'Sansha'], ['C13', 'Shattered'],
+ * ['Drifter', 'Shattered'], ['HS'], ['Pochven'] ... */
 function watchlist_class_keys($system) {
     if (!is_array($system)) return [];
     $class = $system['class'] ?? null;
     if (is_array($class)) $class = $class[0] ?? null;
     $cls = watchlist_number($class);
     if (is_nan($cls)) $cls = 0.0;
-    if ($cls >= 1 && $cls <= 6) return ['C' . (int) $cls];
+    if ($cls >= 1 && $cls <= 6) {
+        $name = strtoupper((string) ($system['name'] ?? ''));
+        if (!preg_match(WATCHLIST_SHATTERED_NAME, $name)) return ['C' . (int) $cls];
+        return in_array($name, WATCHLIST_SANSHA_SYSTEMS, true) ? ['C' . (int) $cls, 'Shattered', 'Sansha'] : ['C' . (int) $cls, 'Shattered'];
+    }
     if ($cls == 13) return ['C13', 'Shattered'];
     if ($cls == 12) return ['Thera'];
     if ($cls >= 14 && $cls <= 18) return ['Drifter', 'Shattered'];

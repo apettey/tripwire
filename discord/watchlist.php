@@ -80,6 +80,10 @@ function discord_watchlist_chain_hole(array $link, array $chain) {
     return ($inA && (!$b || $inB)) || ($inB && !$a);
 }
 
+// Version of what the matcher matches, for the filters it changed (see discord_watchlist_stamp).
+// 2: "Shattered" matches the shattered C1-C6 too (2026-12-16).
+const DISCORD_WATCHLIST_MATCH_VERSION = 2;
+
 /** Filters the Discord type posts: enabled, "Ping Discord" on, with conditions, without "jumps from you / from home" */
 function discord_watchlist_usable(array $filters) {
     return array_values(array_filter($filters, function ($f) {
@@ -91,9 +95,21 @@ function discord_watchlist_usable(array $filters) {
  * What a filter's records were made for: the type's enabledAt, the filter's updatedAt (saved / turned on) and the
  * mask's home system (another home is another chain). Stamps from before the home was part of it ("enabledAt:updatedAt")
  * never equal a new one, so every filter re-baselines once, silently, on the first poll after the upgrade.
+ * Filters whose matches the matcher changed get ":v<DISCORD_WATCHLIST_MATCH_VERSION>" as well, so they too re-baseline once
+ * silently (what is already on the chain is recorded, not posted as new); the others keep their stamp and post as usual.
+ * Today that is a class condition with "Shattered" (it gained the shattered C1-C6). Next time the matcher starts matching
+ * systems it didn't, raise the version and widen discord_watchlist_match_changed to the filters it affects (keep the
+ * filters already covered, or their stamp would change back and re-baseline them again).
  */
 function discord_watchlist_stamp(array $filter, $enabledAt, $homeID = 0) {
-    return (int) $enabledAt . ':' . (int) ($filter['updatedAt'] ?? 0) . ':' . (int) $homeID;
+    $stamp = (int) $enabledAt . ':' . (int) ($filter['updatedAt'] ?? 0) . ':' . (int) $homeID;
+    return discord_watchlist_match_changed($filter) ? $stamp . ':v' . DISCORD_WATCHLIST_MATCH_VERSION : $stamp;
+}
+
+/** Whether a matcher change (DISCORD_WATCHLIST_MATCH_VERSION) affects what a filter matches */
+function discord_watchlist_match_changed(array $filter) {
+    $classes = $filter['conditions']['classes'] ?? null;
+    return is_array($classes) && in_array('Shattered', $classes, true);
 }
 
 /** Record a (filter, system, hole) as seen; false when it already was */

@@ -1298,6 +1298,11 @@ DDL in `watchlist/watchlist.inc.php`, reference copy `docker/sql/watchlist.sql`)
   member's chain map. Both matchers pass the
   same cases, `watchlist/tests/cases.json` (mocha: `app/js-test/fork/watchlist.test.js`; PHP:
   `docker compose -f docker-compose.dev.yml exec -T app php watchlist/tests/watchlist_test.php`).
+- Classes: "Shattered" is the shattered C1-C6 (every J0xxxxx system), C13 and the Drifter systems; "Sansha" is the three
+  Sansha-held shattered C4s (J010556, J005299, J011195), a hard-coded list from the EVE University wiki
+  (`watchlist.SANSHA_SYSTEMS` / `WATCHLIST_SANSHA_SYSTEMS`; update both if CCP changes them). When the matcher starts
+  matching systems it didn't, raise `DISCORD_WATCHLIST_MATCH_VERSION` and widen `discord_watchlist_match_changed`
+  (`discord/watchlist.php`), so the affected filters re-baseline silently instead of posting what is already on the chain.
 - Game data (systems, wormhole types, regions) is read from `public/js/combine.js`, the file the browser matches with
   (`appData` is plain JSON after `var appData =`), once per worker process and per admin save (about 35 ms); there is
   no copy to regenerate after a game-data update. `watchlist/tests/` is not in the image.
@@ -1513,7 +1518,10 @@ branches fail.
 ### One-time setup
 
 Repository secrets: `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN` (a Docker Hub access token with Read &
-Write scope). The labels:
+Write scope). CI's PHP syntax job also logs in with them to pull the PHP image, because anonymous pulls from
+GitHub's runners hit Docker Hub's rate limit (429); without the secrets (PRs from forks, Dependabot PRs) it
+pulls anonymously. To cover Dependabot PRs too, add the same two secrets under Settings > Secrets and
+variables > Dependabot. The labels:
 
 ```bash
 gh label create semver:major --repo apettey/tripwire --color B60205 --description "Release a new major version (breaking change)"

@@ -1,6 +1,15 @@
 {
   "features": [
     {
+      "pr": 230,
+      "date": "2026-12-16",
+      "title": "Watchlist: shattered C1-C6 and Sansha holes",
+      "description": "The Watchlist's Shattered class now also covers the shattered C1-C6 systems, not only C13 and the Drifter systems. A new Sansha class watches the three shattered C4s Sansha's Nation holds (J010556, J005299 and J011195), so you get the pop-up, sound and map marks (and the Discord post, if your mask has Watchlist match turned on) when one of them shows up on your chain.\n\nTick Shattered or Sansha under Class when you add or edit a filter in Mask Admin > Watchlist, or with New filter in the Watchlist panel.",
+      "images": [
+        { "src": "whats-new/img/pr-230-watchlist-sansha.png", "caption": "Watchlist filters for Sansha and Shattered systems, matched on the chain map" }
+      ]
+    },
+    {
       "pr": 227,
       "date": "2026-12-11",
       "title": "Wanderer sync: what falls off the chain is removed",

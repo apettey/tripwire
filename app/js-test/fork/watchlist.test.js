@@ -105,6 +105,24 @@ describe('Watchlist', () => {
 		it('C13 is shattered', () => assert.deepEqual(wl.classKeys(appData.systems[C13]), ['C13', 'Shattered']));
 		it('Thera', () => assert.deepEqual(wl.classKeys(appData.systems[THERA]), ['Thera']));
 		it('Drifter systems are shattered', () => assert.deepEqual(wl.classKeys(appData.systems[SENTINEL]), ['Drifter', 'Shattered']));
+		it('Shattered C1-C6: exactly the 75 J0xxxxx systems of class 1-6 (ID 31002505-31002579), the Sansha ones too', () => {
+			const shattered = Object.keys(appData.systems).filter(id => wl.classKeys(appData.systems[id]).indexOf('Shattered') >= 0
+				&& appData.systems[id].class >= 1 && appData.systems[id].class <= 6).map(Number);
+			assert.strictEqual(shattered.length, 75);
+			assert.ok(shattered.every(id => id >= 31002505 && id <= 31002579));
+			const sansha = Object.keys(appData.systems).filter(id => wl.classKeys(appData.systems[id]).indexOf('Sansha') >= 0)
+				.map(id => appData.systems[id].name).sort();
+			assert.deepEqual(sansha, ['J005299', 'J010556', 'J011195']);
+		});
+		it('Sansha systems: the same list in watchlist.inc.php', () => {
+			const php = require('fs').readFileSync('watchlist/watchlist.inc.php', 'utf8');
+			const m = /const WATCHLIST_SANSHA_SYSTEMS = \[([^\]]*)\]/.exec(php);
+			assert.deepEqual(m[1].split(',').map(s => s.trim().replace(/'/g, '')), wl.SANSHA_SYSTEMS);
+			assert.ok(php.indexOf("const WATCHLIST_SHATTERED_NAME = '/" + wl.SHATTERED_NAME.source + "/';") >= 0);
+			const list = name => new RegExp('const ' + name + ' = \\[([^\\]]*)\\]').exec(php)[1].split(',').map(s => s.trim().replace(/'/g, ''));
+			assert.deepEqual(list('WATCHLIST_CLASSES'), wl.CLASSES.map(x => x.key));
+			assert.deepEqual(list('WATCHLIST_LEADS_TO_CLASSES'), wl.CLASSES.filter(x => x.leadsTo !== false).map(x => x.key));
+		});
 		it('Pochven', () => assert.deepEqual(wl.classKeys(appData.systems[POCHVEN]), ['Pochven']));
 		it('High-sec, low-sec (as the app shows them)', () => {
 			assert.deepEqual(wl.classKeys(appData.systems[JITA]), ['HS']);
