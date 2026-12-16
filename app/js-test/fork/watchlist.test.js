@@ -119,7 +119,9 @@ describe('Watchlist', () => {
 			const m = /const WATCHLIST_SANSHA_SYSTEMS = \[([^\]]*)\]/.exec(php);
 			assert.deepEqual(m[1].split(',').map(s => s.trim().replace(/'/g, '')), wl.SANSHA_SYSTEMS);
 			assert.ok(php.indexOf("const WATCHLIST_SHATTERED_NAME = '/" + wl.SHATTERED_NAME.source + "/';") >= 0);
-			assert.ok(php.indexOf("'Shattered', 'Sansha',") >= 0 && wl.CLASSES.some(x => x.key === 'Sansha'));
+			const list = name => new RegExp('const ' + name + ' = \\[([^\\]]*)\\]').exec(php)[1].split(',').map(s => s.trim().replace(/'/g, ''));
+			assert.deepEqual(list('WATCHLIST_CLASSES'), wl.CLASSES.map(x => x.key));
+			assert.deepEqual(list('WATCHLIST_LEADS_TO_CLASSES'), wl.CLASSES.filter(x => x.leadsTo !== false).map(x => x.key));
 		});
 		it('Pochven', () => assert.deepEqual(wl.classKeys(appData.systems[POCHVEN]), ['Pochven']));
 		it('High-sec, low-sec (as the app shows them)', () => {

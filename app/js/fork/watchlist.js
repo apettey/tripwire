@@ -133,6 +133,8 @@ const watchlist = {
 		c = c && typeof c === "object" ? c : {};
 		const result = {};
 		const classKeys = watchlist.CLASSES.map(function(x) { return x.key; });
+		// The classes a hole can lead to (no hole type names a Sansha system)
+		const leadsToKeys = watchlist.CLASSES.filter(function(x) { return x.leadsTo !== false; }).map(function(x) { return x.key; });
 		const effectKeys = watchlist.EFFECTS.map(function(x) { return x.key; });
 		const pick = function(list, allowed) {
 			const out = [];
@@ -158,12 +160,12 @@ const watchlist = {
 		if (classes.length) { result.classes = classes; }
 		const effects = pick(c.effects, effectKeys);
 		if (effects.length) { result.effects = effects; }
-		if (classKeys.indexOf(c.staticLeadsTo) >= 0) { result.staticLeadsTo = c.staticLeadsTo; }
+		if (leadsToKeys.indexOf(c.staticLeadsTo) >= 0) { result.staticLeadsTo = c.staticLeadsTo; }
 		const staticType = watchlist.typeCode(c.staticType);
 		if (staticType) { result.staticType = staticType; }
 		const whType = watchlist.typeCode(c.whType);
 		if (whType) { result.whType = whType; }
-		if (classKeys.indexOf(c.whLeadsTo) >= 0) { result.whLeadsTo = c.whLeadsTo; }
+		if (leadsToKeys.indexOf(c.whLeadsTo) >= 0) { result.whLeadsTo = c.whLeadsTo; }
 		if (watchlist.SIZES.indexOf(c.minSize) >= 0) { result.minSize = c.minSize; }
 		const me = watchlist.positiveInt(c.maxJumpsMe);
 		if (me !== null) { result.maxJumpsMe = me; }

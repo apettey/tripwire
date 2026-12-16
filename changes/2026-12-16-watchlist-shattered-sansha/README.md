@@ -20,7 +20,10 @@ shattered C3):
 
 ![after on the map](after-map.png)
 
-(The tooltip in the screenshots is drawn in for the picture; the real one is the browser's own on hover.)
+(The Shattered tooltip in the "after" editor shot, and the old one in "before", is drawn in for the picture with the
+checkbox's real `title` text; the real one is the browser's own on hover. The map shot is staged: the Watchlist panel is
+moved next to the chain and the page zoomed, captured in two pieces and joined. Icon-font glyphs, such as the eye marker
+next to "C4", show as boxes in the screenshot browser.)
 
 ## Settings
 
@@ -37,7 +40,17 @@ No feature tip: it is a visible checkbox in the filter editor, next to Shattered
   `appData.systems`, the server's `watchlist_data()` from combine.js, both with `name`); the only other caller builds
   `{class: n}` from a hole type's "Class-n" leadsTo, which can't know it leads to a shattered system and stays `["C<n>"]`.
 - New class key `Sansha` (after Shattered) in `watchlist.CLASSES` and `WATCHLIST_CLASSES` (validation accepts it). It
-  is left out of the Static / Connection "leads to" menus, as no hole type leads to a named Sansha system.
+  is left out of the Static / Connection "leads to" menus, as no hole type leads to a named Sansha system, and
+  `staticLeadsTo` / `whLeadsTo` only accept the classes a hole can lead to (`CLASSES` without `leadsTo: false`;
+  PHP `WATCHLIST_LEADS_TO_CLASSES`), so a saved "leads to Sansha" is dropped.
+- The editor's Class grid has 8 columns, so the 15 classes fit in two rows (the same editor opens from the Watchlist
+  panel and Mask Admin > Watchlist).
+- **Upgrade, Discord:** existing "Shattered" filters would have posted every shattered C1-C6 already on the chain as
+  new. The Discord type's baseline stamp now carries a matcher version (`DISCORD_WATCHLIST_MATCH_VERSION` = 2 in
+  discord/watchlist.php), so the first poll after the upgrade re-baselines every filter silently; later new matches
+  post as usual. Raise it again whenever the matcher starts matching systems it didn't.
+- **Upgrade, browser (accepted):** members with a "Shattered" filter get one pop-up / sound for shattered C1-C6
+  systems already on their chain the first time they load the new version, as those are new matches to the browser.
 - Discord `{class}` stays the system's class ("C4"); the panel and `describe()` show the ticked class label ("Sansha").
 - Data source: third-party, hard-coded, no runtime calls. Shattered systems: every one of the 100 (75 C1-C6 + 25 C13,
   IDs 31002505-31002604) is named J0 + 5 digits and no other wormhole system is (EVE University wiki, "List of shattered
@@ -45,4 +58,6 @@ No feature tip: it is a visible checkbox in the filter editor, next to Shattered
   and "List of shattered systems" (edited 2025-11). Nothing in ESI or the SDE marks them, so `SANSHA_SYSTEMS` /
   `WATCHLIST_SANSHA_SYSTEMS` need a manual update if CCP changes them (a mocha test fails if the two lists drift).
 - Tests: shared cases in `watchlist/tests/cases.json` (shattered C3, normal C3, the Sansha C4s, Sansha and Shattered
-  match cases, validation keeps "Sansha"); mocha checks all 75 shattered C1-C6 in combine.js and the PHP list.
+  match cases, validation keeps "Sansha" as a class and drops it as a leads-to); mocha checks all 75 shattered C1-C6 in
+  combine.js and that the PHP class, leads-to and Sansha lists match the JS; watchlist_test.php shows a shattered C3
+  already on the chain is not posted after the stamp change and a new shattered system after it is.

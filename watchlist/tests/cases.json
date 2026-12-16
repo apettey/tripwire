@@ -1101,6 +1101,52 @@
 					]
 				}
 			}
+		},
+		{
+			"in": {
+				"id": "t",
+				"name": "Leads to Sansha",
+				"conditions": {
+					"classes": [
+						"Sansha"
+					],
+					"staticLeadsTo": "Sansha",
+					"whLeadsTo": "Sansha"
+				}
+			},
+			"out": {
+				"id": "t",
+				"name": "Leads to Sansha",
+				"enabled": true,
+				"discord": true,
+				"sound": true,
+				"conditions": {
+					"classes": [
+						"Sansha"
+					]
+				}
+			}
+		},
+		{
+			"in": {
+				"id": "u",
+				"name": "Leads to Shattered",
+				"conditions": {
+					"staticLeadsTo": "Shattered",
+					"whLeadsTo": "C4"
+				}
+			},
+			"out": {
+				"id": "u",
+				"name": "Leads to Shattered",
+				"enabled": true,
+				"discord": true,
+				"sound": true,
+				"conditions": {
+					"staticLeadsTo": "Shattered",
+					"whLeadsTo": "C4"
+				}
+			}
 		}
 	],
 	"normaliseFilters": [

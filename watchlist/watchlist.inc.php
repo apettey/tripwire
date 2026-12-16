@@ -16,6 +16,8 @@ const WATCHLIST_MAX_FILTERS = 50;
 const WATCHLIST_MAX_NAME = 60;
 const WATCHLIST_MAX_SYSTEMS = 50;   // systems one filter can name (any of them matches)
 const WATCHLIST_CLASSES = ['C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C13', 'Thera', 'Shattered', 'Sansha', 'Drifter', 'Pochven', 'HS', 'LS', 'NS'];
+// The classes a hole can lead to (staticLeadsTo / whLeadsTo): no hole type names a Sansha system (watchlist.CLASSES leadsTo: false)
+const WATCHLIST_LEADS_TO_CLASSES = ['C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C13', 'Thera', 'Shattered', 'Drifter', 'Pochven', 'HS', 'LS', 'NS'];
 // Shattered C1-C6 and C13 systems are the J0xxxxx systems (watchlist.SHATTERED_NAME; EVE University wiki, "List of
 // shattered systems", checked 2026-12-16 against appData: 75 C1-C6 + 25 C13).
 const WATCHLIST_SHATTERED_NAME = '/^J0\d{5}$/';
@@ -200,12 +202,12 @@ function watchlist_normalise_conditions($c) {
     if ($classes) $out['classes'] = $classes;
     $effects = watchlist_pick($c['effects'] ?? null, WATCHLIST_EFFECTS);
     if ($effects) $out['effects'] = $effects;
-    if (is_string($c['staticLeadsTo'] ?? null) && in_array($c['staticLeadsTo'], WATCHLIST_CLASSES, true)) $out['staticLeadsTo'] = $c['staticLeadsTo'];
+    if (is_string($c['staticLeadsTo'] ?? null) && in_array($c['staticLeadsTo'], WATCHLIST_LEADS_TO_CLASSES, true)) $out['staticLeadsTo'] = $c['staticLeadsTo'];
     $staticType = watchlist_type_code($c['staticType'] ?? null);
     if ($staticType) $out['staticType'] = $staticType;
     $whType = watchlist_type_code($c['whType'] ?? null);
     if ($whType) $out['whType'] = $whType;
-    if (is_string($c['whLeadsTo'] ?? null) && in_array($c['whLeadsTo'], WATCHLIST_CLASSES, true)) $out['whLeadsTo'] = $c['whLeadsTo'];
+    if (is_string($c['whLeadsTo'] ?? null) && in_array($c['whLeadsTo'], WATCHLIST_LEADS_TO_CLASSES, true)) $out['whLeadsTo'] = $c['whLeadsTo'];
     if (is_string($c['minSize'] ?? null) && in_array($c['minSize'], WATCHLIST_SIZES, true)) $out['minSize'] = $c['minSize'];
     $me = watchlist_positive_int($c['maxJumpsMe'] ?? null);
     if ($me !== null) $out['maxJumpsMe'] = $me;

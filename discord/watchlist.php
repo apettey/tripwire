@@ -80,6 +80,9 @@ function discord_watchlist_chain_hole(array $link, array $chain) {
     return ($inA && (!$b || $inB)) || ($inB && !$a);
 }
 
+// Version of what the matcher matches (see discord_watchlist_stamp). 2: Shattered matches shattered C1-C6, Sansha class.
+const DISCORD_WATCHLIST_MATCH_VERSION = 2;
+
 /** Filters the Discord type posts: enabled, "Ping Discord" on, with conditions, without "jumps from you / from home" */
 function discord_watchlist_usable(array $filters) {
     return array_values(array_filter($filters, function ($f) {
@@ -90,10 +93,12 @@ function discord_watchlist_usable(array $filters) {
 /**
  * What a filter's records were made for: the type's enabledAt, the filter's updatedAt (saved / turned on) and the
  * mask's home system (another home is another chain). Stamps from before the home was part of it ("enabledAt:updatedAt")
- * never equal a new one, so every filter re-baselines once, silently, on the first poll after the upgrade.
+ * never equal a new one, so every filter re-baselines once, silently, on the first poll after the upgrade. The same goes
+ * for DISCORD_WATCHLIST_MATCH_VERSION: raise it whenever the matcher starts matching systems it didn't (e.g. "Shattered"
+ * gaining the shattered C1-C6), so what is already on the chain is recorded silently instead of posted as new.
  */
 function discord_watchlist_stamp(array $filter, $enabledAt, $homeID = 0) {
-    return (int) $enabledAt . ':' . (int) ($filter['updatedAt'] ?? 0) . ':' . (int) $homeID;
+    return (int) $enabledAt . ':' . (int) ($filter['updatedAt'] ?? 0) . ':' . (int) $homeID . ':v' . DISCORD_WATCHLIST_MATCH_VERSION;
 }
 
 /** Record a (filter, system, hole) as seen; false when it already was */
