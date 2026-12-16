@@ -1518,7 +1518,10 @@ branches fail.
 ### One-time setup
 
 Repository secrets: `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN` (a Docker Hub access token with Read &
-Write scope). The labels:
+Write scope). CI's PHP syntax job also logs in with them to pull the PHP image, because anonymous pulls from
+GitHub's runners hit Docker Hub's rate limit (429); without the secrets (PRs from forks, Dependabot PRs) it
+pulls anonymously. To cover Dependabot PRs too, add the same two secrets under Settings > Secrets and
+variables > Dependabot. The labels:
 
 ```bash
 gh label create semver:major --repo apettey/tripwire --color B60205 --description "Release a new major version (breaking change)"
