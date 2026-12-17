@@ -5,6 +5,7 @@ Every change to this fork gets an entry here. See [AGENTS.md](../AGENTS.md) for 
 
 | Date | Feature | Summary |
 | --- | --- | --- |
+| 2026-12-17 | [Release: Docker Hub login before Buildx](2026-12-17-publish-login-before-buildx/README.md) | The release job logs in to Docker Hub before setting up Buildx, whose anonymous `moby/buildkit` pull was refused and stopped the #230 release |
 | 2026-12-16 | [CI: Docker Hub login for PHP syntax](2026-12-16-ci-dockerhub-login/README.md) | The PHP syntax job logs in with the repository's Docker Hub secrets before pulling the PHP image (anonymous pulls hit the 429 rate limit); skipped without the secrets (forks, Dependabot) |
 | 2026-12-16 | [Watchlist: shattered C1-C6 and Sansha holes](2026-12-16-watchlist-shattered-sansha/README.md) | The Watchlist's Shattered class also matches shattered C1-C6 systems (J0xxxxx), and a new Sansha class matches the three Sansha-held shattered C4s (J010556, J005299, J011195; hard-coded from the EVE University wiki) |
 | 2026-12-11 | [Wanderer sync: prune what falls off the chain](2026-12-11-wanderer-chain-prune/README.md) | On a link for the chain around one system, a connection cut in Tripwire or on the Wanderer map prunes what fell off: those systems are removed from the map with their connections and signatures (missing first, `WANDERER_HOLD_*` holds); importing, their holes and sites are removed from Tripwire; both ways, on both sides; never the root, the mask's home or a system Wanderer users locked, nor one still connected elsewhere (#226) |
