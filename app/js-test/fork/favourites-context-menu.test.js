@@ -18,6 +18,14 @@ describe('Favourites right-click menu', () => {
 		assert.strictEqual(fcm.enabled({ favouritesMenu: false }), true, 'not an object: the default');
 	});
 
+	it('right-click opens the menu only when it is on and the system is known', () => {
+		assert.strictEqual(fcm.opensMenu({}, JITA), true);
+		assert.strictEqual(fcm.opensMenu({}, J160650), true, 'w-space: opens, entries disabled');
+		assert.strictEqual(fcm.opensMenu({}, null), false, 'unknown system: the browser menu');
+		assert.strictEqual(fcm.opensMenu({}, undefined), false);
+		assert.strictEqual(fcm.opensMenu({ favouritesMenu: { enabled: false } }, JITA), false, 'turned off');
+	});
+
 	it('the active character counts only with an ESI entry (the chain map\'s check)', () => {
 		assert.strictEqual(fcm.activeCharacter(tracking('111'), CHARS), '111');
 		assert.strictEqual(fcm.activeCharacter(tracking(222), CHARS), '222');

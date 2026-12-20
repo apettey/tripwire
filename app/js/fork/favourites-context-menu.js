@@ -28,6 +28,11 @@ const favouritesContextMenu = {
 		return !(opts && opts.favouritesMenu && typeof opts.favouritesMenu === "object" && opts.favouritesMenu.enabled === false);
 	},
 
+	/** Right-click opens the menu: it is on and the row's system is known (else the browser's own menu shows) */
+	opensMenu: function(opts, system) {
+		return favouritesContextMenu.enabled(opts) && !!system;
+	},
+
 	/** A wormhole (J-space / class) system: EVE can't set a destination there. Unknown systems count as not routable too. */
 	unroutable: function(system) {
 		return !system || !!system.class;
@@ -212,10 +217,11 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof j
 					$menu.find(".ui-front").css({ width: "auto", position: "" });
 				}
 			});
-			// Off in Settings: let the browser's own menu through. Checked in the capture phase, before the plugin's handler.
+			// Off in Settings, or a system we don't know: let the browser's own menu through. Checked in the capture phase, before the plugin's handler.
 			document.addEventListener("contextmenu", function(e) {
-				if (!e.target || !e.target.closest || !e.target.closest(rowSelector())) { return; }
-				$(document).contextmenu("option", "autoTrigger", fcm.enabled(options));
+				const row = e.target && e.target.closest ? e.target.closest(rowSelector()) : null;
+				if (!row) { return; }
+				$(document).contextmenu("option", "autoTrigger", fcm.opensMenu(options, systemOf($(row).data("systemid"))));
 			}, true);
 		}
 

@@ -4,3 +4,9 @@
 	z-index: 10001;
 	white-space: nowrap;
 }
+
+/* jQuery UI gives disabled items pointer-events: none: let the hover through so the disabled reason (title) shows.
+   The menu still ignores clicks on them. */
+#favouritesMenu .ui-menu-item.ui-state-disabled {
+	pointer-events: auto;
+}
