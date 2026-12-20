@@ -1,6 +1,15 @@
 {
   "features": [
     {
+      "pr": 233,
+      "date": "2026-12-20",
+      "title": "Favourites: right-click to set destination",
+      "description": "Right-click a system in the Favourites panel to set it as your destination in game or add it as a waypoint, for your tracked character or all of them, or copy its name. Wormhole systems can't be a destination in EVE, so those entries are greyed out there.\n\nPrefer the browser's own right-click menu? Turn it off in Settings > Routes & Navigation.",
+      "images": [
+        { "src": "whats-new/img/pr-233-favourites-menu.png", "caption": "Right-click a favourite: Set Destination, Add Waypoint or copy its name" }
+      ]
+    },
+    {
       "pr": 230,
       "date": "2026-12-16",
       "title": "Watchlist: shattered C1-C6 and Sansha holes",

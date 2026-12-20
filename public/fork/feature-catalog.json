@@ -148,7 +148,7 @@
       "stage": "core", "audience": "all", "kind": "active", "commands": ["favourites.add", "panel.favourites"], "panels": ["favouritesWidget"], "use": ["added"] },
     { "id": "favouritesRouteStrip", "title": "Favourites: route as jump markers", "section": "routes", "prs": [40, 198], "settingsKey": "favouritesRouteStrip",
       "stage": "intermediate", "audience": "all", "kind": "passive", "commands": [], "panels": [], "use": [], "exposed": ".fav-strip" },
-    { "id": "favouritesMenu", "title": "Favourites: right-click menu", "section": "routes", "prs": [], "settingsKey": "favouritesMenu",
+    { "id": "favouritesMenu", "title": "Favourites: right-click menu", "section": "routes", "prs": [233], "settingsKey": "favouritesMenu",
       "stage": "intermediate", "audience": "all", "kind": "active", "commands": [], "panels": [],
       "use": ["menu_opened", "set_destination", "add_waypoint", "copied"], "exposed": "#favouritesWidget li.fav-row",
       "success": "Set Destination / Add Waypoint from the menu used by >=15% of users with a k-space favourite by day 28, menu turned off by <10%" },
