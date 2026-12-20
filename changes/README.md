@@ -5,6 +5,7 @@ Every change to this fork gets an entry here. See [AGENTS.md](../AGENTS.md) for 
 
 | Date | Feature | Summary |
 | --- | --- | --- |
+| 2026-12-20 | [Favourites: right-click menu](2026-12-20-favourites-right-click-menu/README.md) | Right-clicking a favourite opens a chain-map-style menu: Set Destination / Add Waypoint (active or all tracked characters; disabled for wormhole systems or with no tracked character) and Copy the system name; Settings > Routes & Navigation toggle, one tip |
 | 2026-12-17 | [Release: Docker Hub login before Buildx](2026-12-17-publish-login-before-buildx/README.md) | The release job logs in to Docker Hub before setting up Buildx, whose anonymous `moby/buildkit` pull was refused and stopped the #230 release |
 | 2026-12-16 | [CI: Docker Hub login for PHP syntax](2026-12-16-ci-dockerhub-login/README.md) | The PHP syntax job logs in with the repository's Docker Hub secrets before pulling the PHP image (anonymous pulls hit the 429 rate limit); skipped without the secrets (forks, Dependabot) |
 | 2026-12-16 | [Watchlist: shattered C1-C6 and Sansha holes](2026-12-16-watchlist-shattered-sansha/README.md) | The Watchlist's Shattered class also matches shattered C1-C6 systems (J0xxxxx), and a new Sansha class matches the three Sansha-held shattered C4s (J010556, J005299, J011195; hard-coded from the EVE University wiki) |

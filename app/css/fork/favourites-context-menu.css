@@ -1,0 +1,6 @@
+/* Favourites panel right-click menu (app/js/fork/favourites-context-menu.js): the chain map menu's look (jQuery UI menu),
+   on the body above the panels, popped-out panel windows (jQuery UI dialogs count up from 100) and the Panels menu */
+#favouritesMenu {
+	z-index: 10001;
+	white-space: nowrap;
+}
