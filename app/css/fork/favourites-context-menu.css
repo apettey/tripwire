@@ -10,3 +10,11 @@
 #favouritesMenu .ui-menu-item.ui-state-disabled {
 	pointer-events: auto;
 }
+
+/* ...but no hover highlight on them (jquery-ui-custom.css), so they don't look clickable */
+#favouritesMenu .ui-menu-item.ui-state-disabled .ui-menu-item-wrapper:hover,
+#favouritesMenu .ui-menu-item.ui-state-disabled .ui-menu-item-wrapper.ui-state-active,
+#favouritesMenu li.ui-menu-item.ui-state-disabled.ui-state-focus > a {
+	background: none;
+	color: #BBB;
+}
